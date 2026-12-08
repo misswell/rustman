@@ -149,6 +149,25 @@ fi
 
 # ── push ───────────────────────────────────────────────────────────────────
 git push "$ORIGIN_REMOTE" "$BRANCH"
+
+# A workflow that asks for a secret this fork doesn't have would fail every job
+# it needs. Push the merged branch anyway (the fork has to stay current), but
+# don't cut a release guaranteed to go red.
+WORKFLOW_FILE=".github/workflows/release.yml"
+NEEDED="$(grep -oE 'secrets\.([A-Za-z0-9_]+)' "$WORKFLOW_FILE" 2>/dev/null \
+          | sed 's/^secrets\.//' | sort -u | grep -vx 'GITHUB_TOKEN' || true)"
+if [ -n "$NEEDED" ]; then
+  HAVE="$(gh secret list --repo "$SLUG" --json name --jq '.[].name' 2>/dev/null || true)"
+  MISSING=""
+  for s in $NEEDED; do
+    printf '%s\n' "$HAVE" | grep -Fxq "$s" || MISSING="$MISSING $s"
+  done
+  if [ -n "$MISSING" ]; then
+    say "RESULT=merged-no-release"
+    die 7 "pushed $BRANCH, skipped the release: $WORKFLOW_FILE needs secrets not set on $SLUG:$MISSING"
+  fi
+fi
+
 git tag -f "$TAG" "$NEW_HEAD" >/dev/null
 git push "$ORIGIN_REMOTE" "refs/tags/$TAG"
 say "pushed $BRANCH and $TAG"
