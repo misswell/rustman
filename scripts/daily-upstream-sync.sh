@@ -247,8 +247,18 @@ for want in SHA256SUMS \
             rustman-linux-x86_64.tar.gz \
             rustman-linux-aarch64.tar.gz \
             rustman-cli-x86_64-linux.tar.gz \
+            rustman-cli-aarch64-linux.tar.gz \
+            rustman-mcp-x86_64-linux.tar.gz \
+            rustman-mcp-aarch64-linux.tar.gz \
             Rustman-macos-universal.dmg \
-            rustman-windows-x86_64.zip; do
+            rustman-cli-universal-macos.tar.gz \
+            rustman-mcp-universal-macos.tar.gz \
+            rustman-windows-x86_64.zip \
+            rustman-windows-aarch64.zip \
+            rustman-cli-x86_64-windows.zip \
+            rustman-cli-aarch64-windows.zip \
+            rustman-mcp-x86_64-windows.zip \
+            rustman-mcp-aarch64-windows.zip; do
   printf '%s\n' "$ASSETS" | grep -Fxq "$want" || MISSING="$MISSING $want"
 done
 [ -z "$MISSING" ] || die 5 "release $TAG is missing:$MISSING"

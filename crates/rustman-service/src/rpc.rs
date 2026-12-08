@@ -1,0 +1,1393 @@
+//! One JSON dispatcher over the service, shared by the GUI's IPC server and
+//! the MCP server's local backend.
+
+use std::collections::HashMap;
+use std::str::FromStr;
+use std::time::Duration;
+
+use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::error::ServiceError;
+use crate::service::{
+    Origin, RawRequest, RequestDraft, RequestFilter, SendRequestOptions, Service,
+};
+
+/// The default response body an MCP caller sees.
+pub const DEFAULT_VIEW_BYTES: usize = 256 * 1024;
+/// No single result carries more than this.
+pub const MAX_VIEW_BYTES: usize = 10_000_000;
+
+/// Runs one method. Unknown names are an error, never a panic.
+pub async fn dispatch(
+    service: &Service,
+    method: &str,
+    params: Value,
+) -> Result<Value, ServiceError> {
+    match method {
+        "ping" => Ok(json!({"pong": true, "revision": revision(service)})),
+        "workspace.snapshot" => snapshot(service),
+        "collections.list" => list_collections(service, params),
+        "collections.get" => get_collection(service, params),
+        "collections.create" => create_collection(service, params).await,
+        "collections.update" => update_collection(service, params).await,
+        "collections.delete" => delete_collection(service, params).await,
+        "groups.list" => list_groups(service, params),
+        "groups.create" => create_group(service, params).await,
+        "groups.update" => update_group(service, params).await,
+        "groups.delete" => delete_group(service, params).await,
+        "requests.list" => list_requests(service, params),
+        "requests.get" => get_request(service, params),
+        "requests.create" => create_request(service, params).await,
+        "requests.update" => update_request(service, params).await,
+        "requests.delete" => delete_request(service, params).await,
+        "requests.duplicate" => duplicate_request(service, params).await,
+        "requests.search" => search_requests(service, params),
+        "requests.move" => move_request(service, params).await,
+        "requests.send" => send_request(service, params).await,
+        "requests.send_raw" => send_raw(service, params).await,
+        "requests.last_response" => last_response(service, params),
+        "environments.list" => list_environments(service, params),
+        "environments.get" => get_environment(service, params),
+        "environments.create" => create_environment(service, params).await,
+        "environments.update" => update_environment(service, params).await,
+        "environments.delete" => delete_environment(service, params).await,
+        "environments.activate" => activate_environment(service, params).await,
+        "environments.variables" => environment_variables(service, params),
+        "environments.set_variable" => set_variable(service, params).await,
+        "environments.delete_variable" => delete_variable(service, params).await,
+        "history.list" => list_history(service, params).await,
+        "history.detail" => history_detail(service, params).await,
+        "history.compare" => compare_responses(service, params).await,
+        "history.clear" => clear_history(service, params).await,
+        "runs.collection" => run_collection(service, params).await,
+        "runs.group" => run_group(service, params).await,
+        "runs.requests" => run_requests(service, params).await,
+        "runs.test" => run_test(service, params).await,
+        "runs.results" => run_results(service, params),
+        "runs.report" => run_report(service, params),
+        "runs.cancel" => run_cancel(service, params),
+        "import.curl" => import_curl(service, params).await,
+        "export.curl" => export_curl(service, params),
+        "import.postman" => import_postman(service, params).await,
+        "export.postman" => export_postman(service, params),
+        "import.openapi" => import_openapi(service, params).await,
+        "export.openapi" => export_openapi(service, params),
+        "diagnostics.compare_environments" => compare_environments(service, params),
+        "diagnostics.validate_openapi" => validate_openapi(params),
+        "diagnostics.check_schema" => check_schema(service, params).await,
+        "diagnostics.generate_tests" => generate_tests(service, params),
+        "diagnostics.analyze" => analyze(service, params).await,
+        "diagnostics.benchmark" => benchmark(service, params).await,
+        "diagnostics.load_test" => load_test(service, params).await,
+        other => Err(ServiceError::Invalid(format!("unknown method '{other}'"))),
+    }
+}
+
+fn revision(service: &Service) -> u64 {
+    service.snapshot().revision
+}
+
+fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, ServiceError> {
+    serde_json::to_value(value)
+        .map_err(|e| ServiceError::Invalid(format!("couldn't serialize the result: {e}")))
+}
+
+fn snapshot(service: &Service) -> Result<Value, ServiceError> {
+    let snapshot = service.snapshot();
+    let requests: Vec<_> = snapshot
+        .workspace
+        .requests
+        .iter()
+        .map(|request| crate::redact::request_for_output(request, false))
+        .collect();
+    to_value(&json!({
+        "revision": snapshot.revision,
+        "active_environment": snapshot.active_environment,
+        "collections": snapshot.workspace.collections,
+        "groups": snapshot.workspace.groups,
+        "requests": requests,
+        "environments": snapshot.workspace.environments.iter()
+            .map(|env| crate::redact::environment_for_output(env, false))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ListParams {
+    #[serde(default)]
+    collection_id: Option<String>,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct IdParams {
+    id: String,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct IdConfirmParams {
+    id: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+fn list_collections(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    #[derive(Deserialize)]
+    struct Any {}
+    let _: Any = from_params(params)?;
+    to_value(&json!({"collections": service.list_collections()}))
+}
+
+fn get_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    let tree = service.collection_tree(&params.id)?;
+    if params.include_secrets {
+        return to_value(&tree);
+    }
+    let mut tree = tree;
+    for request in tree.all_requests_mut() {
+        *request = crate::redact::request_for_output(request, false);
+    }
+    to_value(&tree)
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateCollectionParams {
+    name: String,
+}
+
+async fn create_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CreateCollectionParams = from_params(params)?;
+    to_value(&service.create_collection(&params.name, Origin::Mcp).await?)
+}
+
+#[derive(Debug, Deserialize)]
+struct RenameParams {
+    id: String,
+    name: String,
+}
+
+async fn update_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RenameParams = from_params(params)?;
+    service
+        .rename_collection(&params.id, &params.name, Origin::Mcp)
+        .await?;
+    get_collection(service, json!({"id": params.id}))
+}
+
+async fn delete_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdConfirmParams = from_params(params)?;
+    service
+        .delete_collection(&params.id, params.confirm, Origin::Mcp)
+        .await?;
+    Ok(json!({"deleted": true}))
+}
+
+fn list_groups(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ListParams = from_params(params)?;
+    to_value(&json!({"groups": service.list_groups(params.collection_id.as_deref())}))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateGroupParams {
+    collection_id: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+    name: String,
+}
+
+async fn create_group(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CreateGroupParams = from_params(params)?;
+    to_value(
+        &service
+            .create_group(
+                &params.collection_id,
+                params.parent_id.as_deref(),
+                &params.name,
+                Origin::Mcp,
+            )
+            .await?,
+    )
+}
+
+async fn update_group(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RenameParams = from_params(params)?;
+    service
+        .rename_group(&params.id, &params.name, Origin::Mcp)
+        .await?;
+    to_value(&service.get_group(&params.id)?)
+}
+
+async fn delete_group(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdConfirmParams = from_params(params)?;
+    service
+        .delete_group(&params.id, params.confirm, Origin::Mcp)
+        .await?;
+    Ok(json!({"deleted": true}))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RequestListParams {
+    #[serde(default)]
+    collection_id: Option<String>,
+    #[serde(default)]
+    group_id: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+fn list_requests(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RequestListParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    let requests = service.list_requests(&RequestFilter {
+        collection_id: params.collection_id,
+        group_id: params.group_id,
+        query: params.query,
+    });
+    to_value(&json!({
+        "requests": requests
+            .iter()
+            .map(|request| crate::redact::request_for_output(request, params.include_secrets))
+            .collect::<Vec<_>>()
+    }))
+}
+
+fn get_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdParams = from_params(params)?;
+    to_value(&service.request_view(&params.id, params.include_secrets)?)
+}
+
+fn search_requests(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    #[derive(Deserialize)]
+    struct Search {
+        query: String,
+        #[serde(default)]
+        include_secrets: bool,
+    }
+    let params: Search = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    let requests = service.list_requests(&RequestFilter {
+        query: Some(params.query),
+        ..RequestFilter::default()
+    });
+    to_value(&json!({
+        "requests": requests
+            .iter()
+            .map(|request| crate::redact::request_for_output(request, params.include_secrets))
+            .collect::<Vec<_>>()
+    }))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct KeyValueParams {
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    value: String,
+    #[serde(default = "yes")]
+    enabled: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl From<KeyValueParams> for KeyValue {
+    fn from(params: KeyValueParams) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            key: params.key,
+            value: params.value,
+            enabled: params.enabled,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct DraftParams {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    headers: Option<Vec<KeyValueParams>>,
+    #[serde(default)]
+    params: Option<Vec<KeyValueParams>>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    body_type: Option<String>,
+    #[serde(default)]
+    graphql_variables: Option<String>,
+    #[serde(default)]
+    auth_type: Option<String>,
+    #[serde(default)]
+    bearer_token: Option<String>,
+    #[serde(default)]
+    basic_user: Option<String>,
+    #[serde(default)]
+    basic_pass: Option<String>,
+    #[serde(default)]
+    api_key_name: Option<String>,
+    #[serde(default)]
+    api_key_value: Option<String>,
+    #[serde(default)]
+    api_key_location: Option<String>,
+    #[serde(default)]
+    cookie_string: Option<String>,
+    #[serde(default)]
+    cookies: Option<Vec<KeyValueParams>>,
+    #[serde(default)]
+    jwt_secret: Option<String>,
+    #[serde(default)]
+    jwt_subject: Option<String>,
+    #[serde(default)]
+    pre_request_script: Option<String>,
+    #[serde(default)]
+    test_script: Option<String>,
+}
+
+impl TryFrom<DraftParams> for RequestDraft {
+    type Error = ServiceError;
+
+    fn try_from(params: DraftParams) -> Result<Self, Self::Error> {
+        let method = params
+            .method
+            .map(|method| HttpMethod::from_str(&method).map_err(ServiceError::Invalid))
+            .transpose()?;
+        let body_type = params
+            .body_type
+            .map(|kind| parse_body_type(&kind))
+            .transpose()?;
+        let auth_type = params
+            .auth_type
+            .map(|kind| AuthType::from_str(&kind).map_err(ServiceError::Invalid))
+            .transpose()?;
+        let api_key_location = params
+            .api_key_location
+            .map(|location| ApiKeyLocation::from_str(&location).unwrap_or(ApiKeyLocation::Header));
+        Ok(Self {
+            name: params.name,
+            method,
+            url: params.url,
+            headers: params
+                .headers
+                .map(|rows| rows.into_iter().map(KeyValue::from).collect()),
+            params: params
+                .params
+                .map(|rows| rows.into_iter().map(KeyValue::from).collect()),
+            body: params.body,
+            body_type,
+            graphql_variables: params.graphql_variables,
+            auth_type,
+            bearer_token: params.bearer_token,
+            basic_user: params.basic_user,
+            basic_pass: params.basic_pass,
+            api_key_name: params.api_key_name,
+            api_key_value: params.api_key_value,
+            api_key_location,
+            cookie_string: params.cookie_string,
+            cookies: params
+                .cookies
+                .map(|rows| rows.into_iter().map(KeyValue::from).collect()),
+            jwt_secret: params.jwt_secret,
+            jwt_subject: params.jwt_subject,
+            pre_request_script: params.pre_request_script,
+            test_script: params.test_script,
+        })
+    }
+}
+
+fn parse_body_type(kind: &str) -> Result<BodyType, ServiceError> {
+    Ok(match kind {
+        "none" | "" => BodyType::None,
+        "json" => BodyType::Json,
+        "text" => BodyType::Text,
+        "form" | "form_data" | "multipart" => BodyType::FormData,
+        "graphql" => BodyType::GraphQL,
+        other => {
+            return Err(ServiceError::Invalid(format!(
+                "unknown body type '{other}'; use none, json, text, form or graphql"
+            )));
+        }
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateRequestParams {
+    collection_id: String,
+    #[serde(default)]
+    group_id: Option<String>,
+    #[serde(flatten)]
+    draft: DraftParams,
+}
+
+async fn create_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CreateRequestParams = from_params(params)?;
+    let draft = RequestDraft::try_from(params.draft)?;
+    let request = service
+        .create_request(
+            &params.collection_id,
+            params.group_id.as_deref(),
+            &draft,
+            Origin::Mcp,
+        )
+        .await?;
+    to_value(&crate::redact::request_for_output(&request, false))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateRequestParams {
+    id: String,
+    #[serde(flatten)]
+    draft: DraftParams,
+}
+
+async fn update_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: UpdateRequestParams = from_params(params)?;
+    let draft = RequestDraft::try_from(params.draft)?;
+    let request = service
+        .update_request(&params.id, &draft, Origin::Mcp)
+        .await?;
+    to_value(&crate::redact::request_for_output(&request, false))
+}
+
+async fn delete_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdConfirmParams = from_params(params)?;
+    service
+        .delete_request(&params.id, params.confirm, Origin::Mcp)
+        .await?;
+    Ok(json!({"deleted": true}))
+}
+
+#[derive(Debug, Deserialize)]
+struct DuplicateParams {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn duplicate_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: DuplicateParams = from_params(params)?;
+    let request = service
+        .duplicate_request(&params.id, params.name.as_deref(), Origin::Mcp)
+        .await?;
+    to_value(&crate::redact::request_for_output(&request, false))
+}
+
+#[derive(Debug, Deserialize)]
+struct MoveParams {
+    id: String,
+    collection_id: String,
+    #[serde(default)]
+    group_id: Option<String>,
+    #[serde(default)]
+    sort_order: Option<i64>,
+}
+
+async fn move_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: MoveParams = from_params(params)?;
+    let request = service
+        .move_request(
+            &params.id,
+            &params.collection_id,
+            params.group_id.as_deref(),
+            params.sort_order,
+            Origin::Mcp,
+        )
+        .await?;
+    to_value(&crate::redact::request_for_output(&request, false))
+}
+
+#[derive(Debug, Deserialize)]
+struct SendParams {
+    id: String,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    body_limit: Option<usize>,
+    #[serde(default = "yes")]
+    record_history: bool,
+    #[serde(default)]
+    max_response_bytes: Option<usize>,
+}
+
+async fn send_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: SendParams = from_params(params)?;
+    let outcome = service
+        .send_request(
+            &params.id,
+            SendRequestOptions {
+                environment_id: params.environment_id,
+                timeout: params.timeout_ms.map(Duration::from_millis),
+                body_limit: params.body_limit,
+                record_history: params.record_history,
+            },
+            tokio_util::sync::CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await?;
+    outcome_value(outcome, params.max_response_bytes)
+}
+
+fn outcome_value(
+    outcome: crate::service::SendOutcome,
+    max_response_bytes: Option<usize>,
+) -> Result<Value, ServiceError> {
+    let cap = max_response_bytes
+        .unwrap_or(DEFAULT_VIEW_BYTES)
+        .clamp(1, MAX_VIEW_BYTES);
+    let mut response = outcome.response;
+    truncate_body(&mut response, cap);
+    to_value(&json!({
+        "request_id": outcome.request_id,
+        "url": rustman_core::secrets::redact_url(&outcome.url),
+        "request": crate::redact::request_for_output(&outcome.request, false),
+        "response": response,
+        "tests": outcome.tests,
+        "logs": outcome.logs,
+        "script_error": outcome.script_error,
+        "history_id": outcome.history_id,
+    }))
+}
+
+fn truncate_body(response: &mut rustman_core::domain::response::HttpResponse, cap: usize) {
+    if response.body.len() <= cap {
+        return;
+    }
+    let mut cut = cap;
+    while cut > 0 && !response.body.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    response.body.truncate(cut);
+    response.body_stored = true;
+}
+
+#[derive(Debug, Deserialize)]
+struct SendRawParams {
+    method: String,
+    url: String,
+    #[serde(default)]
+    headers: Vec<KeyValueParams>,
+    #[serde(default)]
+    params: Vec<KeyValueParams>,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    body_type: Option<String>,
+    #[serde(default)]
+    auth_type: Option<String>,
+    #[serde(default)]
+    bearer_token: String,
+    #[serde(default)]
+    basic_user: String,
+    #[serde(default)]
+    basic_pass: String,
+    #[serde(default)]
+    api_key_name: String,
+    #[serde(default)]
+    api_key_value: String,
+    #[serde(default)]
+    api_key_location: Option<String>,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    body_limit: Option<usize>,
+    #[serde(default)]
+    max_response_bytes: Option<usize>,
+}
+
+async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: SendRawParams = from_params(params)?;
+    let raw = RawRequest {
+        method: HttpMethod::from_str(&params.method).map_err(ServiceError::Invalid)?,
+        url: params.url,
+        headers: params.headers.into_iter().map(KeyValue::from).collect(),
+        params: params.params.into_iter().map(KeyValue::from).collect(),
+        body: params.body,
+        body_type: params
+            .body_type
+            .as_deref()
+            .map_or(Ok(BodyType::None), parse_body_type)?,
+        auth_type: params
+            .auth_type
+            .as_deref()
+            .map_or(Ok(AuthType::None), |kind| {
+                AuthType::from_str(kind).map_err(ServiceError::Invalid)
+            })?,
+        bearer_token: params.bearer_token,
+        basic_user: params.basic_user,
+        basic_pass: params.basic_pass,
+        api_key_name: params.api_key_name,
+        api_key_value: params.api_key_value,
+        api_key_location: params
+            .api_key_location
+            .as_deref()
+            .map_or(ApiKeyLocation::Header, |location| {
+                ApiKeyLocation::from_str(location).unwrap_or(ApiKeyLocation::Header)
+            }),
+    };
+    let outcome = service
+        .send_raw(
+            raw,
+            SendRequestOptions {
+                environment_id: params.environment_id,
+                timeout: params.timeout_ms.map(Duration::from_millis),
+                body_limit: params.body_limit,
+                record_history: false,
+            },
+            tokio_util::sync::CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await?;
+    outcome_value(outcome, params.max_response_bytes)
+}
+
+fn last_response(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdParams = from_params(params)?;
+    match service.last_response(&params.id) {
+        Some(mut response) => {
+            truncate_body(&mut response, DEFAULT_VIEW_BYTES);
+            to_value(&json!({"response": response}))
+        }
+        None => Ok(json!({"response": null})),
+    }
+}
+
+fn list_environments(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ListParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    to_value(&json!({
+        "environments": service
+            .list_environments()
+            .iter()
+            .map(|env| crate::redact::environment_for_output(env, params.include_secrets))
+            .collect::<Vec<_>>()
+    }))
+}
+
+fn get_environment(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdParams = from_params(params)?;
+    to_value(&service.environment_view(&params.id, params.include_secrets)?)
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateEnvironmentParams {
+    name: String,
+    #[serde(default)]
+    variables: HashMap<String, String>,
+}
+
+async fn create_environment(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CreateEnvironmentParams = from_params(params)?;
+    let environment = service
+        .create_environment(&params.name, params.variables, Origin::Mcp)
+        .await?;
+    to_value(&crate::redact::environment_for_output(&environment, false))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateEnvironmentParams {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    variables: Option<HashMap<String, String>>,
+}
+
+async fn update_environment(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: UpdateEnvironmentParams = from_params(params)?;
+    let environment = service
+        .update_environment(
+            &params.id,
+            params.name.as_deref(),
+            params.variables,
+            Origin::Mcp,
+        )
+        .await?;
+    to_value(&crate::redact::environment_for_output(&environment, false))
+}
+
+async fn delete_environment(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdConfirmParams = from_params(params)?;
+    service
+        .delete_environment(&params.id, params.confirm, Origin::Mcp)
+        .await?;
+    Ok(json!({"deleted": true}))
+}
+
+#[derive(Debug, Deserialize)]
+struct ActivateParams {
+    #[serde(default)]
+    id: Option<String>,
+}
+
+async fn activate_environment(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ActivateParams = from_params(params)?;
+    service
+        .activate_environment(params.id.as_deref(), Origin::Mcp)
+        .await?;
+    Ok(json!({"active_environment": params.id}))
+}
+
+#[derive(Debug, Deserialize)]
+struct VariableParams {
+    environment_id: String,
+    name: String,
+    #[serde(default)]
+    value: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn set_variable(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: VariableParams = from_params(params)?;
+    let environment = service
+        .set_environment_variable(
+            &params.environment_id,
+            &params.name,
+            &params.value,
+            Origin::Mcp,
+        )
+        .await?;
+    to_value(&crate::redact::environment_for_output(&environment, false))
+}
+
+async fn delete_variable(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: VariableParams = from_params(params)?;
+    let environment = service
+        .delete_environment_variable(
+            &params.environment_id,
+            &params.name,
+            params.confirm,
+            Origin::Mcp,
+        )
+        .await?;
+    to_value(&crate::redact::environment_for_output(&environment, false))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HistoryListParams {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn list_history(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: HistoryListParams = from_params(params)?;
+    let mut history = service.list_history(params.limit.unwrap_or(50)).await?;
+    for entry in &mut history {
+        entry.url = rustman_core::secrets::redact_url(&entry.url);
+    }
+    to_value(&json!({
+        "history": history
+    }))
+}
+
+async fn history_detail(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: IdParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    let mut entry = service.history_detail(&params.id).await?;
+    if !params.include_secrets {
+        entry.request = crate::redact::request_for_output(&entry.request, false);
+        entry.url = rustman_core::secrets::redact_url(&entry.url);
+    }
+    if entry.request.body.len() > DEFAULT_VIEW_BYTES {
+        let original = entry.request.body.len();
+        truncate_text(&mut entry.request.body, DEFAULT_VIEW_BYTES);
+        entry
+            .omitted
+            .push(rustman_core::domain::history::OmittedPart {
+                what: rustman_core::domain::history::OmittedContent::Body,
+                bytes: u64::try_from(original).unwrap_or(u64::MAX),
+            });
+    }
+    to_value(&entry)
+}
+
+#[derive(Debug, Deserialize)]
+struct ConfirmParams {
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn clear_history(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ConfirmParams = from_params(params)?;
+    service.clear_history(params.confirm).await?;
+    Ok(json!({"cleared": true}))
+}
+
+fn environment_variables(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    #[derive(Deserialize)]
+    struct VariablesParams {
+        id: String,
+        #[serde(default)]
+        include_secrets: bool,
+    }
+    let params: VariablesParams = from_params(params)?;
+    let environment = service.environment_view(&params.id, params.include_secrets)?;
+    to_value(&json!({
+        "environment_id": environment.id,
+        "name": environment.name,
+        "variables": environment.variables,
+    }))
+}
+
+// -- Runs -------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct RunCollectionParams {
+    collection_id: String,
+    #[serde(default)]
+    group_id: Option<String>,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    concurrency: Option<usize>,
+    #[serde(default)]
+    max_requests: Option<usize>,
+    #[serde(default)]
+    stop_on_error: bool,
+}
+
+fn run_options(
+    environment_id: Option<String>,
+    timeout_ms: Option<u64>,
+    concurrency: Option<usize>,
+    max_requests: Option<usize>,
+    stop_on_error: bool,
+) -> crate::RunOptions {
+    crate::RunOptions {
+        environment_id,
+        timeout: timeout_ms.map(Duration::from_millis),
+        concurrency: concurrency.unwrap_or(1),
+        max_requests: max_requests.unwrap_or(1000),
+        stop_on_error,
+    }
+}
+
+async fn run_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunCollectionParams = from_params(params)?;
+    let workspace = service.snapshot().workspace;
+    service.get_collection(&params.collection_id)?;
+    let subtree = params
+        .group_id
+        .as_deref()
+        .map(|group| crate::workspace::group_subtree(&workspace, group));
+    if let Some(group) = &params.group_id {
+        service.get_group(group)?;
+    }
+    let ids: Vec<String> = workspace
+        .requests
+        .iter()
+        .filter(|request| request.collection_id == params.collection_id)
+        .filter(|request| match &subtree {
+            Some(ids) => request
+                .group_id
+                .as_ref()
+                .is_some_and(|group| ids.contains(group)),
+            None => true,
+        })
+        .map(|request| request.id.clone())
+        .collect();
+    let id = service.start_run(
+        "collection",
+        ids,
+        run_options(
+            params.environment_id,
+            params.timeout_ms,
+            params.concurrency,
+            params.max_requests,
+            params.stop_on_error,
+        ),
+    )?;
+    to_value(&service.run_state(&id)?)
+}
+
+#[derive(Debug, Deserialize)]
+struct RunGroupParams {
+    group_id: String,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    concurrency: Option<usize>,
+    #[serde(default)]
+    max_requests: Option<usize>,
+    #[serde(default)]
+    stop_on_error: bool,
+}
+
+async fn run_group(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunGroupParams = from_params(params)?;
+    let workspace = service.snapshot().workspace;
+    service.get_group(&params.group_id)?;
+    let subtree = crate::workspace::group_subtree(&workspace, &params.group_id);
+    let ids: Vec<String> = workspace
+        .requests
+        .iter()
+        .filter(|request| {
+            request
+                .group_id
+                .as_ref()
+                .is_some_and(|group| subtree.contains(group))
+        })
+        .map(|request| request.id.clone())
+        .collect();
+    let id = service.start_run(
+        "group",
+        ids,
+        run_options(
+            params.environment_id,
+            params.timeout_ms,
+            params.concurrency,
+            params.max_requests,
+            params.stop_on_error,
+        ),
+    )?;
+    to_value(&service.run_state(&id)?)
+}
+
+fn truncate_text(text: &mut String, cap: usize) {
+    if text.len() <= cap {
+        return;
+    }
+    let mut cut = cap;
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    text.truncate(cut);
+}
+
+#[derive(Debug, Deserialize)]
+struct RunRequestsParams {
+    ids: Vec<String>,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    concurrency: Option<usize>,
+    #[serde(default)]
+    stop_on_error: bool,
+}
+
+async fn run_requests(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunRequestsParams = from_params(params)?;
+    let id = service.start_run(
+        "requests",
+        params.ids,
+        run_options(
+            params.environment_id,
+            params.timeout_ms,
+            params.concurrency,
+            None,
+            params.stop_on_error,
+        ),
+    )?;
+    to_value(&service.run_state(&id)?)
+}
+
+#[derive(Debug, Deserialize)]
+struct RunTestParams {
+    id: String,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+async fn run_test(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunTestParams = from_params(params)?;
+    let outcome = service
+        .send_request(
+            &params.id,
+            SendRequestOptions {
+                environment_id: params.environment_id,
+                timeout: params.timeout_ms.map(Duration::from_millis),
+                record_history: false,
+                ..SendRequestOptions::default()
+            },
+            tokio_util::sync::CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await?;
+    outcome_value(outcome, None)
+}
+
+#[derive(Debug, Deserialize)]
+struct RunIdParams {
+    run_id: String,
+}
+
+fn run_results(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunIdParams = from_params(params)?;
+    let state = service.run_state(&params.run_id)?;
+    to_value(&json!({
+        "run_id": state.id,
+        "status": state.status,
+        "completed": state.completed,
+        "total": state.total,
+        "results": state.results,
+    }))
+}
+
+fn run_report(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunIdParams = from_params(params)?;
+    let state = service.run_state(&params.run_id)?;
+    let summary = state.summary();
+    to_value(&json!({
+        "run_id": state.id,
+        "kind": state.kind,
+        "status": state.status,
+        "started_at_ms": state.started_at_ms,
+        "finished_at_ms": state.finished_at_ms,
+        "concurrency": state.concurrency,
+        "total": state.total,
+        "completed": state.completed,
+        "summary": summary,
+        "results": state.results,
+    }))
+}
+
+fn run_cancel(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunIdParams = from_params(params)?;
+    let state = service.cancel_run(&params.run_id)?;
+    to_value(&json!({
+        "run_id": state.id,
+        "status": state.status,
+        "cancelled": true,
+    }))
+}
+
+// -- History comparison -----------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct CompareResponsesParams {
+    left: String,
+    right: String,
+    #[serde(default)]
+    max_body_bytes: Option<usize>,
+}
+
+async fn compare_responses(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CompareResponsesParams = from_params(params)?;
+    service
+        .compare_responses(&params.left, &params.right, params.max_body_bytes)
+        .await
+}
+
+// -- Import and export ------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct ImportCurlParams {
+    command: String,
+    #[serde(default)]
+    collection_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn import_curl(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ImportCurlParams = from_params(params)?;
+    service
+        .import_curl(
+            &params.command,
+            params.collection_id.as_deref(),
+            params.name.as_deref(),
+            Origin::Mcp,
+        )
+        .await
+}
+
+#[derive(Debug, Deserialize)]
+struct ExportCurlParams {
+    id: String,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+fn export_curl(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ExportCurlParams = from_params(params)?;
+    let command = service.export_curl(
+        &params.id,
+        params.environment_id.as_deref(),
+        params.include_secrets,
+    )?;
+    Ok(json!({"command": command}))
+}
+
+#[derive(Debug, Deserialize)]
+struct ImportDocumentParams {
+    #[serde(alias = "document", alias = "json")]
+    body: String,
+    #[serde(default)]
+    collection_id: Option<String>,
+}
+
+async fn import_postman(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ImportDocumentParams = from_params(params)?;
+    to_value(
+        &service
+            .import_postman(&params.body, params.collection_id.as_deref(), Origin::Mcp)
+            .await?,
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct ExportCollectionParams {
+    collection_id: String,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+fn export_postman(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ExportCollectionParams = from_params(params)?;
+    Ok(json!({
+        "json": service.export_postman(&params.collection_id, params.include_secrets)?
+    }))
+}
+
+async fn import_openapi(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ImportDocumentParams = from_params(params)?;
+    to_value(
+        &service
+            .import_openapi(&params.body, params.collection_id.as_deref(), Origin::Mcp)
+            .await?,
+    )
+}
+
+fn export_openapi(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ExportCollectionParams = from_params(params)?;
+    service.export_openapi(&params.collection_id, params.include_secrets)
+}
+
+// -- Diagnostics ------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct CompareEnvironmentsParams {
+    left: String,
+    right: String,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+fn compare_environments(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CompareEnvironmentsParams = from_params(params)?;
+    service.compare_environments(&params.left, &params.right, params.include_secrets)
+}
+
+#[derive(Debug, Deserialize)]
+struct ValidateOpenApiParams {
+    document: String,
+}
+
+fn validate_openapi(params: Value) -> Result<Value, ServiceError> {
+    let params: ValidateOpenApiParams = from_params(params)?;
+    Ok(crate::validate_openapi(&params.document))
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckSchemaParams {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    environment_id: Option<String>,
+    schema: Value,
+}
+
+async fn check_schema(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CheckSchemaParams = from_params(params)?;
+    service
+        .check_api_schema(
+            params.id.as_deref(),
+            params.url.as_deref(),
+            params.environment_id.as_deref(),
+            &params.schema,
+        )
+        .await
+}
+
+#[derive(Debug, Deserialize)]
+struct GenerateTestsParams {
+    id: String,
+}
+
+fn generate_tests(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: GenerateTestsParams = from_params(params)?;
+    service.generate_test_cases(&params.id)
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct AnalyzeParams {
+    #[serde(default)]
+    request_id: Option<String>,
+    #[serde(default)]
+    history_id: Option<String>,
+}
+
+async fn analyze(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: AnalyzeParams = from_params(params)?;
+    service
+        .analyze_response(params.request_id.as_deref(), params.history_id.as_deref())
+        .await
+}
+
+#[derive(Debug, Deserialize)]
+struct BenchmarkParams {
+    id: String,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+}
+
+async fn benchmark(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: BenchmarkParams = from_params(params)?;
+    service
+        .benchmark_request(
+            &params.id,
+            params.iterations.unwrap_or(5),
+            params.environment_id.as_deref(),
+            params.timeout_ms,
+        )
+        .await
+}
+
+#[derive(Debug, Deserialize)]
+struct LoadTestParams {
+    id: String,
+    #[serde(default)]
+    requests: Option<usize>,
+    #[serde(default)]
+    concurrency: Option<usize>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    environment_id: Option<String>,
+}
+
+async fn load_test(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: LoadTestParams = from_params(params)?;
+    service
+        .run_load_test(
+            &params.id,
+            params.requests.unwrap_or(20),
+            params.concurrency.unwrap_or(4),
+            params.timeout_ms,
+            params.environment_id.as_deref(),
+        )
+        .await
+}
+
+fn from_params<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, ServiceError> {
+    if params.is_null() {
+        return serde_json::from_value(Value::Object(Default::default()))
+            .map_err(|e| ServiceError::Invalid(format!("invalid arguments: {e}")));
+    }
+    serde_json::from_value(params)
+        .map_err(|e| ServiceError::Invalid(format!("invalid arguments: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use rustman_core::domain::group::Group;
+    use rustman_core::store::Workspace;
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn clear_history_needs_only_confirmation() {
+        let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
+        let result = dispatch(&service, "history.clear", json!({"confirm": true}))
+            .await
+            .unwrap();
+        assert_eq!(result, json!({"cleared": true}));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_variable_requires_confirmation() {
+        let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
+        let environment = service
+            .create_environment(
+                "test",
+                [("token".to_owned(), "secret".to_owned())].into(),
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        let params = json!({"environment_id": environment.id, "name": "token"});
+        let error = dispatch(&service, "environments.delete_variable", params.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "confirmation_required");
+
+        dispatch(
+            &service,
+            "environments.delete_variable",
+            json!({
+                "environment_id": environment.id,
+                "name": "token",
+                "confirm": true
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            service
+                .get_environment(&environment.id)
+                .unwrap()
+                .variables
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_cyclic_group_tree_is_bounded() {
+        let group = |id: &str, parent: &str| Group {
+            id: id.to_owned(),
+            parent_id: parent.to_owned(),
+            parent_is_collection: false,
+            name: id.to_owned(),
+            sort_order: 0,
+        };
+        let workspace = Workspace {
+            groups: vec![group("a", "b"), group("b", "a")],
+            ..Workspace::default()
+        };
+        let ids = crate::workspace::group_subtree(&workspace, "a");
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains("a") && ids.contains("b"));
+    }
+
+    #[test]
+    fn history_bodies_are_cut_on_a_character_boundary() {
+        let mut text = "界".repeat(100_000);
+        truncate_text(&mut text, DEFAULT_VIEW_BYTES);
+        assert!(text.len() <= DEFAULT_VIEW_BYTES);
+        assert!(text.is_char_boundary(text.len()));
+    }
+}

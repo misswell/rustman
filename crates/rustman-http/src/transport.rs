@@ -41,6 +41,9 @@ async fn exchange(
     request: ResolvedRequest<'_>,
     options: &SendOptions,
 ) -> Result<Response, SendError> {
+    if let Some(guard) = options.guard {
+        guard(&request.full_url()).map_err(SendError::Blocked)?;
+    }
     let deadline = Instant::now() + options.timeout;
     let Built {
         request: mut next,
@@ -61,6 +64,9 @@ async fn exchange(
         };
         if redirects.len() == redirect::MAX_REDIRECTS {
             return Err(SendError::TooManyRedirects);
+        }
+        if let Some(guard) = options.guard {
+            guard(to.as_str()).map_err(SendError::Blocked)?;
         }
         redirects.push(Redirect {
             status: response.status().as_u16(),

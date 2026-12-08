@@ -8,13 +8,10 @@ mod source;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::group::ImportedCollection;
-use rustman_core::domain::model::Request;
-use rustman_core::run::{Runner, SendOptions};
-use rustman_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
-use rustman_http::{ReqwestTransport, TlsOptions, try_build_client};
-use rustman_script::Engine;
+use rustman_core::domain::group::{Group, ImportedCollection};
+use rustman_core::store::Change;
+use rustman_service::{Origin, PermissionMode, SendRequestOptions, Service, ServiceSettings};
+use tokio_util::sync::CancellationToken;
 
 use crate::args::{Command, RunOptions, USAGE};
 use crate::report::Outcome;
@@ -65,26 +62,11 @@ impl log::Log for StderrLog {
     fn flush(&self) {}
 }
 
-/// The scripting engine, or nothing with `--no-scripts`.
-struct Scripting {
-    enabled: bool,
-}
-
-impl ScriptHost for Scripting {
-    fn run(&self, source: &str, input: ScriptInput) -> Result<Vec<Effect>, ScriptError> {
-        if self.enabled {
-            Engine.run(source, input)
-        } else {
-            Ok(Vec::new())
-        }
-    }
-}
-
 /// Sends the requests in order, reporting each as it finishes, and returns
 /// how many failed.
 fn run(options: &RunOptions) -> Result<usize, String> {
     let loaded = source::load(options)?;
-    let requests: Vec<&SavedRequest> = loaded
+    let requests: Vec<(String, String)> = loaded
         .collections
         .iter()
         .flat_map(ImportedCollection::all_requests)
@@ -94,6 +76,7 @@ fn run(options: &RunOptions) -> Result<usize, String> {
                 .as_ref()
                 .is_none_or(|wanted| r.id == *wanted || r.name == *wanted)
         })
+        .map(|request| (request.id.clone(), request.name.clone()))
         .collect();
     if requests.is_empty() {
         return Err(match &options.request {
@@ -102,44 +85,98 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         });
     }
 
-    let client = try_build_client(TlsOptions {
-        accept_invalid_certs: options.insecure,
-        ..TlsOptions::default()
-    })?;
-    let runner = Runner::new(
-        ReqwestTransport::new(client),
-        SendOptions {
-            timeout: options.timeout,
-            ..SendOptions::default()
-        },
-    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
 
     let output_error = |e: io::Error| format!("cannot write the results: {e}");
-    let host = Scripting {
-        enabled: options.scripts,
-    };
-    let mut env = loaded.env;
-    let mut out = io::stdout().lock();
-    let mut outcomes = Vec::with_capacity(requests.len());
-    for saved in requests {
-        let request = Request::from(saved.clone());
-        let run = runtime.block_on(runner.run(&host, &loaded.global, request, Some(&mut env)));
-        let outcome = Outcome::new(&saved.name, run);
-        if !options.json {
-            report::line(&mut out, &outcome).map_err(output_error)?;
+    let outcomes = runtime.block_on(async {
+        let service = service_for(&loaded, options).await?;
+        let mut out = io::stdout().lock();
+        let mut outcomes = Vec::with_capacity(requests.len());
+        for (id, name) in requests {
+            let outcome = service
+                .send_request(
+                    &id,
+                    SendRequestOptions {
+                        environment_id: Some(loaded.env.id.clone()),
+                        timeout: Some(options.timeout),
+                        record_history: false,
+                        ..SendRequestOptions::default()
+                    },
+                    CancellationToken::new(),
+                    Origin::Cli,
+                )
+                .await
+                .map_or_else(
+                    |error| Outcome::failed(&name, error.to_string()),
+                    |sent| Outcome::from_send(&name, &sent),
+                );
+            if !options.json {
+                report::line(&mut out, &outcome).map_err(output_error)?;
+            }
+            outcomes.push(outcome);
         }
-        outcomes.push(outcome);
-    }
-    if options.json {
-        report::json(&mut out, &outcomes)
-    } else {
-        report::summary(&mut out, &outcomes)
-    }
-    .map_err(output_error)?;
-    out.flush().map_err(output_error)?;
+        if options.json {
+            report::json(&mut out, &outcomes)
+        } else {
+            report::summary(&mut out, &outcomes)
+        }
+        .map_err(output_error)?;
+        out.flush().map_err(output_error)?;
+        Ok::<_, String>(outcomes)
+    })?;
     Ok(report::failures(&outcomes))
+}
+
+/// Loads the CLI's sources into an in-memory service. The service owns the
+/// send pipeline, so scripts, variable changes and history behave as in the
+/// GUI, while a CLI run never opens the app's database for writing.
+async fn service_for(loaded: &source::Loaded, options: &RunOptions) -> Result<Service, String> {
+    let mut settings = ServiceSettings {
+        timeout: options.timeout,
+        permission: PermissionMode::FullAccess,
+        global_pre_request_script: if options.scripts {
+            loaded.global.pre_request.clone()
+        } else {
+            String::new()
+        },
+        global_test_script: if options.scripts {
+            loaded.global.test.clone()
+        } else {
+            String::new()
+        },
+        ..ServiceSettings::default()
+    };
+    settings.tls.accept_invalid_certs = options.insecure;
+    let service = Service::in_memory(settings).map_err(|error| error.to_string())?;
+
+    let mut changes = Vec::new();
+    for imported in &loaded.collections {
+        changes.push(Change::PutCollection(imported.collection.clone()));
+        changes.extend(
+            imported
+                .all_groups()
+                .into_iter()
+                .map(Group::from)
+                .map(Change::AddGroup),
+        );
+        changes.extend(imported.all_requests().into_iter().map(|request| {
+            let mut request = request.clone();
+            if !options.scripts {
+                request.pre_request_script.clear();
+                request.test_script.clear();
+            }
+            Change::PutRequest(Box::new(request))
+        }));
+    }
+    let mut environment = loaded.env.clone();
+    environment.is_active = true;
+    changes.push(Change::PutEnvironment(environment));
+    service
+        .apply(changes, Origin::Cli)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(service)
 }

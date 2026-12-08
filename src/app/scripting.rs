@@ -1,22 +1,8 @@
-//! Scripts in the app: the shared engine host, and saving what scripts
-//! change.
+//! The app's script-engine re-export, kept for tests that exercise scripts
+//! directly.
 
+#[cfg(test)]
 pub(crate) use rustman_script::Engine;
-
-use rustman_core::script::ScriptsOutcome;
-use rustman_core::store::Change;
-
-use super::AppState;
-
-/// Saves environment `env_id` once a script has changed it, as a manual edit
-/// would.
-pub(crate) fn save_env_changes(state: &AppState, env_id: Option<&str>, outcome: &ScriptsOutcome) {
-    if outcome.env_changed
-        && let Some(env) = state.environments.iter().find(|e| Some(e.id.as_str()) == env_id)
-    {
-        state.write(vec![Change::PutEnvironment(env.clone())]);
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -33,7 +19,11 @@ mod tests {
         ScriptInput::pre_request(&tab.to_request(), env)
     }
 
-    fn test_host_input(tab: &RequestTabState, env: Option<&AppEnvironment>, resp: &HttpResponse) -> ScriptInput {
+    fn test_host_input(
+        tab: &RequestTabState,
+        env: Option<&AppEnvironment>,
+        resp: &HttpResponse,
+    ) -> ScriptInput {
         ScriptInput::test(&tab.to_request(), env, resp)
     }
 

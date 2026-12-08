@@ -370,7 +370,10 @@ fn remove_repo(state: &mut AppState, id: &str, keep_collections: bool) -> Task<M
     }
     let notes: Vec<String> = save_repos(state).into_iter().collect();
     state.status_message = Some(sync::with_notes(
-        format!("Removed {} from Rustman; its folder is untouched", repo.name),
+        format!(
+            "Removed {} from Rustman; its folder is untouched",
+            repo.name
+        ),
         &notes,
     ));
     if state.git_active_repo == id {
@@ -533,6 +536,7 @@ fn apply_global_script(state: &mut AppState, global_script: Option<(String, Stri
     };
     state.global_pre_request_editor = iced::widget::text_editor::Content::with_text(&pre_request);
     state.global_test_editor = iced::widget::text_editor::Content::with_text(&test);
+    crate::app::ipc::sync_service_settings(state);
 }
 
 #[cfg(test)]

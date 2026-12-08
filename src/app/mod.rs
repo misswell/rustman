@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod boot;
+pub(crate) mod ipc;
 mod request_ops;
 mod scripting;
 mod session;
@@ -90,6 +91,20 @@ pub struct AppState {
     pub http_client: OnceCell<reqwest::Client>,
     /// The storage thread; `None` when the database couldn't be opened.
     pub store: Option<store::Store>,
+    /// The same workspace through the shared application service, which the
+    /// local MCP endpoint calls.
+    pub service: Option<rustman_service::Service>,
+    /// MCP-origin workspace changes, delivered to the reducer.
+    pub mcp_ipc: Option<ipc::IpcFeed>,
+    /// Why the MCP endpoint didn't start, if it didn't.
+    pub mcp_status: Option<String>,
+    pub mcp_shutdown: Option<tokio_util::sync::CancellationToken>,
+    pub mcp_http_child: Option<std::process::Child>,
+    pub mcp_http_port_active: Option<u16>,
+    pub mcp_enabled: bool,
+    pub mcp_permission_mode: String,
+    pub mcp_http_enabled: bool,
+    pub mcp_http_port_text: String,
     /// Keeps other Rustman processes from writing `data_dir` while this one
     /// runs.
     pub _data_lock: Option<crate::services::storage::DataDirLock>,
@@ -208,6 +223,40 @@ pub(crate) fn scratch_state(data_dir: PathBuf) -> AppState {
 }
 
 impl AppState {
+    /// Replaces the workspace shown by the tree and environment picker with
+    /// one re-read after MCP changed it. Open tabs are left alone.
+    pub(crate) fn replace_workspace(&mut self, workspace: rustman_core::store::Workspace) {
+        let active = self
+            .environments
+            .iter()
+            .find(|environment| environment.is_active)
+            .map(|environment| environment.id.clone());
+        let rustman_core::store::Workspace {
+            collections,
+            groups,
+            requests,
+            mut environments,
+        } = workspace;
+        let mut buckets: HashMap<String, Vec<SavedRequest>> = collections
+            .iter()
+            .map(|collection| (collection.id.clone(), Vec::new()))
+            .collect();
+        for request in requests {
+            if let Some(bucket) = buckets.get_mut(&request.collection_id) {
+                bucket.push(request);
+            }
+        }
+        if let Some(active) = active {
+            for environment in &mut environments {
+                environment.is_active = environment.id == active;
+            }
+        }
+        self.collections = collections;
+        self.groups = groups;
+        self.requests = buckets;
+        self.environments = environments;
+    }
+
     /// Design tokens of the selected theme.
     pub(crate) fn tokens(&self) -> &'static crate::ui::theme::Tokens {
         crate::ui::theme::Tokens::for_theme(self.theme_idx)
@@ -235,7 +284,11 @@ impl AppState {
     /// and text included).
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
         let typed = std::time::Duration::from_millis(self.default_timeout_ms);
-        if typed >= MIN_TIMEOUT { typed } else { rustman_core::run::SendOptions::default().timeout }
+        if typed >= MIN_TIMEOUT {
+            typed
+        } else {
+            rustman_core::run::SendOptions::default().timeout
+        }
     }
 
     /// Whether the typed timeout is being replaced by the stock one.
@@ -316,7 +369,10 @@ impl AppState {
                 tab.body_editor.has_keyboard_focus()
                     || tab.graphql_variables_editor.has_keyboard_focus()
                     || (tab.body_type == crate::domain::request::BodyType::FormData
-                        && tab.form_viewers.values().any(|v| v.editor().has_keyboard_focus()))
+                        && tab
+                            .form_viewers
+                            .values()
+                            .any(|v| v.editor().has_keyboard_focus()))
             }
             RequestTab::Scripts => {
                 tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()
@@ -344,10 +400,14 @@ impl AppState {
         } else {
             (&tab.undo, iced_code_editor::CodeEditor::can_undo)
         };
-        let spent = |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
+        let spent =
+            |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
         let body_editor_spent = tab.active_request_tab == crate::message::RequestTab::Body
             && (spent(&tab.body_editor) || spent(&tab.graphql_variables_editor));
-        !(body_editor_spent && steps.last().is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
+        !(body_editor_spent
+            && steps
+                .last()
+                .is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
     }
 }
 
@@ -444,7 +504,13 @@ pub(crate) fn settle(state: &mut AppState, task: iced::Task<crate::message::Mess
             ),
         None => Vec::new(),
     };
-    messages.extend(state.store.as_ref().map(store::Store::failed_so_far).unwrap_or_default());
+    messages.extend(
+        state
+            .store
+            .as_ref()
+            .map(store::Store::failed_so_far)
+            .unwrap_or_default(),
+    );
     for message in messages {
         let next = crate::app::update::update(state, message);
         settle(state, next);

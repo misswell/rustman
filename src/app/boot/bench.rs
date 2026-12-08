@@ -19,7 +19,10 @@ use crate::domain::group::Group;
 use crate::domain::request::{BodyType, KeyValue};
 use crate::domain::response::HttpResponse;
 use crate::jobs::JobKind;
-use crate::message::{AppMsg, ImportMsg, Message, PaletteMsg, RequestMsg, RequestTab, ResponseMsg, SettingsMsg, SidebarMsg};
+use crate::message::{
+    AppMsg, ImportMsg, Message, PaletteMsg, RequestMsg, RequestTab, ResponseMsg, SettingsMsg,
+    SidebarMsg,
+};
 use crate::services::storage;
 use crate::state::session::AppSession;
 use crate::state::tabs::{RequestTabState, TabManager, TabSnapshot};
@@ -103,7 +106,13 @@ fn copy_dir(from: &Path, to: &Path) {
 /// (the font system, syntect, the glyph metrics) start cold.
 fn in_fresh_process(test: &str, envs: &[(&str, &str)]) {
     let status = Command::new(std::env::current_exe().unwrap())
-        .args([&format!("app::boot::bench::{test}"), "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .args([
+            &format!("app::boot::bench::{test}"),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "1")
         .envs(envs.iter().copied())
         .status()
@@ -155,8 +164,12 @@ struct Frame {
 
 impl Frames {
     fn new() -> Self {
-        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(UI_FONT, Pixels(16.0), Some("tiny-skia")))
-            .expect("software renderer");
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
         Self {
             renderer,
             cache: None,
@@ -170,13 +183,25 @@ impl Frames {
             text_color: state.tokens().text,
         };
         let start = Instant::now();
-        let mut ui = UserInterface::build(crate::ui::layout::view(state), VIEWPORT, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            VIEWPORT,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
         let layout = start.elapsed();
-        ui.draw(&mut self.renderer, &theme, &style, mouse::Cursor::Unavailable);
+        ui.draw(
+            &mut self.renderer,
+            &theme,
+            &style,
+            mouse::Cursor::Unavailable,
+        );
         let drawn = start.elapsed();
         self.cache = Some(ui.into_cache());
         if self.render {
-            let _ = self.renderer.screenshot(Size::new(1280, 800), 1.0, Color::BLACK);
+            let _ = self
+                .renderer
+                .screenshot(Size::new(1280, 800), 1.0, Color::BLACK);
         }
         let total = start.elapsed();
         let frame = Frame {
@@ -184,25 +209,42 @@ impl Frames {
             draw: drawn - layout,
             render: total - drawn,
         };
-        let render = if self.render { format!(", render {} ms", ms(frame.render)) } else { String::new() };
-        note(scenario, &format!("{label}: view+layout {} ms, draw {} ms{render}", ms(frame.layout), ms(frame.draw)));
+        let render = if self.render {
+            format!(", render {} ms", ms(frame.render))
+        } else {
+            String::new()
+        };
+        note(
+            scenario,
+            &format!(
+                "{label}: view+layout {} ms, draw {} ms{render}",
+                ms(frame.layout),
+                ms(frame.draw)
+            ),
+        );
         frame
     }
 }
 
 /// The messages `task` produces, as the runtime would deliver them.
 fn outputs(task: Task<Message>) -> Vec<Message> {
-    let Some(stream) = iced_runtime::task::into_stream(task) else { return Vec::new() };
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
-        stream
-            .filter_map(|action| async move {
-                match action {
-                    Action::Output(message) => Some(message),
-                    _ => None,
-                }
-            })
-            .collect(),
-    )
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(
+            stream
+                .filter_map(|action| async move {
+                    match action {
+                        Action::Output(message) => Some(message),
+                        _ => None,
+                    }
+                })
+                .collect(),
+        )
 }
 
 fn send(state: &mut AppState, msg: Message) -> Task<Message> {
@@ -213,9 +255,13 @@ fn send(state: &mut AppState, msg: Message) -> Task<Message> {
 /// messages it produced, each timed.
 fn round_trip(scenario: &str, label: &str, state: &mut AppState, msg: Message) {
     let task = timed(scenario, &format!("{label}: update"), || send(state, msg));
-    let follow_ups = timed(scenario, &format!("{label}: background task"), || outputs(task));
+    let follow_ups = timed(scenario, &format!("{label}: background task"), || {
+        outputs(task)
+    });
     for (i, msg) in follow_ups.into_iter().enumerate() {
-        let task = timed(scenario, &format!("{label}: update for result {i}"), || send(state, msg));
+        let task = timed(scenario, &format!("{label}: update for result {i}"), || {
+            send(state, msg)
+        });
         drop(task);
     }
 }
@@ -225,9 +271,15 @@ fn json_array(min_bytes: usize, pretty: bool) -> String {
     let mut id = 0;
     while body.len() < min_bytes {
         if pretty {
-            let _ = write!(body, "\n  {{\"id\": {id}, \"name\": \"user-{id}\", \"email\": \"user{id}@example.com\", \"active\": true}},");
+            let _ = write!(
+                body,
+                "\n  {{\"id\": {id}, \"name\": \"user-{id}\", \"email\": \"user{id}@example.com\", \"active\": true}},"
+            );
         } else {
-            let _ = write!(body, "{{\"id\":{id},\"name\":\"user-{id}\",\"email\":\"user{id}@example.com\",\"active\":true}},");
+            let _ = write!(
+                body,
+                "{{\"id\":{id},\"name\":\"user-{id}\",\"email\":\"user{id}@example.com\",\"active\":true}},"
+            );
         }
         id += 1;
     }
@@ -236,7 +288,12 @@ fn json_array(min_bytes: usize, pretty: bool) -> String {
 }
 
 fn small_request(collection: &str, group: Option<String>, i: usize) -> SavedRequest {
-    let mut req = SavedRequest::new_in_group(collection.to_owned(), group, format!("Request {i}"), i as i64);
+    let mut req = SavedRequest::new_in_group(
+        collection.to_owned(),
+        group,
+        format!("Request {i}"),
+        i as i64,
+    );
     req.url = format!("https://api.example.com/v1/resource/{i}?page=1&limit=20");
     req.headers = vec![KeyValue {
         key: "Accept".to_owned(),
@@ -282,7 +339,10 @@ fn make_synthetic(dir: &Path) -> String {
     }
     conn.execute_batch("COMMIT").unwrap();
 
-    let mut session: AppSession = storage::load_session(&conn).ok().flatten().unwrap_or_default();
+    let mut session: AppSession = storage::load_session(&conn)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let mut large = requests[0].clone();
     large.body = json_array(LARGE_BODY, true);
     let mut tabs = vec![snapshot_of(&large)];
@@ -299,7 +359,10 @@ fn wal_bytes(dir: &Path) -> u64 {
 }
 
 fn body_bytes(snap: &TabSnapshot) -> usize {
-    snap.body.len() + snap.graphql_variables.len() + snap.pre_request_script.len() + snap.test_script.len()
+    snap.body.len()
+        + snap.graphql_variables.len()
+        + snap.pre_request_script.len()
+        + snap.test_script.len()
 }
 
 // ── Startup ───────────────────────────────────────────────────────────────────
@@ -321,7 +384,9 @@ fn bench_startup() {
 #[test]
 #[ignore = "bench: child process of bench_startup, not run directly"]
 fn startup_as_app() {
-    let (true, Some(data)) = (is_child(), data()) else { return };
+    let (true, Some(data)) = (is_child(), data()) else {
+        return;
+    };
     let profile = std::env::var("RM_BENCH_PROFILE").unwrap_or_default();
     let s = format!("startup/{profile}");
     let s = s.as_str();
@@ -331,24 +396,47 @@ fn startup_as_app() {
     }
     let process = Instant::now();
     timed(s, "window icon decode (app::run)", crate::app::app_icon);
-    let executor = timed(s, "tokio runtime (iced executor)", || <iced::executor::Default as iced::Executor>::new().unwrap());
-    let state = timed(s, "boot::load (cold: font system starts in the first editor)", || super::load(scratch.path()));
+    let executor = timed(s, "tokio runtime (iced executor)", || {
+        <iced::executor::Default as iced::Executor>::new().unwrap()
+    });
+    let state = timed(
+        s,
+        "boot::load (cold: font system starts in the first editor)",
+        || super::load(scratch.path()),
+    );
     let snaps: Vec<TabSnapshot> = state.tabs.tabs.iter().map(Into::into).collect();
     let bytes: usize = snaps.iter().map(body_bytes).sum();
-    note(s, &format!("restored {} tabs, {} code editors, {bytes} bytes of editor text", snaps.len(), snaps.len() * 5));
+    note(
+        s,
+        &format!(
+            "restored {} tabs, {} code editors, {bytes} bytes of editor text",
+            snaps.len(),
+            snaps.len() * 5
+        ),
+    );
     let task = timed(s, "boot tasks: build (git branch + update check)", || {
         Task::batch([crate::app::update::git_branch_task(&state)])
     });
-    let _ = timed(s, "git branch task (runs off the UI thread)", || outputs(task));
+    let _ = timed(s, "git branch task (runs off the UI thread)", || {
+        outputs(task)
+    });
     timed(s, "compositor font registration (4 fonts)", load_fonts);
     let mut frames = Frames::new();
     let first = frames.frame(s, "first frame", &state);
-    report(s, "process start to first frame, CPU stages (no window/wgpu)", process.elapsed() - first.render);
+    report(
+        s,
+        "process start to first frame, CPU stages (no window/wgpu)",
+        process.elapsed() - first.render,
+    );
     frames.frame(s, "second frame", &state);
     let mut state = state;
     let active = state.tabs.active;
     state.tabs.tabs[active].active_request_tab = RequestTab::Body;
-    frames.frame(s, "first frame with a code editor on screen (syntect loads)", &state);
+    frames.frame(
+        s,
+        "first frame with a code editor on screen (syntect loads)",
+        &state,
+    );
     frames.frame(s, "next frame", &state);
     drop(executor);
 }
@@ -357,7 +445,9 @@ fn startup_as_app() {
 #[test]
 #[ignore = "bench: child process of bench_startup, not run directly"]
 fn startup_stages() {
-    let (true, Some(data)) = (is_child(), data()) else { return };
+    let (true, Some(data)) = (is_child(), data()) else {
+        return;
+    };
     let s = "startup stages/real";
     let scratch = Scratch::copy_of(&data, "stages");
     let dir = scratch.path();
@@ -366,31 +456,60 @@ fn startup_stages() {
     });
     timed(s, "register the 4 bundled fonts", load_fonts);
     timed(s, "measure 'a' in MONO", || glyph_width("a"));
-    timed(s, "measure '汉' in MONO (fallback font search)", || glyph_width("汉"));
+    timed(s, "measure '汉' in MONO (fallback font search)", || {
+        glyph_width("汉")
+    });
     let conn = timed(s, "DB open + migrations", || storage::open(&dir).unwrap());
-    let collections = timed(s, "collections", || storage::get_collections(&conn).unwrap());
-    timed(s, "history summaries", || storage::history_summaries(&conn, crate::state::sidebar::HISTORY_LISTED).unwrap());
+    let collections = timed(s, "collections", || {
+        storage::get_collections(&conn).unwrap()
+    });
+    timed(s, "history summaries", || {
+        storage::history_summaries(&conn, crate::state::sidebar::HISTORY_LISTED).unwrap()
+    });
     timed(s, "groups", || storage::get_groups(&conn).unwrap());
-    timed(s, "environments", || storage::get_environments(&conn).unwrap());
+    timed(s, "environments", || {
+        storage::get_environments(&conn).unwrap()
+    });
     timed(s, "requests (one query per collection)", || {
         for c in &collections {
             storage::get_requests(&conn, &c.id).unwrap();
         }
     });
-    let session: AppSession = timed(s, "session read + decode", || storage::load_session(&conn).unwrap().unwrap_or_default());
-    let tabs = timed(s, "restore tabs (from_snapshot: 5 code editors each)", || {
-        session.tabs.iter().cloned().map(RequestTabState::from_snapshot).collect::<Vec<_>>()
+    let session: AppSession = timed(s, "session read + decode", || {
+        storage::load_session(&conn).unwrap().unwrap_or_default()
     });
+    let tabs = timed(
+        s,
+        "restore tabs (from_snapshot: 5 code editors each)",
+        || {
+            session
+                .tabs
+                .iter()
+                .cloned()
+                .map(RequestTabState::from_snapshot)
+                .collect::<Vec<_>>()
+        },
+    );
     for snap in session.tabs.iter().filter(|t| body_bytes(t) > 0).take(2) {
         let snap = snap.clone();
         let bytes = body_bytes(&snap);
-        timed(s, &format!("  one tab with {bytes} bytes of editor text"), || RequestTabState::from_snapshot(snap));
+        timed(
+            s,
+            &format!("  one tab with {bytes} bytes of editor text"),
+            || RequestTabState::from_snapshot(snap),
+        );
     }
     timed(s, "  one empty tab", RequestTabState::new);
-    timed(s, "git repo registry", || crate::services::repos::load(&dir));
-    timed(s, "git identity (repo config)", || crate::services::vcs::resolve_identity(&dir.join("collections")));
+    timed(s, "git repo registry", || {
+        crate::services::repos::load(&dir)
+    });
+    timed(s, "git identity (repo config)", || {
+        crate::services::vcs::resolve_identity(&dir.join("collections"))
+    });
     drop((tabs, conn));
-    timed(s, "boot::load again (warm caches)", || super::load(dir.clone()));
+    timed(s, "boot::load again (warm caches)", || {
+        super::load(dir.clone())
+    });
 }
 
 // ── Shutdown ──────────────────────────────────────────────────────────────────
@@ -399,7 +518,9 @@ fn startup_stages() {
 #[test]
 #[ignore = "bench: close and teardown on a copy of RM_BENCH_DATA"]
 fn bench_shutdown() {
-    let (false, Some(data)) = (is_child(), bench_data()) else { return };
+    let (false, Some(data)) = (is_child(), bench_data()) else {
+        return;
+    };
     load_fonts();
     for profile in ["real", "synthetic"] {
         let s = format!("shutdown/{profile}");
@@ -413,12 +534,26 @@ fn bench_shutdown() {
         for _ in 0..5 {
             crate::app::session::persist_session(&mut state);
         }
-        note(s, &format!("WAL after 5 autosaves: {} bytes", wal_bytes(&dir)));
-        let session = timed(s, "persist: snapshot every tab (editor content copies)", || {
-            crate::app::session::session_from_state(&state)
+        note(
+            s,
+            &format!("WAL after 5 autosaves: {} bytes", wal_bytes(&dir)),
+        );
+        let session = timed(
+            s,
+            "persist: snapshot every tab (editor content copies)",
+            || crate::app::session::session_from_state(&state),
+        );
+        let json = timed(s, "persist: serde_json::to_string", || {
+            serde_json::to_string(&session).unwrap()
         });
-        let json = timed(s, "persist: serde_json::to_string", || serde_json::to_string(&session).unwrap());
-        note(s, &format!("session blob {} bytes, {} tabs", json.len(), session.tabs.len()));
+        note(
+            s,
+            &format!(
+                "session blob {} bytes, {} tabs",
+                json.len(),
+                session.tabs.len()
+            ),
+        );
         let db = &state.db();
         timed(s, "persist: SQLite upsert + WAL fsync", || {
             db.execute(
@@ -427,20 +562,40 @@ fn bench_shutdown() {
             )
             .unwrap()
         });
-        timed(s, "persist_session total (what WindowCloseRequested runs)", || {
-            crate::app::session::persist_session(&mut state)
-        });
+        timed(
+            s,
+            "persist_session total (what WindowCloseRequested runs)",
+            || crate::app::session::persist_session(&mut state),
+        );
         state.session_dirty = false;
         let task = timed(s, "update(WindowCloseRequested) total", || {
-            send(&mut state, Message::App(AppMsg::WindowCloseRequested(iced::window::Id::unique())))
+            send(
+                &mut state,
+                Message::App(AppMsg::WindowCloseRequested(iced::window::Id::unique())),
+            )
         });
         drop(task);
-        note(s, &format!("dirty after the close handler: {}", state.session_dirty));
-        let tabs = std::mem::replace(&mut state.tabs, TabManager { tabs: Vec::new(), active: 0 });
+        note(
+            s,
+            &format!("dirty after the close handler: {}", state.session_dirty),
+        );
+        let tabs = std::mem::replace(
+            &mut state.tabs,
+            TabManager {
+                tabs: Vec::new(),
+                active: 0,
+            },
+        );
         timed(s, "teardown: drop tabs", || drop(tabs));
         let wal = wal_bytes(&dir);
         let store = state.store.take();
-        timed(s, &format!("teardown: stop the store thread and close SQLite (checkpoints a {wal}-byte WAL)"), || drop(store));
+        timed(
+            s,
+            &format!(
+                "teardown: stop the store thread and close SQLite (checkpoints a {wal}-byte WAL)"
+            ),
+            || drop(store),
+        );
         timed(s, "teardown: drop the rest of the state", || drop(state));
     }
     let s = "shutdown/runtime";
@@ -454,7 +609,11 @@ fn bench_shutdown() {
         .await;
     });
     std::thread::sleep(Duration::from_millis(5));
-    timed(s, "drop the tokio runtime with a 10 MB pretty-print in flight", || drop(runtime));
+    timed(
+        s,
+        "drop the tokio runtime with a 10 MB pretty-print in flight",
+        || drop(runtime),
+    );
     let runtime = <iced::executor::Default as iced::Executor>::new().unwrap();
     timed(s, "drop an idle tokio runtime", || drop(runtime));
 }
@@ -465,7 +624,9 @@ fn bench_shutdown() {
 #[test]
 #[ignore = "bench: everyday actions on a copy of RM_BENCH_DATA"]
 fn bench_everyday() {
-    let (false, Some(data)) = (is_child(), bench_data()) else { return };
+    let (false, Some(data)) = (is_child(), bench_data()) else {
+        return;
+    };
     load_fonts();
     let scratch = Scratch::copy_of(&data, "everyday");
     let dir = scratch.path();
@@ -475,19 +636,31 @@ fn bench_everyday() {
     frames.frame("warm-up", "first frame", &state);
 
     let s = "switch tab";
-    for (label, i) in [("to a small tab", 10), ("to another small tab", 11), ("to the 5 MB-body tab", 0), ("back to a small tab", 12)] {
-        let _ = timed(s, &format!("{label}: update"), || send(&mut state, Message::Request(RequestMsg::SwitchTab(i))));
+    for (label, i) in [
+        ("to a small tab", 10),
+        ("to another small tab", 11),
+        ("to the 5 MB-body tab", 0),
+        ("back to a small tab", 12),
+    ] {
+        let _ = timed(s, &format!("{label}: update"), || {
+            send(&mut state, Message::Request(RequestMsg::SwitchTab(i)))
+        });
         frames.frame(s, &format!("{label}: frame"), &state);
         frames.frame(s, &format!("{label}: next frame"), &state);
     }
-    timed(s, "of which persist_session (50 tabs, 5 MB body)", || crate::app::session::persist_session(&mut state));
+    timed(s, "of which persist_session (50 tabs, 5 MB body)", || {
+        crate::app::session::persist_session(&mut state)
+    });
 
     let s = "type in URL bar";
     let _ = send(&mut state, Message::Request(RequestMsg::SwitchTab(10)));
     frames.frame(s, "settle", &state);
     for c in ['/', 'x', 'y'] {
-        let action = iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert(c));
-        let _ = timed(s, &format!("'{c}': update"), || send(&mut state, Message::Request(RequestMsg::UrlEdited(action))));
+        let action =
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert(c));
+        let _ = timed(s, &format!("'{c}': update"), || {
+            send(&mut state, Message::Request(RequestMsg::UrlEdited(action)))
+        });
         frames.frame(s, &format!("'{c}': frame"), &state);
     }
 
@@ -497,20 +670,38 @@ fn bench_everyday() {
     frames.frame(s, "settle", &state);
     for c in ['a', 'b', 'c'] {
         let _ = timed(s, &format!("'{c}': update"), || {
-            send(&mut state, Message::Request(RequestMsg::BodyEdited(iced_code_editor::Message::CharacterInput(c))))
+            send(
+                &mut state,
+                Message::Request(RequestMsg::BodyEdited(
+                    iced_code_editor::Message::CharacterInput(c),
+                )),
+            )
         });
         frames.frame(s, &format!("'{c}': frame"), &state);
     }
-    note(s, &format!("dirty after typing: {} (the 3 s autosave then runs persist_session)", state.session_dirty));
+    note(
+        s,
+        &format!(
+            "dirty after typing: {} (the 3 s autosave then runs persist_session)",
+            state.session_dirty
+        ),
+    );
 
     let s = "format 5 MB body";
-    round_trip(s, "FormatBody", &mut state, Message::Request(RequestMsg::FormatBody));
+    round_trip(
+        s,
+        "FormatBody",
+        &mut state,
+        Message::Request(RequestMsg::FormatBody),
+    );
     frames.frame(s, "frame", &state);
 
     let s = "send + 10 MB response";
     let _ = send(&mut state, Message::Request(RequestMsg::SwitchTab(10)));
     frames.frame(s, "settle", &state);
-    let task = timed(s, "Send: update (until the request leaves)", || send(&mut state, Message::Request(RequestMsg::Send)));
+    let task = timed(s, "Send: update (until the request leaves)", || {
+        send(&mut state, Message::Request(RequestMsg::Send))
+    });
     drop(task);
     let tab = state.tabs.active_tab_mut();
     let (generation, _) = tab.jobs.start(JobKind::Request);
@@ -528,59 +719,92 @@ fn bench_everyday() {
         duration_ms: 120,
         ..HttpResponse::default()
     };
-    let result = crate::services::http::HttpResult {
-        tab_id,
-        env_id: None,
-        request,
-        response,
-    };
-    round_trip(s, "HttpResponse", &mut state, Message::App(AppMsg::HttpResponse { generation, result: Box::new(result) }));
+    let result =
+        crate::services::http::HttpResult::from_test_parts(tab_id, request, None, response);
+    round_trip(
+        s,
+        "HttpResponse",
+        &mut state,
+        Message::App(AppMsg::HttpResponse {
+            generation,
+            result: Box::new(result),
+        }),
+    );
     frames.frame(s, "viewer first page: frame", &state);
     frames.frame(s, "viewer first page: next frame", &state);
-    let _ = timed(s, "page 2: update", || send(&mut state, Message::Response(ResponseMsg::ViewerPageNext)));
+    let _ = timed(s, "page 2: update", || {
+        send(&mut state, Message::Response(ResponseMsg::ViewerPageNext))
+    });
     frames.frame(s, "page 2: frame", &state);
 
     let s = "search in 10 MB response";
     let _ = send(&mut state, Message::Response(ResponseMsg::SearchOpen));
     for query in ["u", "user-9", "user-99999"] {
         let _ = timed(s, &format!("'{query}': update"), || {
-            send(&mut state, Message::Response(ResponseMsg::SearchQueryChanged(query.to_owned())))
+            send(
+                &mut state,
+                Message::Response(ResponseMsg::SearchQueryChanged(query.to_owned())),
+            )
         });
         let tab = state.tabs.active_tab();
         if let Some(edit) = tab.viewer_search.unscanned {
-            let settled = Message::Response(ResponseMsg::SearchSettled { tab_id: tab.id.clone(), edit });
-            let _ = timed(s, &format!("'{query}': scan once typing pauses"), || send(&mut state, settled));
+            let settled = Message::Response(ResponseMsg::SearchSettled {
+                tab_id: tab.id.clone(),
+                edit,
+            });
+            let _ = timed(s, &format!("'{query}': scan once typing pauses"), || {
+                send(&mut state, settled)
+            });
         }
         frames.frame(s, &format!("'{query}': frame"), &state);
     }
     let _ = send(&mut state, Message::Response(ResponseMsg::SearchClose));
 
     let s = "palette";
-    let _ = timed(s, "open: update", || send(&mut state, Message::Palette(PaletteMsg::Open)));
+    let _ = timed(s, "open: update", || {
+        send(&mut state, Message::Palette(PaletteMsg::Open))
+    });
     frames.frame(s, "open: frame", &state);
     for query in ["r", "re", "req", "request 19"] {
-        let _ = timed(s, &format!("'{query}': update"), || send(&mut state, Message::Palette(PaletteMsg::QueryChanged(query.to_owned()))));
+        let _ = timed(s, &format!("'{query}': update"), || {
+            send(
+                &mut state,
+                Message::Palette(PaletteMsg::QueryChanged(query.to_owned())),
+            )
+        });
         frames.frame(s, &format!("'{query}': frame"), &state);
     }
     let _ = send(&mut state, Message::Palette(PaletteMsg::Close));
 
     let s = "settings";
     let _ = timed(s, "open: update", || {
-        send(&mut state, Message::Settings(SettingsMsg::PageSelected(crate::ui::settings::Page::General)))
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::General,
+            )),
+        )
     });
     frames.frame(s, "open: frame", &state);
     frames.frame(s, "open: next frame", &state);
-    let _ = timed(s, "close: update", || send(&mut state, Message::Settings(SettingsMsg::Closed)));
+    let _ = timed(s, "close: update", || {
+        send(&mut state, Message::Settings(SettingsMsg::Closed))
+    });
     frames.frame(s, "close: frame", &state);
 
     let s = "sidebar tree";
     let click = |state: &mut AppState, id: &str| {
-        let _ = send(state, Message::Sidebar(SidebarMsg::ItemPressed(id.to_owned())));
+        let _ = send(
+            state,
+            Message::Sidebar(SidebarMsg::ItemPressed(id.to_owned())),
+        );
         let _ = send(state, Message::Sidebar(SidebarMsg::ItemDragEnd));
     };
     state.sidebar.expanded.remove(&synth_id);
     frames.frame(s, "settle", &state);
-    timed(s, "expand the 30-folder collection: update", || click(&mut state, &synth_id));
+    timed(s, "expand the 30-folder collection: update", || {
+        click(&mut state, &synth_id)
+    });
     frames.frame(s, "expand the 30-folder collection: frame", &state);
     timed(s, "expand all 30 folders (2,000 rows): update", || {
         for f in 0..SYNTH_FOLDERS {
@@ -589,19 +813,34 @@ fn bench_everyday() {
     });
     frames.frame(s, "2,000 rows visible: frame", &state);
     frames.frame(s, "2,000 rows visible: next frame", &state);
-    let scrolled = Message::Sidebar(SidebarMsg::TreeScrolled(1_000.0 * crate::ui::theme::ROW_HEIGHT));
-    let _ = timed(s, "scroll to row 1,000: update", || send(&mut state, scrolled));
+    let scrolled = Message::Sidebar(SidebarMsg::TreeScrolled(
+        1_000.0 * crate::ui::theme::ROW_HEIGHT,
+    ));
+    let _ = timed(s, "scroll to row 1,000: update", || {
+        send(&mut state, scrolled)
+    });
     frames.frame(s, "scrolled to row 1,000: frame", &state);
-    timed(s, "collapse the collection: update", || click(&mut state, &synth_id));
+    timed(s, "collapse the collection: update", || {
+        click(&mut state, &synth_id)
+    });
     frames.frame(s, "collapse the collection: frame", &state);
 
     let s = "import Postman (2,000 requests)";
     let postman = postman_collection();
     note(s, &format!("file {} bytes", postman.len()));
-    let outcome = timed(s, "parse (off the UI thread)", || crate::services::import::import_collection(&postman).unwrap());
-    let _ = timed(s, "CollectionsImported: update (DB writes on the UI thread)", || {
-        send(&mut state, Message::Import(ImportMsg::CollectionsImported(outcome)))
+    let outcome = timed(s, "parse (off the UI thread)", || {
+        crate::services::import::import_collection(&postman).unwrap()
     });
+    let _ = timed(
+        s,
+        "CollectionsImported: update (DB writes on the UI thread)",
+        || {
+            send(
+                &mut state,
+                Message::Import(ImportMsg::CollectionsImported(outcome)),
+            )
+        },
+    );
     frames.frame(s, "frame", &state);
 
     let s = "idle";
@@ -612,7 +851,12 @@ fn bench_everyday() {
             "after the autosave: dirty {}, tabs loading {}, ws subscriptions {}",
             state.session_dirty,
             state.tabs.tabs.iter().filter(|t| t.is_loading).count(),
-            state.tabs.tabs.iter().filter(|t| t.ws.connecting || t.ws.connected).count()
+            state
+                .tabs
+                .tabs
+                .iter()
+                .filter(|t| t.ws.connecting || t.ws.connected)
+                .count()
         ),
     );
 }

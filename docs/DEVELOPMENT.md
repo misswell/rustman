@@ -10,13 +10,14 @@ You need Rust 1.88 or newer: the code is edition 2024 and uses let chains, and s
 
 - `cargo build --release` builds the app at `target/release/rustman`. A plain `cargo build` in the root builds only the app package.
 - `cargo build --release -p rustman-cli` builds the command line runner at `target/release/rustman-cli`.
+- `cargo build --release -p rustman-mcp` builds the MCP server at `target/release/rustman-mcp`.
 - `cargo run` for day to day work.
 
 For distro packaging, build with `--no-default-features`. That compiles out the in-app updater (the launch check, the Updates card in Settings → About, the update banner, and the binary-swapping code), so the package manager is the only thing that delivers updates.
 
 ## Workspace layout
 
-The root package is the `rustman` app (iced). Everything below the UI lives in library crates under `crates/`, and none of them depends on iced. Dependencies point one way. `rustman-core` and `rustman-update` depend on no other Rustman crate, the other libraries depend on core alone, and only the app and `rustman-cli` combine several. Each crate in the table depends only on crates above it.
+The root package is the `rustman` app (iced). Everything below the UI lives in library crates under `crates/`, and none of them depends on iced. Dependencies point one way. `rustman-core` and `rustman-update` depend on no other Rustman crate; most libraries depend on core, `rustman-service` combines the domain, transport, scripting, storage and format crates, and the GUI, CLI and MCP server sit on top. Each crate in the table depends only on crates above it.
 
 | Crate | What it owns | Depends on |
 |-------|--------------|------------|
@@ -27,10 +28,13 @@ The root package is the `rustman` app (iced). Everything below the UI lives in l
 | `rustman-store` | SQLite persistence (rusqlite). `SqliteStore` implements the core storage ports, and `StoreThread` runs one on its own thread, jobs in order. Also free functions over a `Connection`, the interface the app still uses: collections, groups, requests, environments, history (with `history_summaries` that never read requests, and bodies over 10 MiB left out), and the session blob, generic over its type. Numbered migrations tracked in `PRAGMA user_version`; multi-statement writes run in a savepoint. `data_dir` holds the lock that lets one process write a data directory. | core, rusqlite, tokio (sync) |
 | `rustman-git` | `vcs` (the git working tree with one JSON file per collection, via git2 and your system git: history, branches, remotes, identity, and keeping local secrets on read-back) and `repos` (the `git_repos.json` registry). Writes are atomic. | core, git2 |
 | `rustman-update` | The in-app self-update: `check` and `install` against the GitHub releases, verified against the release's `SHA256SUMS`, and `restart`. The app depends on it only with the `self-update` feature. | reqwest, self-replace, sha2, flate2/tar (zip on Windows) |
-| `rustman-cli` | The `rustman-cli` binary. `rustman-cli run <SOURCE>` sends a collection's requests from a Rustman or Postman file, or from the app's saved data, with `--env`/`--var`, a table or `--json`, and exit status 1 when a request fails: no response, a status from 400, or a failed test. It runs the pre-request and test scripts (plus the app's global ones for a saved collection) unless `--no-scripts`, and what one request's scripts set, the next one reads. | core, formats, http, script, store |
+| `rustman-service` | The shared application service. It owns workspace CRUD, the send pipeline (scripts, environment updates, HTTP, tests and history), bounded asynchronous runs, imports/exports, response diagnostics, permissions, redaction and the JSON-RPC method dispatcher used by MCP and IPC. The GUI, CLI and MCP server all call it. | core, formats, http, script, store |
+| `rustman-ipc` | The local MCP transport: Unix sockets and Windows named pipes, length-prefixed JSON frames, protocol/token handshake, private endpoint permissions, authenticated client-presence callbacks and the client used by `rustman-mcp`. It owns transport only; every method goes through `rustman-service`. | tokio, serde |
+| `rustman-mcp` | The `rustman-mcp` binary: 53 rmcp tools, resources, prompts, STDIO, loopback Streamable HTTP, and backend selection between the GUI's IPC endpoint and a headless service. It never implements HTTP, storage or scripts itself. | service, ipc, rmcp, tokio, serde |
+| `rustman-cli` | The `rustman-cli` binary. `rustman-cli run <SOURCE>` sends a collection's requests from a Rustman or Postman file, or from the app's saved data, with `--env`/`--var`, a table or `--json`, and exit status 1 when a request fails: no response, a status from 400, or a failed test. It runs the pre-request and test scripts (plus the app's global ones for a saved collection) unless `--no-scripts`, and what one request's scripts set, the next one reads. Sends and script rules come from `rustman-service`. | service, core, formats, store |
 | `rustman-testkit` | Dev-only: deterministic fixture builders, JSON comparison, and self-cleaning temp dirs, shared by every crate's tests and by the app's golden tests. | core |
 
-The app depends on core, formats, git, http, script and store, and on update behind `self-update`.
+The app depends on core, formats, git, http, script, service and store, on IPC for its local MCP endpoint, and on update behind `self-update`.
 
 Each library crate uses a typed `thiserror` error. At the boundary the ports report `TransportError`, `ScriptError` and `StoreError`, and the older free functions `Result<_, String>`; all carry text worded for the user.
 
@@ -43,7 +47,7 @@ Inside the app, `src/` splits into six concerns.
 | `domain/` | Re-exports `rustman_core::domain`, so `crate::domain::…` paths keep working. |
 | `state/` | Mutable runtime state. `RequestTabState` and `TabSnapshot` (`tabs.rs`), `AppSession` (`session.rs`), sidebar and Git panel state. This is the in-memory model the UI draws and the reducers change. |
 | `services/` | `curl`, `import`, `websocket`, `vcs` and `repos` re-export the crates above, and `http` re-exports `rustman-http` plus the app's `HttpResult`. `storage` re-exports `rustman-store` and fixes the session type to `AppSession`. `update` re-exports `rustman-update` when the `self-update` feature is on. The app's own: `format.rs` (response search and paging, plus re-exports of `rustman_core::text::pretty_json` and `rustman_formats::html`), `files.rs` (reading picked files without trusting their reported size, so `/dev/zero` and FIFOs are refused), and `spreadsheet.rs`. |
-| `app/` | The core. `mod.rs` holds `AppState` and the `update()` entry, `boot.rs` builds the first state from SQLite, `session.rs` persists the session (debounced, written on the store thread), `store.rs` queues writes on the storage thread, `request_ops.rs` sends the active tab, `scripting.rs` saves what scripts change, `subscription.rs` wires events, and `update/` holds the per-message reducers. |
+| `app/` | The core. `mod.rs` holds `AppState` and the `update()` entry, `boot.rs` builds the first state from SQLite and the shared service, `session.rs` persists the session (debounced, written on the store thread), `store.rs` queues GUI writes on the storage thread, `request_ops.rs` sends the active tab through `Service::send_draft`, `ipc.rs` hosts MCP over the local socket and tracks clients, `subscription.rs` wires events, and `update/` holds the per-message reducers. |
 | `ui/` | View code only. It reads `AppState` and emits messages. It never mutates state. |
 | `jobs/` | Background task bookkeeping. `JobManager` (`manager.rs`) is a per-tab generation and cancellation slot table keyed by `JobKind`. |
 
@@ -59,13 +63,9 @@ Background jobs are superseded, not raced. `JobManager::start` cancels the slot'
 
 ### Sending a request
 
-`request_ops::send_request` does what `Runner::run` does, split where the app has to touch its state:
+`request_ops::send_request` builds the tab's draft and active environment, then calls `Service::send_draft`. The service runs the global and request pre-request scripts, resolves `{{variables}}`, checks the network policy, executes through `Runner`, runs the test scripts against what was sent, persists environment changes and appends history. The task still owns the tab's `JobManager` token, so a second Send cancels the first and a stale generation is dropped when its outcome arrives.
 
-1. `tab.to_request()` builds a `Request`, and `prepare` runs the global and then the request's pre-request script on it. Environment changes are saved at once. A failed script stops here and shows its error as the response.
-2. `model.resolve(env)` expands `{{variables}}` after the scripts, so a value `set_env` wrote is the one sent, and `Runner::execute` sends it as a task.
-3. When `AppMsg::HttpResponse` arrives with a current generation, `run_tests` runs the test scripts against the request as sent, and the request goes into history as sent, under a new id.
-
-`rustman-cli` calls `Runner::run`, which does all three in one call.
+GUI code does not rerun scripts in the reducer. `AppMsg::HttpResponse` applies the returned `SendOutcome`: response, test results, script logs, environment, history summary and failure text. MCP and CLI enter the same service directly; IPC wraps the same RPC dispatcher. This is the single business pipeline behind all three entry points.
 
 ### Persistence
 
@@ -74,6 +74,8 @@ There are two storage layers and they are not equals.
 1. **SQLite (`rustman-store`) is the source of truth.** Collections, requests, environments, history, and the session blob are read at boot and written on every change. A `SavedRequest` is serialized whole to JSON and kept as a row. The data directory is `dirs::data_dir()/rustman` (`~/.local/share/rustman` on Linux), and the CLI reads the same one unless given `--data-dir`.
 
    Boot reads everything in one snapshot before the first frame, then hands the connection to a `StoreThread` (`app::store`). From then on every write is queued there as one transaction, in order, so the UI thread never waits on SQLite; a failure comes back as `AppMsg::StoreFailed` and shows in the status line. The session is snapshotted on the UI thread but serialized and written on the store thread, 1.5 s after the last change (`session::AUTOSAVE_PAUSE`), and switching tabs writes nothing. `session::save_before_exit` writes the session only if something changed and waits for it before the process ends. Only one process writes a data directory: a second one, or a build older than the database's schema, opens it read-only and says so.
+
+   When the GUI owns the data directory, `Service::from_store_thread` gives the in-process MCP handler the same writer queue as the window. There is one SQLite connection and one ordered writer, and the directory lock keeps every other process out. A headless MCP server takes the lock itself with `Service::open_owned`. If the lock is held, `rustman-mcp` retries the GUI's IPC endpoint instead of opening a second writer.
 
 2. **The git store (`rustman-git`) sits on top of SQLite as a version layer.** It is a git repo with one pretty-printed `{collection_id}.json` per collection (the `Collection`, its requests and its folders) and a `global.json` with the global scripts. Commits are manual; there is no commit on save. The store is two way: restore reads a commit's collections back into SQLite and the live state, and clone, open folder, pull and branch switch read the working tree back through `load_collections_from`. Clone, fetch, pull and push run through your system git, so they reuse your SSH keys and logins. Branches, the working diff, the log and multiple repos are wired in the Source Control panel.
 
@@ -111,7 +113,7 @@ Never bless to make a refactor pass.
 
 `crates/rustman-http/tests/wire.rs` sends requests through the real transport to a one-shot server on a free local port and checks the raw bytes it received: headers, query strings, bodies, multipart, redirects and response decoding. `websocket.rs` does the same for WebSocket. In the app, `request_ops` has a test that sends with scripts to a local server and checks that `set_env` and `set_body` reach the wire.
 
-The other integration suites are `rustman-store/tests/` (storage, workspace, data directory), `rustman-git/tests/vcs.rs`, and `rustman-cli/tests/cli.rs`.
+The other integration suites are `rustman-store/tests/` (storage, workspace, data directory), `rustman-git/tests/vcs.rs`, `rustman-cli/tests/cli.rs`, `rustman-service/tests/` (send/script/history parity, workflows and ownership), `rustman-ipc/src/server.rs` (handshake, token, framing, presence) and `rustman-mcp` (53-tool discovery, resources, prompts, structured errors and loopback HTTP restriction).
 
 ### CI and lints
 
@@ -196,7 +198,8 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Git identity | works | Settings → Git override, else the repo's resolved git config. No hardcoded fallback. |
 | Pre-request and test scripts | works | `rustman_core::script::prepare` and `run_tests` run the global script, then the request's own, through the `rustman-script` `Engine`, and apply the effects (`SetHeader`, `SetBody`, `SetEnv`, `Test`, `Log`). Variables are expanded after the pre-request scripts. Results and the Console show in the Tests tab. |
 | Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, and AES-256-GCM. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops, no user-defined functions, no regex. |
-| Command line runner | works | `rustman-cli run`; see the crate table. Not in the release archives yet. |
+| Command line runner | works | `rustman-cli run`; see the crate table. Each release ships `rustman-cli` archives beside the app. |
+| MCP server | works | `rustman-mcp` with 53 tools, resources and prompts over STDIO, loopback Streamable HTTP or the GUI's local IPC endpoint. See [MCP.md](MCP.md). |
 | Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |

@@ -108,7 +108,7 @@ fn decoded_len(data: &str) -> usize {
 }
 
 /// A history entry without its request, for listing many cheaply.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistorySummary {
     pub id: String,
     pub timestamp: i64,

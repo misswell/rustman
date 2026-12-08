@@ -1,12 +1,12 @@
 use iced::Task;
+#[cfg(test)]
 use rustman_core::script::run_tests;
-use rustman_core::store::HistoryStore;
+use rustman_core::store::WorkspaceStore;
 
 use crate::app::AppState;
-use crate::app::scripting::{Engine, save_env_changes};
+#[cfg(test)]
+use crate::app::scripting::Engine;
 use crate::app::session::{AUTOSAVE_PAUSE, persist_session, save_before_exit};
-use crate::domain::collection::SavedRequest;
-use crate::domain::history::HistoryEntry;
 use crate::domain::response::{BinaryPreviewKind, HttpResponse};
 use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message};
@@ -35,7 +35,9 @@ impl Preview {
     fn of(resp: &HttpResponse) -> Self {
         if !resp.is_binary {
             Preview::Text
-        } else if matches!(resp.binary_preview_kind(), BinaryPreviewKind::Spreadsheet) && resp.body_size <= PREVIEW_BYTE_LIMIT {
+        } else if matches!(resp.binary_preview_kind(), BinaryPreviewKind::Spreadsheet)
+            && resp.body_size <= PREVIEW_BYTE_LIMIT
+        {
             Preview::Spreadsheet
         } else {
             Preview::Nothing
@@ -73,7 +75,7 @@ fn nothing_left_to_write(state: &AppState) -> bool {
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
         AppMsg::HttpResponse { generation, result } => {
-            let HttpResult { tab_id, env_id, request, response } = *result;
+            let HttpResult { tab_id, outcome } = *result;
             let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
             let Some(tab) = state.tabs.get_mut(&tab_id) else {
                 return Task::none();
@@ -83,26 +85,21 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             }
             tab.is_loading = false;
             tab.viewer_processing = true;
-            let (status, duration_ms) = (response.status, response.duration_ms);
-            let preview = Preview::of(&response);
-            tab.set_response(response, timeout_ms);
+            let preview = Preview::of(&outcome.response);
+            tab.set_response(outcome.response, timeout_ms);
 
-            let global_test_script = state.global_test_editor.text();
-            let env = state.environments.iter_mut().find(|e| Some(&e.id) == env_id.as_ref());
-            let Some(response) = state.tabs.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.response.as_ref()) else {
-                return Task::none();
-            };
-            let scripts = run_tests(&Engine, &global_test_script, &request, response, env);
-            save_env_changes(state, env_id.as_deref(), &scripts);
-
-            // What was sent, under an id of its own: the tab's id would make
-            // every entry from one tab reopen that tab.
-            let mut sent = SavedRequest::from(request);
-            sent.id = uuid::Uuid::new_v4().to_string();
-            let entry = HistoryEntry::new(sent, i32::from(status), i64::try_from(duration_ms).unwrap_or(i64::MAX));
-            state.history.insert(0, entry.summary());
-            if let Some(store) = &state.store {
-                store.write_with(move |store| store.append_history(entry), |e| Message::App(AppMsg::StoreFailed(e)));
+            if let Some(environment) = outcome.environment {
+                match state
+                    .environments
+                    .iter_mut()
+                    .find(|existing| existing.id == environment.id)
+                {
+                    Some(existing) => *existing = environment,
+                    None => state.environments.push(environment),
+                }
+            }
+            if let Some(entry) = outcome.history {
+                state.history.insert(0, entry.summary());
             }
             if state.history.len() > 100 {
                 state.history.truncate(100);
@@ -111,16 +108,23 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             let Some(t) = state.tabs.get_mut(&tab_id) else {
                 return Task::none();
             };
-            t.test_results = scripts
+            t.test_results = outcome
                 .tests
                 .into_iter()
-                .map(|test| TestResult { name: test.name, passed: test.passed })
+                .map(|test| TestResult {
+                    name: test.name,
+                    passed: test.passed,
+                })
                 .collect();
-            t.script_error = scripts.error;
-            t.extend_script_logs(scripts.logs);
+            t.script_error = outcome.script_error;
+            t.extend_script_logs(outcome.logs);
 
             let body = match preview {
-                Preview::Text => t.response.as_ref().map(|r| r.body.clone()).unwrap_or_default(),
+                Preview::Text => t
+                    .response
+                    .as_ref()
+                    .map(|r| r.body.clone())
+                    .unwrap_or_default(),
                 Preview::Nothing => {
                     t.response_preview = crate::state::tabs::ResponsePreview::None;
                     t.viewer_processing = false;
@@ -129,7 +133,8 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 Preview::Spreadsheet => {
                     t.response_preview = crate::state::tabs::ResponsePreview::None;
                     t.viewer_processing = false;
-                    let Some(bytes) = t.response.as_ref().and_then(|r| r.binary_data.clone()) else {
+                    let Some(bytes) = t.response.as_ref().and_then(|r| r.binary_data.clone())
+                    else {
                         return Task::none();
                     };
                     let (generation, cancel) = t.jobs.start(JobKind::Parse);
@@ -183,14 +188,15 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             is_json,
         } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
-                && tab.jobs.is_current(JobKind::Parse, generation) {
-                    tab.set_viewer_content(content_text, is_json);
-                    tab.html_fallback_text = tab
-                        .response
-                        .as_ref()
-                        .and_then(crate::services::format::html_preview_text);
-                    tab.viewer_processing = false;
-                }
+                && tab.jobs.is_current(JobKind::Parse, generation)
+            {
+                tab.set_viewer_content(content_text, is_json);
+                tab.html_fallback_text = tab
+                    .response
+                    .as_ref()
+                    .and_then(crate::services::format::html_preview_text);
+                tab.viewer_processing = false;
+            }
         }
         AppMsg::SpreadsheetPreviewReady {
             generation,
@@ -210,34 +216,39 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             text,
         } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
-                && tab.jobs.is_current(JobKind::Format, generation) {
-                    match target {
-                        FormatTarget::RequestBody => {
-                            tab.modified = true;
-                            return tab.replace_body_text(text).map(|m| {
-                                Message::Request(crate::message::RequestMsg::BodyEdited(m))
-                            });
-                        }
+                && tab.jobs.is_current(JobKind::Format, generation)
+            {
+                match target {
+                    FormatTarget::RequestBody => {
+                        tab.modified = true;
+                        return tab
+                            .replace_body_text(text)
+                            .map(|m| Message::Request(crate::message::RequestMsg::BodyEdited(m)));
                     }
                 }
+            }
         }
         AppMsg::WindowCloseRequested(id) => {
             save_before_exit(state);
             if state.git.jobs.is_busy() && state.git.close_when_idle.replace(id).is_none() {
-                state.status_message = Some("Closing once git is done; close again to quit now".to_owned());
+                state.status_message =
+                    Some("Closing once git is done; close again to quit now".to_owned());
                 return Task::none();
             }
             // Everything is on disk. Shutting the runtime down would wait on
             // any blocking task still running (pretty-printing a big body,
             // say) while this process keeps the database locked.
             if !cfg!(test) && nothing_left_to_write(state) {
+                crate::app::ipc::stop(state);
                 std::process::exit(0);
             }
             return iced::window::close(id);
         }
         AppMsg::OpenUrl(url) => {
             return Task::perform(
-                async move { open::that_detached(&url).map_err(|e| format!("Couldn't open {url}: {e}")) },
+                async move {
+                    open::that_detached(&url).map_err(|e| format!("Couldn't open {url}: {e}"))
+                },
                 |opened| Message::App(opened.map_or_else(AppMsg::OpenFailed, |()| AppMsg::Noop)),
             );
         }
@@ -249,6 +260,22 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if state.session_changed_at.elapsed() >= AUTOSAVE_PAUSE {
                 persist_session(state);
             }
+        }
+        AppMsg::ExternalWorkspaceChanged => {
+            let Some(store) = state.store.as_ref() else {
+                return Task::none();
+            };
+            let read = store.read(|store| store.load_workspace());
+            return Task::perform(read, |result| {
+                Message::App(AppMsg::WorkspaceReloaded(result))
+            });
+        }
+        AppMsg::WorkspaceReloaded(Ok(workspace)) => {
+            state.replace_workspace(workspace);
+        }
+        AppMsg::WorkspaceReloaded(Err(error)) => {
+            log::warn!("couldn't re-read the workspace after an MCP change: {error}");
+            state.status_message = Some(format!("Couldn't show MCP changes: {error}"));
         }
         AppMsg::StoreFailed(error) => {
             state.storage_error = Some(format!("Couldn't save: {error}"));
@@ -283,8 +310,16 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             state.chrome.open_menu = (state.chrome.open_menu != Some(menu)).then_some(menu);
         }
         AppMsg::MenuDismissed => state.chrome.open_menu = None,
-        AppMsg::TabStripScrolled { offset, viewport, content } => {
-            state.chrome.strip = crate::app::StripScroll { offset, viewport, content };
+        AppMsg::TabStripScrolled {
+            offset,
+            viewport,
+            content,
+        } => {
+            state.chrome.strip = crate::app::StripScroll {
+                offset,
+                viewport,
+                content,
+            };
         }
         AppMsg::FocusNextField => {
             return if state.modal_open() {
@@ -350,7 +385,10 @@ mod format_tests {
         run(&mut state, RequestMsg::FormatBody);
         let tab = state.tabs.active_tab();
         assert!(tab.modified);
-        assert_eq!(tab.body_editor.content(), crate::services::format::pretty_json(&minified, false).unwrap());
+        assert_eq!(
+            tab.body_editor.content(),
+            crate::services::format::pretty_json(&minified, false).unwrap()
+        );
 
         run(&mut state, RequestMsg::Undo);
         assert_eq!(state.tabs.active_tab().body_editor.content(), minified);
@@ -360,7 +398,9 @@ mod format_tests {
 #[cfg(test)]
 mod response_tests {
     use super::*;
+    use crate::domain::collection::SavedRequest;
     use crate::domain::environment::AppEnvironment;
+    use crate::domain::history::HistoryEntry;
     use crate::state::tabs::make_code_editor;
     use crate::test_support::TempDir;
 
@@ -380,14 +420,28 @@ mod response_tests {
         (generation, tab.to_request())
     }
 
-    fn respond(state: &mut AppState, generation: u64, request: crate::domain::model::Request, env_id: Option<&str>) {
-        let result = HttpResult {
-            tab_id: state.tabs.active_tab().id.clone(),
-            env_id: env_id.map(str::to_owned),
-            request,
-            response: HttpResponse { status: 200, ..Default::default() },
+    fn respond(
+        state: &mut AppState,
+        generation: u64,
+        request: crate::domain::model::Request,
+        environment: Option<AppEnvironment>,
+    ) {
+        let response = HttpResponse {
+            status: 200,
+            ..Default::default()
         };
-        let _ = handle(state, AppMsg::HttpResponse { generation, result: Box::new(result) });
+        let entry = HistoryEntry::new(SavedRequest::from(request.clone()), 200, 0);
+        let tab_id = state.tabs.active_tab().id.clone();
+        let mut result = HttpResult::from_test_parts(tab_id, request, environment, response);
+        result.outcome.history_id = Some(entry.id.clone());
+        result.outcome.history = Some(entry);
+        let _ = handle(
+            state,
+            AppMsg::HttpResponse {
+                generation,
+                result: Box::new(result),
+            },
+        );
     }
 
     /// Ctrl+Enter sends again while a request is out. When the new send's
@@ -397,19 +451,34 @@ mod response_tests {
     fn a_resend_whose_script_fails_shows_the_failure_not_the_older_response() {
         let dir = TempDir::new("response-resend-script");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.tabs.active_tab_mut().set_url("http://127.0.0.1:9/slow".to_owned());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("http://127.0.0.1:9/slow".to_owned());
         let (generation, request) = send(&mut state);
         state.tabs.active_tab_mut().is_loading = true;
 
         state.tabs.active_tab_mut().pre_request_editor = make_code_editor("set_env(", "txt");
-        let _ = crate::app::update::update(&mut state, Message::Request(crate::message::RequestMsg::Send));
+        let task = crate::app::update::update(
+            &mut state,
+            Message::Request(crate::message::RequestMsg::Send),
+        );
+        crate::app::settle(&mut state, task);
         respond(&mut state, generation, request, None);
 
         let tab = state.tabs.active_tab();
         assert!(!tab.is_loading);
-        let shown = tab.response.as_ref().and_then(|r| r.error.as_deref()).unwrap_or_default();
+        let shown = tab
+            .response
+            .as_ref()
+            .and_then(|r| r.error.as_deref())
+            .unwrap_or_default();
         assert!(shown.starts_with("Pre-request script error"), "{shown:?}");
-        let kind = tab.response_view.as_ref().and_then(|v| v.failure.as_ref()).map(|f| f.kind);
+        let kind = tab
+            .response_view
+            .as_ref()
+            .and_then(|v| v.failure.as_ref())
+            .map(|f| f.kind);
         assert_eq!(kind, Some(crate::state::response_view::FailureKind::Script));
     }
 
@@ -417,14 +486,22 @@ mod response_tests {
     fn test_scripts_write_to_the_environment_the_request_was_sent_with() {
         let dir = TempDir::new("response-env");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.tabs.active_tab_mut().test_editor = make_code_editor("set_env(\"token\", \"new\")", "txt");
+        state.tabs.active_tab_mut().test_editor =
+            make_code_editor("set_env(\"token\", \"new\")", "txt");
         state.environments = vec![env("a", true), env("b", false)];
         let (generation, request) = send(&mut state);
         state.environments[0].is_active = false;
         state.environments[1].is_active = true;
-        respond(&mut state, generation, request, Some("a"));
+        let mut sent_with = env("a", true);
+        sent_with
+            .variables
+            .insert("token".to_owned(), "new".to_owned());
+        respond(&mut state, generation, request, Some(sent_with));
         assert_eq!(state.environments[0].variables["token"], "new");
-        assert_eq!(state.environments[1].variables["token"], "old", "switched to after the send");
+        assert_eq!(
+            state.environments[1].variables["token"], "old",
+            "switched to after the send"
+        );
     }
 
     /// The test-script run on a response, which happens on the UI thread.
@@ -435,7 +512,11 @@ mod response_tests {
         let mut tab = crate::state::tabs::RequestTabState::new();
         tab.test_editor = make_code_editor("test(\"ok\", status() == 200)", "txt");
         let request = tab.to_request();
-        let response = HttpResponse { status: 200, body: "{}".into(), ..Default::default() };
+        let response = HttpResponse {
+            status: 200,
+            body: "{}".into(),
+            ..Default::default()
+        };
         let runs = 20;
         for (label, script) in [("no scripts", ""), ("one global test", "test(\"g\", true)")] {
             let start = std::time::Instant::now();
@@ -452,19 +533,38 @@ mod response_tests {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         for (typed, used) in [(0, 30_000), (500, 30_000), (4_500, 4_500)] {
             state.default_timeout_ms = typed;
-            assert_eq!(state.request_timeout(), std::time::Duration::from_millis(used));
+            assert_eq!(
+                state.request_timeout(),
+                std::time::Duration::from_millis(used)
+            );
             assert_eq!(state.timeout_overridden(), typed != used);
         }
         state.default_timeout_ms = 500;
         let (generation, request) = send(&mut state);
-        let result = HttpResult {
-            tab_id: state.tabs.active_tab().id.clone(),
-            env_id: None,
+        let tab_id = state.tabs.active_tab().id.clone();
+        let result = HttpResult::from_test_parts(
+            tab_id,
             request,
-            response: HttpResponse { error: Some("Request timed out: operation timed out".into()), ..Default::default() },
-        };
-        let _ = handle(&mut state, AppMsg::HttpResponse { generation, result: Box::new(result) });
-        let failure = state.tabs.active_tab().response_view.as_ref().and_then(|v| v.failure.clone()).unwrap();
+            None,
+            HttpResponse {
+                error: Some("Request timed out: operation timed out".into()),
+                ..Default::default()
+            },
+        );
+        let _ = handle(
+            &mut state,
+            AppMsg::HttpResponse {
+                generation,
+                result: Box::new(result),
+            },
+        );
+        let failure = state
+            .tabs
+            .active_tab()
+            .response_view
+            .as_ref()
+            .and_then(|v| v.failure.clone())
+            .unwrap();
         assert_eq!(failure.title, "Timed out after 30 s");
     }
 
@@ -472,14 +572,25 @@ mod response_tests {
     fn history_keeps_what_was_sent_under_an_id_of_its_own() {
         let dir = TempDir::new("response-history");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.tabs.active_tab_mut().set_url("https://sent.example/a".to_owned());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("https://sent.example/a".to_owned());
         for _ in 0..2 {
             let (generation, request) = send(&mut state);
-            state.tabs.active_tab_mut().set_url("https://edited.example/b".to_owned());
+            state
+                .tabs
+                .active_tab_mut()
+                .set_url("https://edited.example/b".to_owned());
             respond(&mut state, generation, request, None);
-            state.tabs.active_tab_mut().set_url("https://sent.example/a".to_owned());
+            state
+                .tabs
+                .active_tab_mut()
+                .set_url("https://sent.example/a".to_owned());
         }
-        let [newer, older] = &state.history[..2] else { panic!("two entries") };
+        let [newer, older] = &state.history[..2] else {
+            panic!("two entries")
+        };
         assert_eq!(newer.url, "https://sent.example/a");
         assert_ne!(newer.id, older.id);
         assert_ne!(newer.id, state.tabs.active_tab().id);
@@ -499,6 +610,9 @@ mod exit_tests {
         assert!(nothing_left_to_write(&state));
 
         state.git.jobs.push(GitJob::Refresh);
-        assert!(!nothing_left_to_write(&state), "a git job may be writing the working tree");
+        assert!(
+            !nothing_left_to_write(&state),
+            "a git job may be writing the working tree"
+        );
     }
 }

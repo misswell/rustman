@@ -1,0 +1,1161 @@
+//! The one owner of a workspace: snapshot, storage thread, policy and HTTP.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+
+use reqwest::Client;
+use rustman_core::domain::collection::{Collection, SavedRequest};
+use rustman_core::domain::environment::AppEnvironment;
+use rustman_core::domain::group::{Group, ImportedCollection};
+use rustman_core::domain::history::{HistoryEntry, HistorySummary};
+use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
+use rustman_core::store::{Change, SessionStore, StoreError, Workspace, WorkspaceStore};
+use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
+use tokio::sync::broadcast;
+
+use crate::error::ServiceError;
+use crate::policy::{Action, authorize};
+use crate::redact;
+use crate::settings::{ServiceSettings, StoredSession};
+use crate::workspace as tree;
+
+/// Who asked for a write. The GUI ignores its own echoes; MCP and headless
+/// reads care about every change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Gui,
+    Mcp,
+    Headless,
+    Cli,
+}
+
+/// What happened to the workspace, for long-lived listeners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceEvent {
+    WorkspaceChanged { revision: u64, origin: Origin },
+    WriteFailed { revision: u64, error: String },
+}
+
+/// A consistent read of everything, with the revision it was taken at.
+#[derive(Debug, Clone)]
+pub struct WorkspaceSnapshot {
+    pub revision: u64,
+    pub workspace: Workspace,
+    pub active_environment: Option<String>,
+}
+
+/// Which requests a listing includes.
+#[derive(Debug, Clone, Default)]
+pub struct RequestFilter {
+    pub collection_id: Option<String>,
+    pub group_id: Option<String>,
+    pub query: Option<String>,
+}
+
+/// Fields to set on a new or existing request. `None` leaves the value
+/// alone; an update only touches what it names.
+#[derive(Debug, Clone, Default)]
+pub struct RequestDraft {
+    pub name: Option<String>,
+    pub method: Option<HttpMethod>,
+    pub url: Option<String>,
+    pub headers: Option<Vec<KeyValue>>,
+    pub params: Option<Vec<KeyValue>>,
+    pub body: Option<String>,
+    pub body_type: Option<BodyType>,
+    pub graphql_variables: Option<String>,
+    pub auth_type: Option<AuthType>,
+    pub bearer_token: Option<String>,
+    pub basic_user: Option<String>,
+    pub basic_pass: Option<String>,
+    pub api_key_name: Option<String>,
+    pub api_key_value: Option<String>,
+    pub api_key_location: Option<ApiKeyLocation>,
+    pub cookie_string: Option<String>,
+    pub cookies: Option<Vec<KeyValue>>,
+    pub jwt_secret: Option<String>,
+    pub jwt_subject: Option<String>,
+    pub pre_request_script: Option<String>,
+    pub test_script: Option<String>,
+}
+
+impl RequestDraft {
+    fn apply_to(&self, request: &mut SavedRequest) {
+        macro_rules! set {
+            ($($field:ident),+ $(,)?) => {
+                $(
+                    if let Some(value) = &self.$field {
+                        request.$field.clone_from(value);
+                    }
+                )+
+            };
+        }
+        set!(
+            name,
+            method,
+            url,
+            headers,
+            params,
+            body,
+            body_type,
+            graphql_variables,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            pre_request_script,
+            test_script,
+        );
+    }
+}
+
+/// How a send should behave. `None` values use the service's settings.
+#[derive(Debug, Clone, Default)]
+pub struct SendRequestOptions {
+    pub environment_id: Option<String>,
+    pub timeout: Option<std::time::Duration>,
+    pub body_limit: Option<usize>,
+    pub record_history: bool,
+}
+
+impl SendRequestOptions {
+    pub fn recording() -> Self {
+        Self {
+            record_history: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// A request that was sent, with what came back and what the scripts found.
+#[derive(Debug, Clone)]
+pub struct SendOutcome {
+    pub request_id: String,
+    pub url: String,
+    pub request: SavedRequest,
+    /// The environment after the scripts ran, when one was active.
+    pub environment: Option<AppEnvironment>,
+    pub response: rustman_core::domain::response::HttpResponse,
+    pub tests: Vec<rustman_core::script::TestResult>,
+    pub logs: Vec<rustman_core::script::ScriptLog>,
+    pub script_error: Option<String>,
+    /// The history entry this send appended, when history was recorded.
+    pub history: Option<rustman_core::domain::history::HistoryEntry>,
+    pub history_id: Option<String>,
+}
+
+/// A request built from raw parts, not saved anywhere.
+#[derive(Debug, Clone)]
+pub struct RawRequest {
+    pub method: HttpMethod,
+    pub url: String,
+    pub headers: Vec<KeyValue>,
+    pub params: Vec<KeyValue>,
+    pub body: String,
+    pub body_type: BodyType,
+    pub auth_type: AuthType,
+    pub bearer_token: String,
+    pub basic_user: String,
+    pub basic_pass: String,
+    pub api_key_name: String,
+    pub api_key_value: String,
+    pub api_key_location: ApiKeyLocation,
+}
+
+impl Default for RawRequest {
+    fn default() -> Self {
+        Self {
+            method: HttpMethod::Get,
+            url: String::new(),
+            headers: Vec::new(),
+            params: Vec::new(),
+            body: String::new(),
+            body_type: BodyType::None,
+            auth_type: AuthType::None,
+            bearer_token: String::new(),
+            basic_user: String::new(),
+            basic_pass: String::new(),
+            api_key_name: String::new(),
+            api_key_value: String::new(),
+            api_key_location: ApiKeyLocation::Header,
+        }
+    }
+}
+
+pub(crate) struct Inner {
+    pub(crate) store: StoreThread,
+    pub(crate) workspace: RwLock<Workspace>,
+    pub(crate) revision: AtomicU64,
+    pub(crate) settings: RwLock<ServiceSettings>,
+    pub(crate) client: RwLock<Option<Client>>,
+    pub(crate) events: broadcast::Sender<ServiceEvent>,
+    pub(crate) responses: RwLock<HashMap<String, rustman_core::domain::response::HttpResponse>>,
+    pub(crate) runs: Mutex<HashMap<String, crate::run::RunState>>,
+    pub(crate) run_cancels: Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
+    pub(crate) writable: bool,
+    pub(crate) data_dir: PathBuf,
+    _lock: Mutex<Option<DataDirLock>>,
+}
+
+/// The shared application service. Cloning it is cheap.
+#[derive(Clone)]
+pub struct Service {
+    pub(crate) inner: Arc<Inner>,
+}
+
+impl Service {
+    /// Opens the data directory as its writer. Fails when another Rustman
+    /// holds it: callers must then use IPC, never a second writer.
+    pub async fn open_owned(data_dir: &Path) -> Result<Self, ServiceError> {
+        let data = open_app_data(data_dir).map_err(|e| ServiceError::Store(e.to_string()))?;
+        if let Some(read_only) = data.read_only {
+            return Err(ServiceError::WorkspaceInUse(read_only.to_string()));
+        }
+        let store = SqliteStore::from_connection(data.conn);
+        let settings = store
+            .load_session::<StoredSession>()
+            .ok()
+            .flatten()
+            .map_or_else(ServiceSettings::default, |session| session.settings());
+        let thread = StoreThread::spawn(store)
+            .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
+        let workspace = thread
+            .run(|store| store.load_workspace())
+            .await
+            .map_err(|e| ServiceError::Store(e.to_string()))?;
+        Ok(Self::build(
+            thread,
+            workspace,
+            settings,
+            Some(data.lock),
+            true,
+            data_dir,
+        ))
+    }
+
+    /// Wraps a connection the GUI already opened and the workspace it
+    /// already loaded. The GUI keeps the lock in `AppData`.
+    pub fn from_app_data(
+        data: AppData,
+        settings: ServiceSettings,
+        workspace: Workspace,
+        data_dir: &Path,
+    ) -> Result<Self, ServiceError> {
+        let writable = data.read_only.is_none();
+        let thread = StoreThread::spawn(SqliteStore::from_connection(data.conn))
+            .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
+        Ok(Self::build(
+            thread,
+            workspace,
+            settings,
+            Some(data.lock),
+            writable,
+            data_dir,
+        ))
+    }
+
+    /// An empty in-memory workspace, for tests and dry runs.
+    pub fn in_memory(settings: ServiceSettings) -> Result<Self, ServiceError> {
+        Self::in_memory_with_writable(settings, true)
+    }
+
+    /// An in-memory workspace that can send but cannot persist. The GUI uses
+    /// this when its database is unavailable, so Send still works without
+    /// pretending a second workspace is the durable one.
+    pub fn ephemeral(settings: ServiceSettings) -> Result<Self, ServiceError> {
+        Self::in_memory_with_writable(settings, false)
+    }
+
+    fn in_memory_with_writable(
+        settings: ServiceSettings,
+        writable: bool,
+    ) -> Result<Self, ServiceError> {
+        let store =
+            SqliteStore::open_in_memory().map_err(|e| ServiceError::Store(e.to_string()))?;
+        let thread = StoreThread::spawn(store)
+            .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
+        Ok(Self::build(
+            thread,
+            Workspace::default(),
+            settings,
+            None,
+            writable,
+            Path::new("."),
+        ))
+    }
+
+    /// Wraps the GUI's existing store thread. Both entry points then queue
+    /// writes on the same single SQLite connection instead of contending as
+    /// two writers.
+    pub fn from_store_thread(
+        store: StoreThread,
+        workspace: Workspace,
+        settings: ServiceSettings,
+        data_dir: &Path,
+        writable: bool,
+    ) -> Self {
+        Self::build(store, workspace, settings, None, writable, data_dir)
+    }
+
+    /// The store thread this service writes through, for the process that
+    /// owns the workspace and wants to expose it over IPC.
+    pub fn store_thread(&self) -> StoreThread {
+        self.inner.store.clone()
+    }
+
+    fn build(
+        store: StoreThread,
+        workspace: Workspace,
+        settings: ServiceSettings,
+        lock: Option<DataDirLock>,
+        writable: bool,
+        data_dir: &Path,
+    ) -> Self {
+        let (events, _) = broadcast::channel(64);
+        Self {
+            inner: Arc::new(Inner {
+                store,
+                workspace: RwLock::new(workspace),
+                revision: AtomicU64::new(0),
+                settings: RwLock::new(settings),
+                client: RwLock::new(None),
+                events,
+                responses: RwLock::new(HashMap::new()),
+                runs: Mutex::new(HashMap::new()),
+                run_cancels: Mutex::new(HashMap::new()),
+                writable,
+                data_dir: data_dir.to_path_buf(),
+                _lock: Mutex::new(lock),
+            }),
+        }
+    }
+
+    pub fn writable(&self) -> bool {
+        self.inner.writable
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.inner.data_dir
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<ServiceEvent> {
+        self.inner.events.subscribe()
+    }
+
+    pub fn snapshot(&self) -> WorkspaceSnapshot {
+        let workspace = self
+            .inner
+            .workspace
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        WorkspaceSnapshot {
+            revision: self.inner.revision.load(Ordering::SeqCst),
+            active_environment: workspace
+                .environments
+                .iter()
+                .find(|env| env.is_active)
+                .map(|env| env.id.clone()),
+            workspace,
+        }
+    }
+
+    pub fn settings(&self) -> ServiceSettings {
+        self.inner
+            .settings
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the settings; a changed TLS setup drops the pooled client.
+    pub fn set_settings(&self, settings: ServiceSettings) {
+        let tls_changed = {
+            let current = self
+                .inner
+                .settings
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            current.tls != settings.tls
+        };
+        *self
+            .inner
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = settings;
+        if tls_changed {
+            *self
+                .inner
+                .client
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+
+    pub(crate) fn authorize(&self, action: Action, confirmed: bool) -> Result<(), ServiceError> {
+        authorize(self.settings().permission, action, confirmed)
+    }
+
+    /// Checks `include_secrets` against the permission mode.
+    pub(crate) fn allow_secrets(&self, include_secrets: bool) -> Result<(), ServiceError> {
+        if include_secrets {
+            self.authorize(Action::Secrets, false)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn client(&self) -> Result<Client, ServiceError> {
+        if let Some(client) = self
+            .inner
+            .client
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            return Ok(client.clone());
+        }
+        let settings = self.settings();
+        let client =
+            rustman_http::build_client_with(settings.tls).map_err(ServiceError::Transport)?;
+        *self
+            .inner
+            .client
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(client.clone());
+        Ok(client)
+    }
+
+    /// Applies `changes` to the snapshot at once and to SQLite in order,
+    /// waiting for the commit. The snapshot is reloaded if the write fails.
+    pub async fn apply(&self, changes: Vec<Change>, origin: Origin) -> Result<u64, ServiceError> {
+        if !self.inner.writable {
+            return Err(ServiceError::WorkspaceInUse(
+                "this process opened the workspace read-only".to_owned(),
+            ));
+        }
+        let revision = self.stage(&changes);
+        let store = self.inner.store.clone();
+        match store.run(move |store| store.apply(&changes)).await {
+            Ok(()) => {
+                let _ = self
+                    .inner
+                    .events
+                    .send(ServiceEvent::WorkspaceChanged { revision, origin });
+                Ok(revision)
+            }
+            Err(error) => {
+                if let Err(reload) = self.reload().await {
+                    log::error!("couldn't reload the workspace after a failed write: {reload}");
+                }
+                let _ = self.inner.events.send(ServiceEvent::WriteFailed {
+                    revision,
+                    error: error.to_string(),
+                });
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Applies `changes` to the snapshot, then queues the write. For the
+    /// GUI, whose reducer has already drawn the change.
+    pub fn apply_local(&self, changes: Vec<Change>, origin: Origin) {
+        if !self.inner.writable {
+            return;
+        }
+        let revision = self.stage(&changes);
+        let store = self.inner.store.clone();
+        let events = self.inner.events.clone();
+        let service = self.clone();
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            log::warn!("no async runtime; dropping a queued workspace write");
+            return;
+        };
+        handle.spawn(async move {
+            match store.run(move |store| store.apply(&changes)).await {
+                Ok(()) => {
+                    let _ = events.send(ServiceEvent::WorkspaceChanged { revision, origin });
+                }
+                Err(error) => {
+                    let _ = service.reload().await;
+                    let _ = events.send(ServiceEvent::WriteFailed {
+                        revision,
+                        error: error.to_string(),
+                    });
+                }
+            }
+        });
+    }
+
+    fn stage(&self, changes: &[Change]) -> u64 {
+        let mut workspace = self
+            .inner
+            .workspace
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for change in changes {
+            tree::apply_change(&mut workspace, change);
+        }
+        self.inner.revision.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    async fn reload(&self) -> Result<(), StoreError> {
+        let store = self.inner.store.clone();
+        let workspace = store.run(|store| store.load_workspace()).await?;
+        *self
+            .inner
+            .workspace
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = workspace;
+        self.inner.revision.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub async fn flush(&self) -> Result<(), ServiceError> {
+        let store = self.inner.store.clone();
+        store
+            .run(|_| Ok(()))
+            .await
+            .map_err(|e| ServiceError::Store(e.to_string()))
+    }
+
+    /// Re-reads the workspace from SQLite. The GUI's own writes land through
+    /// its store thread, so the IPC handler calls this before each request.
+    pub async fn refresh(&self) -> Result<(), ServiceError> {
+        self.reload().await.map_err(Into::into)
+    }
+
+    // -- Collections -----------------------------------------------------
+
+    pub fn list_collections(&self) -> Vec<Collection> {
+        self.snapshot().workspace.collections
+    }
+
+    pub fn get_collection(&self, id: &str) -> Result<Collection, ServiceError> {
+        self.snapshot()
+            .workspace
+            .collections
+            .into_iter()
+            .find(|collection| collection.id == id)
+            .ok_or_else(|| ServiceError::NotFound {
+                kind: "collection",
+                id: id.to_owned(),
+            })
+    }
+
+    /// A collection with its groups and requests, in tree order.
+    pub fn collection_tree(&self, id: &str) -> Result<ImportedCollection, ServiceError> {
+        let snapshot = self.snapshot();
+        let collection = snapshot
+            .workspace
+            .collections
+            .iter()
+            .find(|collection| collection.id == id)
+            .ok_or_else(|| ServiceError::NotFound {
+                kind: "collection",
+                id: id.to_owned(),
+            })?
+            .clone();
+        let requests: Vec<SavedRequest> = snapshot
+            .workspace
+            .requests
+            .iter()
+            .filter(|request| request.collection_id == id)
+            .cloned()
+            .collect();
+        Ok(ImportedCollection::from_parts(
+            collection,
+            &snapshot.workspace.groups,
+            &requests,
+        ))
+    }
+
+    pub async fn create_collection(
+        &self,
+        name: &str,
+        origin: Origin,
+    ) -> Result<Collection, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ServiceError::Invalid(
+                "a collection needs a name".to_owned(),
+            ));
+        }
+        let collection = Collection::new(name.to_owned());
+        self.apply(vec![Change::PutCollection(collection.clone())], origin)
+            .await?;
+        Ok(collection)
+    }
+
+    pub async fn rename_collection(
+        &self,
+        id: &str,
+        name: &str,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Write, false)?;
+        self.get_collection(id)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ServiceError::Invalid(
+                "a collection needs a name".to_owned(),
+            ));
+        }
+        self.apply(
+            vec![Change::RenameCollection {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            }],
+            origin,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete_collection(
+        &self,
+        id: &str,
+        confirm: bool,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Delete, confirm)?;
+        self.get_collection(id)?;
+        self.apply(vec![Change::DeleteCollection { id: id.to_owned() }], origin)
+            .await?;
+        Ok(())
+    }
+
+    // -- Groups ----------------------------------------------------------
+
+    pub fn list_groups(&self, collection_id: Option<&str>) -> Vec<Group> {
+        let snapshot = self.snapshot();
+        let allowed: Option<Vec<String>> = collection_id.map(|id| {
+            tree::groups_under(&snapshot.workspace, id)
+                .into_iter()
+                .collect()
+        });
+        snapshot
+            .workspace
+            .groups
+            .into_iter()
+            .filter(|group| allowed.as_ref().is_none_or(|ids| ids.contains(&group.id)))
+            .collect()
+    }
+
+    pub fn get_group(&self, id: &str) -> Result<Group, ServiceError> {
+        self.snapshot()
+            .workspace
+            .groups
+            .into_iter()
+            .find(|group| group.id == id)
+            .ok_or_else(|| ServiceError::NotFound {
+                kind: "group",
+                id: id.to_owned(),
+            })
+    }
+
+    pub async fn create_group(
+        &self,
+        collection_id: &str,
+        parent_group_id: Option<&str>,
+        name: &str,
+        origin: Origin,
+    ) -> Result<Group, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        self.get_collection(collection_id)?;
+        let (parent_id, parent_is_collection) = match parent_group_id {
+            Some(parent) => {
+                let group = self.get_group(parent)?;
+                if tree::root_collection(&self.snapshot().workspace, parent).as_deref()
+                    != Some(collection_id)
+                {
+                    return Err(ServiceError::Invalid(
+                        "the parent group belongs to another collection".to_owned(),
+                    ));
+                }
+                (group.id, false)
+            }
+            None => (collection_id.to_owned(), true),
+        };
+        let order = {
+            let snapshot = self.snapshot();
+            tree::next_group_order(&snapshot.workspace, &parent_id, parent_is_collection)
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ServiceError::Invalid("a group needs a name".to_owned()));
+        }
+        let group = Group::new(parent_id, parent_is_collection, name.to_owned(), order);
+        self.apply(vec![Change::AddGroup(group.clone())], origin)
+            .await?;
+        Ok(group)
+    }
+
+    pub async fn rename_group(
+        &self,
+        id: &str,
+        name: &str,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Write, false)?;
+        self.get_group(id)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ServiceError::Invalid("a group needs a name".to_owned()));
+        }
+        self.apply(
+            vec![Change::RenameGroup {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            }],
+            origin,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete_group(
+        &self,
+        id: &str,
+        confirm: bool,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Delete, confirm)?;
+        self.get_group(id)?;
+        self.apply(vec![Change::DeleteGroup { id: id.to_owned() }], origin)
+            .await?;
+        Ok(())
+    }
+
+    // -- Requests --------------------------------------------------------
+
+    pub fn list_requests(&self, filter: &RequestFilter) -> Vec<SavedRequest> {
+        self.snapshot()
+            .workspace
+            .requests
+            .into_iter()
+            .filter(|request| {
+                filter
+                    .collection_id
+                    .as_ref()
+                    .is_none_or(|id| request.collection_id == *id)
+            })
+            .filter(|request| match &filter.group_id {
+                Some(group) => request.group_id.as_ref() == Some(group),
+                None => true,
+            })
+            .filter(|request| match &filter.query {
+                Some(query) => matches_query(request, query),
+                None => true,
+            })
+            .collect()
+    }
+
+    pub fn get_request(&self, id: &str) -> Result<SavedRequest, ServiceError> {
+        self.snapshot()
+            .workspace
+            .requests
+            .into_iter()
+            .find(|request| request.id == id)
+            .ok_or_else(|| ServiceError::NotFound {
+                kind: "request",
+                id: id.to_owned(),
+            })
+    }
+
+    pub fn request_view(
+        &self,
+        id: &str,
+        include_secrets: bool,
+    ) -> Result<SavedRequest, ServiceError> {
+        self.authorize(Action::Read, false)?;
+        self.allow_secrets(include_secrets)?;
+        Ok(redact::request_for_output(
+            &self.get_request(id)?,
+            include_secrets,
+        ))
+    }
+
+    pub async fn create_request(
+        &self,
+        collection_id: &str,
+        group_id: Option<&str>,
+        draft: &RequestDraft,
+        origin: Origin,
+    ) -> Result<SavedRequest, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        self.get_collection(collection_id)?;
+        if let Some(group) = group_id {
+            self.get_group(group)?;
+            if tree::root_collection(&self.snapshot().workspace, group).as_deref()
+                != Some(collection_id)
+            {
+                return Err(ServiceError::Invalid(
+                    "the group belongs to another collection".to_owned(),
+                ));
+            }
+        }
+        let order = {
+            let snapshot = self.snapshot();
+            tree::next_request_order(&snapshot.workspace, collection_id, group_id)
+        };
+        let name = draft
+            .name
+            .clone()
+            .unwrap_or_else(|| "Untitled request".to_owned());
+        let mut request = SavedRequest::new_in_group(
+            collection_id.to_owned(),
+            group_id.map(Into::into),
+            name,
+            order,
+        );
+        draft.apply_to(&mut request);
+        self.apply(vec![Change::PutRequest(Box::new(request.clone()))], origin)
+            .await?;
+        Ok(request)
+    }
+
+    pub async fn update_request(
+        &self,
+        id: &str,
+        draft: &RequestDraft,
+        origin: Origin,
+    ) -> Result<SavedRequest, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let mut request = self.get_request(id)?;
+        let collection_id = request.collection_id.clone();
+        draft.apply_to(&mut request);
+        if let Some(group) = &request.group_id
+            && tree::root_collection(&self.snapshot().workspace, group).as_deref()
+                != Some(collection_id.as_str())
+        {
+            return Err(ServiceError::Invalid(
+                "the group belongs to another collection".to_owned(),
+            ));
+        }
+        self.apply(vec![Change::PutRequest(Box::new(request.clone()))], origin)
+            .await?;
+        Ok(request)
+    }
+
+    pub async fn delete_request(
+        &self,
+        id: &str,
+        confirm: bool,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Delete, confirm)?;
+        self.get_request(id)?;
+        self.apply(vec![Change::DeleteRequest { id: id.to_owned() }], origin)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn duplicate_request(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        origin: Origin,
+    ) -> Result<SavedRequest, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let original = self.get_request(id)?;
+        let name = match name {
+            Some(name) if !name.trim().is_empty() => name.trim().to_owned(),
+            _ => unique_copy_name(&self.snapshot().workspace, &original),
+        };
+        let order = {
+            let snapshot = self.snapshot();
+            tree::next_request_order(
+                &snapshot.workspace,
+                &original.collection_id,
+                original.group_id.as_deref(),
+            )
+        };
+        let mut copy = original.duplicate_in(original.collection_id.clone(), name);
+        copy.sort_order = order;
+        self.apply(vec![Change::PutRequest(Box::new(copy.clone()))], origin)
+            .await?;
+        Ok(copy)
+    }
+
+    pub async fn move_request(
+        &self,
+        id: &str,
+        collection_id: &str,
+        group_id: Option<&str>,
+        sort_order: Option<i64>,
+        origin: Origin,
+    ) -> Result<SavedRequest, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let mut request = self.get_request(id)?;
+        self.get_collection(collection_id)?;
+        if let Some(group) = group_id {
+            self.get_group(group)?;
+            if tree::root_collection(&self.snapshot().workspace, group).as_deref()
+                != Some(collection_id)
+            {
+                return Err(ServiceError::Invalid(
+                    "the group belongs to another collection".to_owned(),
+                ));
+            }
+        }
+        let order = sort_order.unwrap_or_else(|| {
+            tree::next_request_order(&self.snapshot().workspace, collection_id, group_id)
+        });
+        request.collection_id = collection_id.to_owned();
+        request.group_id = group_id.map(Into::into);
+        request.sort_order = order;
+        self.apply(vec![Change::PutRequest(Box::new(request.clone()))], origin)
+            .await?;
+        Ok(request)
+    }
+
+    // -- Environments ----------------------------------------------------
+
+    pub fn list_environments(&self) -> Vec<AppEnvironment> {
+        self.snapshot().workspace.environments
+    }
+
+    pub fn get_environment(&self, id: &str) -> Result<AppEnvironment, ServiceError> {
+        self.snapshot()
+            .workspace
+            .environments
+            .into_iter()
+            .find(|env| env.id == id)
+            .ok_or_else(|| ServiceError::NotFound {
+                kind: "environment",
+                id: id.to_owned(),
+            })
+    }
+
+    pub fn active_environment(&self) -> Option<AppEnvironment> {
+        self.snapshot()
+            .workspace
+            .environments
+            .into_iter()
+            .find(|env| env.is_active)
+    }
+
+    pub async fn create_environment(
+        &self,
+        name: &str,
+        variables: HashMap<String, String>,
+        origin: Origin,
+    ) -> Result<AppEnvironment, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ServiceError::Invalid(
+                "an environment needs a name".to_owned(),
+            ));
+        }
+        let environment = AppEnvironment {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_owned(),
+            variables,
+            is_active: false,
+        };
+        self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
+            .await?;
+        Ok(environment)
+    }
+
+    pub async fn update_environment(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        variables: Option<HashMap<String, String>>,
+        origin: Origin,
+    ) -> Result<AppEnvironment, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let mut environment = self.get_environment(id)?;
+        if let Some(name) = name {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(ServiceError::Invalid(
+                    "an environment needs a name".to_owned(),
+                ));
+            }
+            environment.name = name.to_owned();
+        }
+        if let Some(variables) = variables {
+            environment.variables = variables;
+        }
+        self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
+            .await?;
+        Ok(environment)
+    }
+
+    pub async fn delete_environment(
+        &self,
+        id: &str,
+        confirm: bool,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Delete, confirm)?;
+        self.get_environment(id)?;
+        self.apply(
+            vec![Change::DeleteEnvironment { id: id.to_owned() }],
+            origin,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn activate_environment(
+        &self,
+        id: Option<&str>,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        self.authorize(Action::Write, false)?;
+        if let Some(id) = id {
+            self.get_environment(id)?;
+        }
+        self.apply(
+            vec![Change::ActivateEnvironment {
+                id: id.map(ToOwned::to_owned),
+            }],
+            origin,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_environment_variable(
+        &self,
+        environment_id: &str,
+        name: &str,
+        value: &str,
+        origin: Origin,
+    ) -> Result<AppEnvironment, ServiceError> {
+        self.authorize(Action::Write, false)?;
+        let mut environment = self.get_environment(environment_id)?;
+        if name.trim().is_empty() {
+            return Err(ServiceError::Invalid("a variable needs a name".to_owned()));
+        }
+        environment
+            .variables
+            .insert(name.to_owned(), value.to_owned());
+        self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
+            .await?;
+        Ok(environment)
+    }
+
+    pub async fn delete_environment_variable(
+        &self,
+        environment_id: &str,
+        name: &str,
+        confirm: bool,
+        origin: Origin,
+    ) -> Result<AppEnvironment, ServiceError> {
+        self.authorize(Action::Delete, confirm)?;
+        let mut environment = self.get_environment(environment_id)?;
+        environment.variables.remove(name);
+        self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
+            .await?;
+        Ok(environment)
+    }
+
+    pub fn environment_view(
+        &self,
+        id: &str,
+        include_secrets: bool,
+    ) -> Result<AppEnvironment, ServiceError> {
+        self.authorize(Action::Read, false)?;
+        self.allow_secrets(include_secrets)?;
+        Ok(redact::environment_for_output(
+            &self.get_environment(id)?,
+            include_secrets,
+        ))
+    }
+
+    // -- History ---------------------------------------------------------
+
+    pub async fn list_history(&self, limit: usize) -> Result<Vec<HistorySummary>, ServiceError> {
+        self.authorize(Action::Read, false)?;
+        let store = self.inner.store.clone();
+        let limit = i64::try_from(limit.min(500)).unwrap_or(500);
+        let wanted = usize::try_from(limit).unwrap_or(500);
+        store
+            .run(move |store| {
+                rustman_store::history_summaries(store.connection(), wanted)
+                    .map_err(StoreError::new)
+            })
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn history_detail(&self, id: &str) -> Result<HistoryEntry, ServiceError> {
+        self.authorize(Action::Read, false)?;
+        let store = self.inner.store.clone();
+        let id = id.to_owned();
+        let lookup = id.clone();
+        let entry = store
+            .run(move |store| {
+                rustman_store::history_entry(store.connection(), &lookup).map_err(StoreError::new)
+            })
+            .await?;
+        entry.ok_or_else(|| ServiceError::NotFound {
+            kind: "history entry",
+            id: id.clone(),
+        })
+    }
+
+    pub async fn clear_history(&self, confirm: bool) -> Result<(), ServiceError> {
+        self.authorize(Action::Delete, confirm)?;
+        let store = self.inner.store.clone();
+        store
+            .run(rustman_core::store::HistoryStore::clear_history)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub fn last_response(
+        &self,
+        request_id: &str,
+    ) -> Option<rustman_core::domain::response::HttpResponse> {
+        self.inner
+            .responses
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(request_id)
+            .cloned()
+    }
+}
+
+fn matches_query(request: &SavedRequest, query: &str) -> bool {
+    let query = query.to_ascii_lowercase();
+    request.name.to_ascii_lowercase().contains(&query)
+        || request.url.to_ascii_lowercase().contains(&query)
+        || request
+            .method
+            .as_str()
+            .to_ascii_lowercase()
+            .contains(&query)
+}
+
+fn unique_copy_name(workspace: &Workspace, original: &SavedRequest) -> String {
+    let base = format!("{} copy", original.name);
+    let taken = |name: &str| {
+        workspace
+            .requests
+            .iter()
+            .any(|request| request.collection_id == original.collection_id && request.name == name)
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|name| !taken(name))
+        .unwrap_or(base)
+}

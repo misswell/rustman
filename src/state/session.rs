@@ -12,7 +12,7 @@ use super::tabs::TabSnapshot;
 /// Every field is defaulted, and `tabs` skips entries it can't read, so a
 /// session written by an older or newer version still restores the settings
 /// it does have instead of failing as a whole and resetting all of them.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSession {
     #[serde(default, deserialize_with = "lenient_tabs")]
     pub tabs: Vec<TabSnapshot>,
@@ -79,10 +79,59 @@ pub struct AppSession {
     /// sessions that predate the setting get the new quiet behavior too.
     #[serde(default)]
     pub auto_check_updates: bool,
+    /// The local MCP endpoint is offered to AI clients.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub mcp_enabled: bool,
+    /// "read_only", "read_write" or "full_access".
+    #[serde(
+        default = "default_mcp_permission",
+        skip_serializing_if = "is_default_mcp_permission"
+    )]
+    pub mcp_permission_mode: String,
+    /// Serve Streamable HTTP from the GUI in addition to the local socket.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_http_enabled: bool,
+    #[serde(
+        default = "default_mcp_port",
+        skip_serializing_if = "is_default_mcp_port"
+    )]
+    pub mcp_http_port: u16,
+}
+
+impl Default for AppSession {
+    /// The serde defaults, so a fresh session agrees with a saved one that
+    /// omits every field (MCP on, read-write permission, port 7799).
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("an empty session object is a valid session")
+    }
 }
 
 fn default_timeout_ms() -> u64 {
     30_000
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn default_mcp_permission() -> String {
+    "read_write".to_owned()
+}
+
+fn is_default_mcp_permission(value: &str) -> bool {
+    value == "read_write"
+}
+
+fn default_mcp_port() -> u16 {
+    7799
+}
+
+fn is_default_mcp_port(value: &u16) -> bool {
+    *value == 7799
 }
 
 /// Sidebar width on a fresh install.

@@ -1,0 +1,263 @@
+//! End-to-end MCP over an in-memory duplex: discovery, tools, resources and
+//! prompts through the real rmcp client.
+
+use rmcp::ServiceExt;
+use rmcp::model::{CallToolRequestParams, GetPromptRequestParams, ReadResourceRequestParams};
+use rustman_mcp::{Backend, RustmanServer};
+use rustman_service::{Service, ServiceSettings};
+use serde_json::json;
+
+const TOOL_NAMES: &[&str] = &[
+    "list_requests",
+    "get_request",
+    "create_request",
+    "update_request",
+    "delete_request",
+    "duplicate_request",
+    "search_requests",
+    "send_request",
+    "send_raw_request",
+    "get_last_response",
+    "list_collections",
+    "get_collection",
+    "create_collection",
+    "update_collection",
+    "delete_collection",
+    "list_groups",
+    "create_group",
+    "update_group",
+    "delete_group",
+    "move_request",
+    "list_environments",
+    "get_environment",
+    "create_environment",
+    "update_environment",
+    "delete_environment",
+    "activate_environment",
+    "get_environment_variables",
+    "set_environment_variable",
+    "delete_environment_variable",
+    "run_collection",
+    "run_group",
+    "run_requests",
+    "run_test",
+    "get_test_results",
+    "get_run_report",
+    "cancel_run",
+    "list_history",
+    "get_history_detail",
+    "compare_responses",
+    "clear_history",
+    "import_curl",
+    "export_curl",
+    "import_postman_collection",
+    "export_postman_collection",
+    "import_openapi",
+    "export_openapi",
+    "compare_environments",
+    "validate_openapi",
+    "check_api_schema",
+    "generate_test_cases",
+    "analyze_response",
+    "benchmark_request",
+    "run_load_test",
+];
+
+async fn connect() -> (
+    rmcp::service::RunningService<rmcp::RoleClient, ()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let service = Service::in_memory(ServiceSettings::default()).expect("in-memory service");
+    let server = RustmanServer::new(Backend::Local(service));
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let task = tokio::spawn(async move {
+        let running = server.serve(server_io).await.expect("server starts");
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.expect("client starts");
+    (client, task)
+}
+
+#[tokio::test]
+async fn all_tools_are_discoverable_with_schemas() {
+    let (client, task) = connect().await;
+    let tools = client.list_tools(None).await.expect("tools/list");
+    assert_eq!(tools.tools.len(), TOOL_NAMES.len());
+    for name in TOOL_NAMES {
+        let tool = tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == *name)
+            .unwrap_or_else(|| panic!("missing tool {name}"));
+        assert!(
+            tool.input_schema.get("type").is_some(),
+            "{name} has no input schema"
+        );
+    }
+    for name in [
+        "delete_request",
+        "delete_collection",
+        "delete_group",
+        "delete_environment",
+        "delete_environment_variable",
+        "clear_history",
+    ] {
+        let schema = &tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .unwrap()
+            .input_schema;
+        let required = schema["required"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} has no required list"));
+        assert!(
+            required.iter().any(|value| value == "confirm"),
+            "{name} must require confirm"
+        );
+        assert_eq!(
+            schema["properties"]["confirm"]["type"], "boolean",
+            "{name} confirm must be a boolean"
+        );
+    }
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn crud_and_environment_tools_reach_the_service() {
+    let (client, task) = connect().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("create_collection")
+                .with_arguments(json!({"name": "MCP demo"}).as_object().unwrap().clone()),
+        )
+        .await
+        .expect("create_collection");
+    let collection = created.structured_content.expect("structured result");
+    let id = collection["id"].as_str().expect("collection id").to_owned();
+
+    let listed = client
+        .call_tool(
+            CallToolRequestParams::new("list_collections")
+                .with_arguments(json!({}).as_object().unwrap().clone()),
+        )
+        .await
+        .expect("list_collections");
+    let collections = listed
+        .structured_content
+        .clone()
+        .unwrap_or_else(|| panic!("structured list: {listed:?}"));
+    assert_eq!(collections["collections"][0]["name"], "MCP demo");
+
+    let request = client
+        .call_tool(
+            CallToolRequestParams::new("create_request").with_arguments(
+                json!({
+                    "collection_id": id,
+                    "name": "Hello",
+                    "method": "GET",
+                    "url": "https://example.com/hello"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("create_request");
+    let request = request.structured_content.expect("request");
+    assert_eq!(request["url"], "https://example.com/hello");
+
+    let environment = client
+        .call_tool(
+            CallToolRequestParams::new("create_environment").with_arguments(
+                json!({"name": "Dev", "variables": {"host": "example.com"}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("create_environment");
+    let environment = environment.structured_content.expect("environment");
+    assert_eq!(environment["variables"]["host"], "example.com");
+
+    let deleted = client
+        .call_tool(
+            CallToolRequestParams::new("delete_collection").with_arguments(
+                json!({"id": id, "confirm": true})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("delete_collection");
+    assert_eq!(deleted.is_error, Some(false));
+
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn resources_and_prompts_are_advertised() {
+    let (client, task) = connect().await;
+    let resources = client.list_resources(None).await.expect("resources/list");
+    let uris: Vec<&str> = resources
+        .resources
+        .iter()
+        .map(|resource| resource.uri.as_str())
+        .collect();
+    assert!(uris.contains(&"rustman://collections"));
+    assert!(uris.contains(&"rustman://environments"));
+    assert!(uris.contains(&"rustman://history/recent"));
+
+    let templates = client
+        .list_resource_templates(None)
+        .await
+        .expect("resources/templates/list");
+    let templates: Vec<&str> = templates
+        .resource_templates
+        .iter()
+        .map(|template| template.uri_template.as_str())
+        .collect();
+    assert!(templates.contains(&"rustman://collections/{id}"));
+    assert!(templates.contains(&"rustman://requests/{id}"));
+    assert!(templates.contains(&"rustman://runs/{id}"));
+
+    let read = client
+        .read_resource(ReadResourceRequestParams::new("rustman://collections"))
+        .await
+        .expect("resources/read");
+    assert!(!read.contents.is_empty());
+
+    let prompts = client.list_prompts(None).await.expect("prompts/list");
+    let names: Vec<&str> = prompts
+        .prompts
+        .iter()
+        .map(|prompt| prompt.name.as_str())
+        .collect();
+    for name in [
+        "debug_api",
+        "test_api",
+        "test_collection",
+        "compare_environments",
+        "analyze_api_response",
+        "generate_api_collection",
+    ] {
+        assert!(names.contains(&name), "missing prompt {name}");
+    }
+
+    let prompt = client
+        .get_prompt(
+            GetPromptRequestParams::new("debug_api")
+                .with_arguments(json!({"request_id": "abc"}).as_object().unwrap().clone()),
+        )
+        .await
+        .expect("prompts/get");
+    assert_eq!(prompt.messages.len(), 1);
+
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}

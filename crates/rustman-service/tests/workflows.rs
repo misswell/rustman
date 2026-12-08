@@ -1,0 +1,270 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+use rustman_service::{Origin, RunOptions, Service, validate_openapi};
+use rustman_testkit::{TempDir, serve_once};
+use serde_json::json;
+
+async fn wait_for(service: &Service, run_id: &str) -> rustman_service::RunState {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let state = service.run_state(run_id).expect("run state");
+        if state.status != "running" {
+            return state;
+        }
+        assert!(Instant::now() < deadline, "run did not finish: {state:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn curl_round_trips_through_a_saved_request() {
+    let dir = TempDir::new("service-curl");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let imported = service
+        .import_curl(
+            "curl -X POST 'https://api.test/users' -H 'Content-Type: application/json' -d '{\"name\":\"Ada\"}'",
+            None,
+            Some("Create user"),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let id = imported["request"]["id"].as_str().unwrap().to_owned();
+    let request = service.get_request(&id).unwrap();
+    assert_eq!(request.name, "Create user");
+    assert_eq!(request.url, "https://api.test/users");
+    assert_eq!(
+        request.body_type,
+        rustman_core::domain::request::BodyType::Json
+    );
+
+    let command = service.export_curl(&id, None, false).unwrap();
+    assert!(command.contains("https://api.test/users"));
+    assert!(command.contains("POST"));
+}
+
+#[tokio::test]
+async fn postman_and_openapi_documents_import_and_export() {
+    let dir = TempDir::new("service-docs");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let postman = json!({
+        "info": {"name": "P", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [{
+            "name": "Ping",
+            "request": {"method": "GET", "url": "https://api.test/ping"}
+        }]
+    })
+    .to_string();
+    let summary = service
+        .import_postman(&postman, None, Origin::Mcp)
+        .await
+        .unwrap();
+    assert_eq!(summary.requests, 1);
+    let collection = service.list_collections().into_iter().next().unwrap();
+    let exported = service.export_postman(&collection.id, false).unwrap();
+    assert!(exported.contains("Ping"));
+
+    let openapi = json!({
+        "openapi": "3.0.0",
+        "info": {"title": "T", "version": "1"},
+        "paths": {"/orders": {"get": {"operationId": "listOrders", "summary": "List orders"}}}
+    })
+    .to_string();
+    let summary = service
+        .import_openapi(&openapi, None, Origin::Mcp)
+        .await
+        .unwrap();
+    assert_eq!(summary.requests, 1);
+    let imported = service
+        .list_collections()
+        .into_iter()
+        .find(|collection| collection.name == "T")
+        .expect("OpenAPI collection");
+    let exported = service.export_openapi(&imported.id, false).unwrap();
+    assert_eq!(
+        exported["paths"]["/orders"]["get"]["summary"], "List orders",
+        "{exported}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_reports_per_request_results() {
+    let dir = TempDir::new("service-run");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service.create_collection("Run", Origin::Mcp).await.unwrap();
+    let (url, server) = serve_once(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}",
+    );
+    let mut draft = rustman_service::RequestDraft {
+        name: Some("ok".into()),
+        url: Some(url),
+        test_script: Some("test(\"status\", () => assert(status === 200))".into()),
+        ..rustman_service::RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let run = service
+        .start_run("requests", vec![request.id.clone()], RunOptions::default())
+        .unwrap();
+    let state = wait_for(&service, &run).await;
+    assert_eq!(state.status, "completed");
+    assert_eq!(state.results.len(), 1);
+    assert_eq!(state.results[0].status, Some(200));
+    assert_eq!(state.results[0].tests_failed, 0);
+    assert!(server.join().unwrap().starts_with("GET "));
+}
+
+#[tokio::test]
+async fn a_run_can_be_cancelled() {
+    let dir = TempDir::new("service-run-cancel");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service.create_collection("Run", Origin::Mcp).await.unwrap();
+    // A listener that accepts but never answers, so the send stays in flight.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        drop(stream);
+    });
+    let mut draft = rustman_service::RequestDraft {
+        name: Some("slow".into()),
+        url: Some(url),
+        ..rustman_service::RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let run = service
+        .start_run(
+            "requests",
+            vec![request.id.clone()],
+            RunOptions {
+                timeout: Some(Duration::from_secs(10)),
+                ..RunOptions::default()
+            },
+        )
+        .unwrap();
+    service.cancel_run(&run).unwrap();
+    let state = wait_for(&service, &run).await;
+    assert_eq!(state.status, "cancelled");
+    drop(server);
+}
+
+#[tokio::test]
+async fn diagnostics_compare_and_validate_without_leaking_secrets() {
+    let dir = TempDir::new("service-diagnostics");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let left = service
+        .create_environment(
+            "left",
+            [
+                ("host".to_owned(), "a.test".to_owned()),
+                ("token".to_owned(), "secret".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let right = service
+        .create_environment(
+            "right",
+            [
+                ("host".to_owned(), "b.test".to_owned()),
+                ("token".to_owned(), "secret".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let compared = service
+        .compare_environments(&left.id, &right.id, false)
+        .unwrap();
+    assert_eq!(compared["changed"][0]["key"], "host");
+    assert_eq!(compared["changed"][0]["left"], "a.test");
+
+    let report = validate_openapi(
+        r#"{"openapi":"3.0.0","info":{"title":"T","version":"1"},"paths":{"/x":{"get":{"operationId":"x"}}}}"#,
+    );
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["operation_count"], 1);
+    let broken = validate_openapi(r#"{"paths":{}}"#);
+    assert_eq!(broken["valid"], false);
+}
+
+#[tokio::test]
+async fn schema_checks_need_a_matching_body() {
+    let dir = TempDir::new("service-schema");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let (url, server) = serve_once(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 19\r\n\r\n{\"id\":7,\"name\":\"x\"}",
+    );
+    let schema = json!({
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}
+    });
+    let result = service
+        .check_api_schema(None, Some(&url), None, &schema)
+        .await
+        .unwrap();
+    assert_eq!(result["valid"], true);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_small_load_test_is_bounded_and_counts_statuses() {
+    let dir = TempDir::new("service-load");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for stream in listener.incoming().take(4) {
+            respond(stream.unwrap());
+        }
+    });
+    let collection = service
+        .create_collection("Load", Origin::Mcp)
+        .await
+        .unwrap();
+    let mut draft = rustman_service::RequestDraft {
+        name: Some("load".into()),
+        url: Some(url),
+        ..rustman_service::RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let report = service
+        .run_load_test(&request.id, 4, 2, Some(5_000), None)
+        .await
+        .unwrap();
+    assert_eq!(report["requests"], 4);
+    assert_eq!(report["status_counts"]["200"], 4);
+    server.join().unwrap();
+}
+
+fn respond(mut stream: TcpStream) {
+    let mut buf = [0_u8; 4096];
+    let _ = stream.read(&mut buf);
+    let body = b"{\"ok\":true}";
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+}

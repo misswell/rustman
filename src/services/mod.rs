@@ -15,19 +15,40 @@ pub use rustman_update as update;
 pub mod http {
     pub use rustman_http::*;
 
-    use crate::domain::model::Request;
-    use crate::domain::response::HttpResponse;
-
-    /// A response, tagged with the tab that sent the request.
+    /// A completed service send, tagged with the tab that started it.
     #[derive(Debug, Clone)]
     pub struct HttpResult {
         pub tab_id: String,
-        /// The environment active at the send. Its test scripts write there,
-        /// whichever is active by the time the response lands.
-        pub env_id: Option<String>,
-        /// The request as sent, after the pre-request scripts' changes.
-        pub request: Request,
-        pub response: HttpResponse,
+        pub outcome: rustman_service::SendOutcome,
+    }
+
+    #[cfg(test)]
+    impl HttpResult {
+        pub(crate) fn from_test_parts(
+            tab_id: String,
+            request: crate::domain::model::Request,
+            environment: Option<crate::domain::environment::AppEnvironment>,
+            response: crate::domain::response::HttpResponse,
+        ) -> Self {
+            let request = crate::domain::collection::SavedRequest::from(request);
+            let request_id = request.id.clone();
+            let url = request.url.clone();
+            Self {
+                tab_id,
+                outcome: rustman_service::SendOutcome {
+                    request_id,
+                    url,
+                    request,
+                    environment,
+                    response,
+                    tests: Vec::new(),
+                    logs: Vec::new(),
+                    script_error: None,
+                    history: None,
+                    history_id: None,
+                },
+            }
+        }
     }
 }
 

@@ -9,6 +9,11 @@ on:
         description: "Version to release (e.g. 1.2.3)"
         required: false
         type: string
+      draft:
+        description: "Create a draft release and publish it after artifact verification"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   prepare:
@@ -77,7 +82,7 @@ jobs:
             Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
 
             Download the installer for your platform below. The app will also auto-update if you already have it installed.
-          draft: false
+          draft: ${{ inputs.draft || false }}
           prerelease: false
           generate_release_notes: true
 
@@ -135,6 +140,7 @@ jobs:
         run: |
           cargo build --release
           cargo build --release -p rustman-cli
+          cargo build --release -p rustman-mcp
 
       - name: Package binary
         # Ship the desktop entry, icon and installer alongside the binary. A
@@ -146,16 +152,20 @@ jobs:
         run: |
           mkdir -p dist/rustman
           cp target/release/rustman dist/rustman/
+          cp target/release/rustman-mcp dist/rustman/
           cp public/icon.png dist/rustman/
           cp packaging/linux/io.github.animeshchaudhri.rustman.desktop dist/rustman/
           cp packaging/linux/install-desktop-entry.sh dist/rustman/
-          chmod +x dist/rustman/install-desktop-entry.sh dist/rustman/rustman
+          chmod +x dist/rustman/install-desktop-entry.sh dist/rustman/rustman dist/rustman/rustman-mcp
           tar czf rustman-linux-${{ matrix.arch }}.tar.gz -C dist rustman
 
       - name: Package CLI
         # Arch before OS, so the in-app updater (which matches "linux-<arch>")
         # can never pick the CLI archive instead of the app.
         run: tar czf rustman-cli-${{ matrix.arch }}-linux.tar.gz -C target/release rustman-cli
+
+      - name: Package MCP server
+        run: tar czf rustman-mcp-${{ matrix.arch }}-linux.tar.gz -C target/release rustman-mcp
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -164,6 +174,7 @@ jobs:
           files: |
             rustman-linux-${{ matrix.arch }}.tar.gz
             rustman-cli-${{ matrix.arch }}-linux.tar.gz
+            rustman-mcp-${{ matrix.arch }}-linux.tar.gz
 
   # ── Rustman iced · macOS universal binary ────────────────────────────────────
   build-macos-iced:
@@ -195,11 +206,13 @@ jobs:
         run: |
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target aarch64-apple-darwin -p rustman-cli
+          cargo build --release --target aarch64-apple-darwin -p rustman-mcp
 
       - name: Build x86_64
         run: |
           cargo build --release --target x86_64-apple-darwin
           cargo build --release --target x86_64-apple-darwin -p rustman-cli
+          cargo build --release --target x86_64-apple-darwin -p rustman-mcp
 
       - name: Create universal binary
         run: |
@@ -216,10 +229,18 @@ jobs:
             -output rustman-cli
           tar czf rustman-cli-universal-macos.tar.gz rustman-cli
 
+      - name: Package MCP server
+        run: |
+          lipo -create \
+            target/aarch64-apple-darwin/release/rustman-mcp \
+            target/x86_64-apple-darwin/release/rustman-mcp \
+            -output rustman-mcp
+          tar czf rustman-mcp-universal-macos.tar.gz rustman-mcp
+
       - name: Package universal binary (for in-app self-update)
         run: |
           cp rustman-universal rustman
-          tar czf Rustman-macos-universal.tar.gz rustman
+          tar czf Rustman-macos-universal.tar.gz rustman rustman-mcp
 
       - name: Build .app bundle
         env:
@@ -228,6 +249,7 @@ jobs:
           mkdir -p Rustman.app/Contents/MacOS
           mkdir -p Rustman.app/Contents/Resources
           cp rustman-universal Rustman.app/Contents/MacOS/rustman
+          cp rustman-mcp Rustman.app/Contents/MacOS/rustman-mcp
 
           cat > Rustman.app/Contents/Info.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -292,6 +314,7 @@ jobs:
             Rustman-macos-universal.dmg
             Rustman-macos-universal.tar.gz
             rustman-cli-universal-macos.tar.gz
+            rustman-mcp-universal-macos.tar.gz
 
   # ── Rustman iced · Windows ───────────────────────────────────────────────────
   build-windows-iced:
@@ -330,12 +353,14 @@ jobs:
         run: |
           cargo build --release
           cargo build --release -p rustman-cli
+          cargo build --release -p rustman-mcp
 
       - name: Package binary
         shell: pwsh
         run: |
-          Compress-Archive -Path target\release\rustman.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
+          Compress-Archive -Path target\release\rustman.exe,target\release\rustman-mcp.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
           Compress-Archive -Path target\release\rustman-cli.exe -DestinationPath rustman-cli-${{ matrix.arch }}-windows.zip
+          Compress-Archive -Path target\release\rustman-mcp.exe -DestinationPath rustman-mcp-${{ matrix.arch }}-windows.zip
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -344,6 +369,7 @@ jobs:
           files: |
             rustman-windows-${{ matrix.arch }}.zip
             rustman-cli-${{ matrix.arch }}-windows.zip
+            rustman-mcp-${{ matrix.arch }}-windows.zip
 
   # ── Checksums the in-app updater verifies downloads against ──────────────────
   checksums:

@@ -49,11 +49,17 @@ impl Store {
         self.writable
     }
 
+    /// The one writer queue shared with the in-process service and MCP.
+    pub(crate) fn thread(&self) -> StoreThread {
+        self.thread.clone()
+    }
+
     /// Queues `changes` as one transaction.
     pub(crate) fn write(&self, changes: Vec<Change>) {
-        self.write_with(move |store| store.apply(&changes), |error| {
-            Message::App(AppMsg::StoreFailed(error))
-        });
+        self.write_with(
+            move |store| store.apply(&changes),
+            |error| Message::App(AppMsg::StoreFailed(error)),
+        );
     }
 
     /// Queues `job`, a write whose failure becomes `on_failure`'s message.
@@ -87,7 +93,9 @@ impl Store {
 
     /// Waits until every write queued so far has landed.
     pub(crate) fn flush(&self) -> Result<(), String> {
-        self.thread.run_blocking(|_| Ok(())).map_err(|e| e.to_string())
+        self.thread
+            .run_blocking(|_| Ok(()))
+            .map_err(|e| e.to_string())
     }
 
     /// The messages of writes that failed, as they fail.

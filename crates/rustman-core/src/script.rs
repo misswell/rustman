@@ -8,6 +8,8 @@
 use std::error::Error;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::domain::environment::AppEnvironment;
 use crate::domain::model::{BodyKind, Request};
 use crate::domain::request::KeyValue;
@@ -66,7 +68,8 @@ pub trait ScriptHost {
 }
 
 /// Which script ran: a phase's global script or the request's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ScriptSource {
     GlobalPreRequest,
     PreRequest,
@@ -87,13 +90,13 @@ impl ScriptSource {
 }
 
 /// A line a script printed, and the script that printed it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScriptLog {
     pub source: ScriptSource,
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestResult {
     pub name: String,
     pub passed: bool,

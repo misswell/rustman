@@ -4,6 +4,7 @@ mod about;
 mod appearance;
 mod general;
 mod git;
+mod mcp;
 pub mod network;
 mod shortcuts;
 
@@ -17,8 +18,8 @@ use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG,
-    SPACE_MD, SPACE_XL, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL,
+    SPACE_LG, SPACE_MD, SPACE_XL, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
 const WIDTH: f32 = 880.0;
@@ -27,22 +28,23 @@ const HEIGHT: f32 = 600.0;
 const NAV_WIDTH: f32 = 200.0;
 const TOGGLE_SIZE: f32 = 18.0;
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     General,
     Appearance,
     Network,
+    Mcp,
     Git,
     Shortcuts,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::General,
         Page::Appearance,
         Page::Network,
+        Page::Mcp,
         Page::Git,
         Page::Shortcuts,
         Page::About,
@@ -53,6 +55,7 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Network => "Network & TLS",
+            Page::Mcp => "MCP",
             Page::Git => "Git",
             Page::Shortcuts => "Shortcuts",
             Page::About => "About",
@@ -64,6 +67,7 @@ impl Page {
             Page::General => icons::settings(),
             Page::Appearance => icons::palette(),
             Page::Network => icons::network(),
+            Page::Mcp => icons::settings(),
             Page::Git => icons::git_branch(),
             Page::Shortcuts => icons::keyboard(),
             Page::About => icons::info(),
@@ -81,21 +85,32 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .height(Length::Fill)
         .max_height(HEIGHT)
         .style(move |_| panel_style(t));
-    crate::ui::widgets::overlay::modal_layer(card, Message::Settings(SettingsMsg::Closed), move |card| {
-        container(card)
-            .center(Length::Fill)
-            .padding(SPACE_2XL)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(t.scrim)),
-                ..Default::default()
-            })
-            .into()
-    })
+    crate::ui::widgets::overlay::modal_layer(
+        card,
+        Message::Settings(SettingsMsg::Closed),
+        move |card| {
+            container(card)
+                .center(Length::Fill)
+                .padding(SPACE_2XL)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.scrim)),
+                    ..Default::default()
+                })
+                .into()
+        },
+    )
 }
 
 fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
     let mut items = column![
-        container(text("Settings").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text)).padding(Padding {
+        container(
+            text("Settings")
+                .size(TEXT_XL)
+                .line_height(line(LINE_LG))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text)
+        )
+        .padding(Padding {
             left: SPACE_MD,
             bottom: SPACE_LG,
             ..Padding::ZERO
@@ -115,8 +130,16 @@ fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
 fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message> {
     let r = &t.on_raised;
     let content = row![
-        container(page.icon().size(ICON_MD).color(if on { t.accent_text } else { r.text_muted })).center_x(ICON_LG),
-        text(page.title()).size(TEXT_MD).line_height(line(LINE_MD)).color(if on { t.text } else { r.text_muted }),
+        container(
+            page.icon()
+                .size(ICON_MD)
+                .color(if on { t.accent_text } else { r.text_muted })
+        )
+        .center_x(ICON_LG),
+        text(page.title())
+            .size(TEXT_MD)
+            .line_height(line(LINE_MD))
+            .color(if on { t.text } else { r.text_muted }),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
@@ -146,9 +169,14 @@ fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message
 }
 
 fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, Message> {
-    let close = icon_button(t, icons::close(), IconSize::Medium).on_press(Message::Settings(SettingsMsg::Closed));
+    let close = icon_button(t, icons::close(), IconSize::Medium)
+        .on_press(Message::Settings(SettingsMsg::Closed));
     let head = row![
-        text(page.title()).size(TEXT_LG).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
+        text(page.title())
+            .size(TEXT_LG)
+            .line_height(line(LINE_LG))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
         Space::new().width(Length::Fill),
         tooltip::tooltip(t, close, "Close", Some("Esc".to_owned())),
     ]
@@ -157,13 +185,16 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         Page::General => general::view(state, t),
         Page::Appearance => appearance::view(state, t),
         Page::Network => network::view(state, t),
+        Page::Mcp => mcp::view(state, t),
         Page::Git => git::view(state, t),
         Page::Shortcuts => shortcuts::view(t),
         Page::About => about::view(state, t),
     };
-    let divider = container(Space::new().width(HAIRLINE).height(Length::Fill)).style(move |_| container::Style {
-        background: Some(Background::Color(t.on_raised.border)),
-        ..Default::default()
+    let divider = container(Space::new().width(HAIRLINE).height(Length::Fill)).style(move |_| {
+        container::Style {
+            background: Some(Background::Color(t.on_raised.border)),
+            ..Default::default()
+        }
     });
     row![
         divider,
@@ -190,7 +221,12 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
 }
 
 /// A titled section: a 13 px title, a muted description and its content.
-fn section<'a>(t: &'static Tokens, title: &'static str, description: &'static str, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+fn section<'a>(
+    t: &'static Tokens,
+    title: &'static str,
+    description: &'static str,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
     column![
         body_text(t, title).font(UI_FONT_MEDIUM),
         hint(t, description),
@@ -202,16 +238,27 @@ fn section<'a>(t: &'static Tokens, title: &'static str, description: &'static st
 
 /// 13/20 body text.
 fn body_text<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
-    text(s).size(TEXT_MD).line_height(line(LINE_MD)).color(t.text)
+    text(s)
+        .size(TEXT_MD)
+        .line_height(line(LINE_MD))
+        .color(t.text)
 }
 
 /// 12/18 muted text under a label.
 fn hint<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
-    text(s).size(TEXT_SM).line_height(line(LINE_SM)).color(t.on_raised.text_muted)
+    text(s)
+        .size(TEXT_SM)
+        .line_height(line(LINE_SM))
+        .color(t.on_raised.text_muted)
 }
 
 /// A setting with its label and hint on the left and its control on the right.
-pub(crate) fn setting_row<'a>(t: &'static Tokens, label: &'static str, description: &'static str, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn setting_row<'a>(
+    t: &'static Tokens,
+    label: &'static str,
+    description: &'static str,
+    control: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
     row![
         column![body_text(t, label), hint(t, description)].width(Length::Fill),
         control.into(),
@@ -233,7 +280,13 @@ pub(crate) fn switch<'a>(t: &'static Tokens, on: bool, message: Message) -> Elem
                 background: Background::Color(if on { t.accent_fill } else { t.border_strong }),
                 background_border_width: 0.0,
                 background_border_color: t.border,
-                foreground: Background::Color(if on { t.on_accent } else if hovered { t.text } else { t.raised }),
+                foreground: Background::Color(if on {
+                    t.on_accent
+                } else if hovered {
+                    t.text
+                } else {
+                    t.raised
+                }),
                 foreground_border_width: 0.0,
                 foreground_border_color: t.border,
                 text_color: None,

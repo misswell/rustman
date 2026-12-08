@@ -7,22 +7,62 @@ use crate::error::UpdateError;
 const BIN_NAME: &str = "rustman";
 #[cfg(target_os = "windows")]
 const BIN_NAME: &str = "rustman.exe";
+#[cfg(not(target_os = "windows"))]
+const MCP_BIN_NAME: &str = "rustman-mcp";
+#[cfg(target_os = "windows")]
+const MCP_BIN_NAME: &str = "rustman-mcp.exe";
 
 /// Unpacks the binary from a downloaded archive and swaps it in for the
 /// running executable. Blocking: decompression and file I/O.
 pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> {
     let current = std::env::current_exe()?;
-    let tmp = current
-        .parent()
-        .ok_or(UpdateError::NoExeDir)?
-        .join(".rustman-update.tmp");
+    let dir = current.parent().ok_or(UpdateError::NoExeDir)?;
+    let tmp = dir.join(".rustman-update.tmp");
     extract_binary(archive, &tmp)?;
     verify_binary(&tmp)?;
-    self_replace::self_replace(&tmp)?;
+
+    let mcp_tmp = dir.join(".rustman-mcp-update.tmp");
+    let has_mcp = extract_entry(archive, MCP_BIN_NAME, &mcp_tmp)?;
+    let mcp_path = dir.join(MCP_BIN_NAME);
+    let mcp_backup = dir.join(".rustman-mcp-backup.tmp");
+    if has_mcp {
+        verify_binary(&mcp_tmp)?;
+        if mcp_path.exists() {
+            std::fs::copy(&mcp_path, &mcp_backup)?;
+        }
+        if let Err(error) = install_sibling(&mcp_tmp, &mcp_path) {
+            let _ = std::fs::remove_file(&mcp_tmp);
+            if mcp_backup.exists() {
+                let _ = std::fs::remove_file(&mcp_path);
+                let _ = std::fs::rename(&mcp_backup, &mcp_path);
+            }
+            return Err(error);
+        }
+    }
+    if let Err(error) = self_replace::self_replace(&tmp) {
+        if has_mcp {
+            let _ = std::fs::remove_file(&mcp_path);
+            if mcp_backup.exists() {
+                let _ = std::fs::rename(&mcp_backup, &mcp_path);
+            }
+        }
+        return Err(error.into());
+    }
     // The update is in place; a leftover temp file is no reason to fail it.
     if let Err(e) = std::fs::remove_file(&tmp) {
         log::warn!("could not remove {}: {e}", tmp.display());
     }
+    let _ = std::fs::remove_file(&mcp_tmp);
+    let _ = std::fs::remove_file(&mcp_backup);
+    Ok(())
+}
+
+fn install_sibling(tmp: &Path, destination: &Path) -> Result<(), UpdateError> {
+    #[cfg(target_os = "windows")]
+    if destination.exists() {
+        std::fs::remove_file(destination)?;
+    }
+    std::fs::rename(tmp, destination)?;
     Ok(())
 }
 
@@ -45,6 +85,15 @@ fn verify_binary(path: &Path) -> Result<(), UpdateError> {
 
 #[cfg(not(target_os = "windows"))]
 fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
+    if extract_entry(archive, BIN_NAME, out)? {
+        Ok(())
+    } else {
+        Err(UpdateError::NotInArchive(BIN_NAME))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn extract_entry(archive: &[u8], wanted: &str, out: &Path) -> Result<bool, UpdateError> {
     use std::os::unix::fs::PermissionsExt;
 
     let mut tarball = tar::Archive::new(flate2::read::GzDecoder::new(archive));
@@ -55,30 +104,39 @@ fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
         let is_binary = entry.header().entry_type().is_file()
             && entry
                 .path()
-                .is_ok_and(|p| p.file_name() == Some(std::ffi::OsStr::new(BIN_NAME)));
+                .is_ok_and(|p| p.file_name() == Some(std::ffi::OsStr::new(wanted)));
         if is_binary {
             let mut file = std::fs::File::create(out)?;
             std::io::copy(&mut entry, &mut file)?;
             std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))?;
-            return Ok(());
+            return Ok(true);
         }
     }
-    Err(UpdateError::NotInArchive(BIN_NAME))
+    Ok(false)
 }
 
 #[cfg(target_os = "windows")]
 fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
+    if extract_entry(archive, BIN_NAME, out)? {
+        Ok(())
+    } else {
+        Err(UpdateError::NotInArchive(BIN_NAME))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn extract_entry(archive: &[u8], wanted: &str, out: &Path) -> Result<bool, UpdateError> {
     let archive_error = |e: zip::result::ZipError| UpdateError::Archive(e.to_string());
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_error)?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(archive_error)?;
-        if entry.name().rsplit(['/', '\\']).next() == Some(BIN_NAME) {
+        if entry.name().rsplit(['/', '\\']).next() == Some(wanted) {
             let mut file = std::fs::File::create(out)?;
             std::io::copy(&mut entry, &mut file)?;
-            return Ok(());
+            return Ok(true);
         }
     }
-    Err(UpdateError::NotInArchive(BIN_NAME))
+    Ok(false)
 }
 
 #[cfg(all(test, not(target_os = "windows")))]
@@ -157,6 +215,54 @@ mod tests {
         let out = Scratch::new("missing");
         let err = extract_binary(&tarball("rustman/README", b"hi"), &out.0).unwrap_err();
         assert_eq!(err.to_string(), "'rustman' not found in archive");
+    }
+
+    #[test]
+    fn the_mcp_binary_is_extracted_from_the_same_archive() {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, bytes) in [
+            ("rustman/rustman", &b"\x7fELF app"[..]),
+            ("rustman/rustman-mcp", &b"\x7fELF mcp"[..]),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, name, bytes).unwrap();
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&builder.into_inner().unwrap()).unwrap();
+
+        let out = Scratch::new("mcp-found");
+        assert!(
+            extract_entry(&gz.finish().unwrap(), MCP_BIN_NAME, &out.0).unwrap(),
+            "the MCP binary is present"
+        );
+        assert_eq!(std::fs::read(&out.0).unwrap(), b"\x7fELF mcp");
+    }
+
+    #[test]
+    fn an_older_archive_without_mcp_is_still_installable() {
+        let out = Scratch::new("mcp-absent");
+        assert!(
+            !extract_entry(
+                &tarball("rustman/rustman", b"\x7fELF app"),
+                MCP_BIN_NAME,
+                &out.0
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn the_sibling_binary_is_replaced_atomically() {
+        let source = Scratch::new("mcp-source");
+        let destination = Scratch::new("mcp-destination");
+        std::fs::write(&source.0, b"new").unwrap();
+        std::fs::write(&destination.0, b"old").unwrap();
+        install_sibling(&source.0, &destination.0).unwrap();
+        assert_eq!(std::fs::read(&destination.0).unwrap(), b"new");
+        assert!(!source.0.exists());
     }
 
     #[test]

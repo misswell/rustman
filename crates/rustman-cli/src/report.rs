@@ -1,8 +1,10 @@
 use std::io::{self, Write};
 
+#[cfg(test)]
 use rustman_core::run::Run;
 use rustman_core::secrets::redact_url;
 use rustman_core::text::human_size;
+use rustman_service::SendOutcome;
 use serde::Serialize;
 
 /// How one request went.
@@ -28,9 +30,7 @@ pub(crate) struct TestOutcome {
 }
 
 impl Outcome {
-    /// A request fails when nothing came back, a script failed, its status
-    /// is 400 or more, or one of its tests failed. The URL's credentials are
-    /// masked.
+    #[cfg(test)]
     pub(crate) fn new(name: &str, run: Run) -> Self {
         let response = run.response.unwrap_or_default();
         let error = response.error.or(run.pre_request.error).or(run.tests.error);
@@ -53,6 +53,49 @@ impl Outcome {
             passed: error.is_none() && response.status < 400 && tests.iter().all(|t| t.passed),
             error,
             tests,
+        }
+    }
+
+    /// The service returns the request after scripts ran, the response, and
+    /// the same test results the GUI shows. A request fails when nothing
+    /// came back, a script failed, its status is 400 or more, or one of its
+    /// tests failed. The URL's credentials are masked.
+    pub(crate) fn from_send(name: &str, sent: &SendOutcome) -> Self {
+        let response = &sent.response;
+        let error = response.error.clone().or_else(|| sent.script_error.clone());
+        let tests: Vec<TestOutcome> = sent
+            .tests
+            .iter()
+            .map(|test| TestOutcome {
+                name: test.name.clone(),
+                passed: test.passed,
+            })
+            .collect();
+        Self {
+            name: name.to_owned(),
+            method: sent.request.method.as_str(),
+            url: redact_url(&sent.url),
+            status: response.status,
+            duration_ms: response.duration_ms,
+            size: response.body_size,
+            passed: error.is_none() && response.status < 400 && tests.iter().all(|t| t.passed),
+            error,
+            tests,
+        }
+    }
+
+    /// A request the service refused before it reached the transport.
+    pub(crate) fn failed(name: &str, error: String) -> Self {
+        Self {
+            name: name.to_owned(),
+            method: "?",
+            url: String::new(),
+            status: 0,
+            duration_ms: 0,
+            size: 0,
+            error: Some(error),
+            tests: Vec::new(),
+            passed: false,
         }
     }
 }

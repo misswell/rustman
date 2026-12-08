@@ -72,6 +72,10 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         tls_http1_only: state.tls_options.http1_only,
         tls_force_tls12: state.tls_options.pin == TlsPin::Tls12,
         tls_force_tls13: state.tls_options.pin == TlsPin::Tls13,
+        mcp_enabled: state.mcp_enabled,
+        mcp_permission_mode: state.mcp_permission_mode.clone(),
+        mcp_http_enabled: state.mcp_http_enabled,
+        mcp_http_port: state.mcp_http_port_text.parse().unwrap_or(7799),
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
@@ -131,6 +135,21 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
             _ => TlsPin::Any,
         },
     };
+    state.mcp_enabled = sess.mcp_enabled;
+    state.mcp_permission_mode = if matches!(
+        sess.mcp_permission_mode.as_str(),
+        "read_only" | "read_write" | "full_access"
+    ) {
+        sess.mcp_permission_mode.clone()
+    } else {
+        "read_write".to_owned()
+    };
+    state.mcp_http_enabled = sess.mcp_http_enabled;
+    state.mcp_http_port_text = if sess.mcp_http_port == 0 {
+        "7799".to_owned()
+    } else {
+        sess.mcp_http_port.to_string()
+    };
     #[cfg(feature = "self-update")]
     {
         state.auto_check_updates = sess.auto_check_updates;
@@ -185,7 +204,10 @@ mod round_trip_tests {
         };
 
         send(&mut state, Message::Settings(SettingsMsg::ThemeChanged(2)));
-        send(&mut state, Message::Settings(SettingsMsg::LayoutDirectionToggled));
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::LayoutDirectionToggled),
+        );
         send(
             &mut state,
             Message::Settings(SettingsMsg::DefaultTimeoutChanged("4500".into())),
@@ -207,13 +229,22 @@ mod round_trip_tests {
             Message::Settings(SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13)),
         );
         #[cfg(feature = "self-update")]
-        send(&mut state, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled));
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::AutoCheckUpdatesToggled),
+        );
         state.global_pre_request_editor =
             iced::widget::text_editor::Content::with_text("set(\"a\", 1)");
         state.global_test_editor = iced::widget::text_editor::Content::with_text("assert(true)");
         send(&mut state, Message::Layout(LayoutMsg::ZoomIn));
-        send(&mut state, Message::Layout(LayoutMsg::RequestPaneResized(600.0)));
-        send(&mut state, Message::Layout(LayoutMsg::SidebarWidthChanged(321.0)));
+        send(
+            &mut state,
+            Message::Layout(LayoutMsg::RequestPaneResized(600.0)),
+        );
+        send(
+            &mut state,
+            Message::Layout(LayoutMsg::SidebarWidthChanged(321.0)),
+        );
         send(
             &mut state,
             Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::History)),
@@ -230,8 +261,12 @@ mod round_trip_tests {
         crate::ui::theme::Palette::set_theme_idx(0);
 
         assert_eq!(restored.theme_idx, 2);
-        let fresh_layout = crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH;
-        assert_eq!(restored.horizontal_layout, !fresh_layout, "layout direction, toggled once");
+        let fresh_layout =
+            crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH;
+        assert_eq!(
+            restored.horizontal_layout, !fresh_layout,
+            "layout direction, toggled once"
+        );
         assert_eq!(restored.default_timeout_ms, 4500);
         assert_eq!(restored.default_timeout_text, "4500");
         assert_eq!(restored.git_user_name, "Ada Lovelace");
@@ -240,12 +275,30 @@ mod round_trip_tests {
         assert_eq!(restored.tls_options.pin, TlsPin::Tls13);
         #[cfg(feature = "self-update")]
         assert!(restored.auto_check_updates);
-        assert_eq!(restored.global_pre_request_editor.text().trim_end(), "set(\"a\", 1)");
-        assert_eq!(restored.global_test_editor.text().trim_end(), "assert(true)");
-        assert!((restored.ui_scale - 1.1).abs() < 1e-9, "zoom {}", restored.ui_scale);
+        assert_eq!(
+            restored.global_pre_request_editor.text().trim_end(),
+            "set(\"a\", 1)"
+        );
+        assert_eq!(
+            restored.global_test_editor.text().trim_end(),
+            "assert(true)"
+        );
+        assert!(
+            (restored.ui_scale - 1.1).abs() < 1e-9,
+            "zoom {}",
+            restored.ui_scale
+        );
         let prefs = restored.window_prefs;
-        let resized = if restored.horizontal_layout { prefs.request_width } else { prefs.request_height };
-        assert_eq!(resized, Some(600.0), "the drag lands on the current orientation");
+        let resized = if restored.horizontal_layout {
+            prefs.request_width
+        } else {
+            prefs.request_height
+        };
+        assert_eq!(
+            resized,
+            Some(600.0),
+            "the drag lands on the current orientation"
+        );
         assert_eq!(restored.sidebar_width, 321.0);
         assert_eq!(restored.sidebar.panel, SidebarPanel::History);
         assert!(restored.sidebar.collapsed);
@@ -285,7 +338,10 @@ mod round_trip_tests {
     fn default_window_prefs_add_nothing_to_the_saved_session() {
         let json = serde_json::to_value(AppSession::default()).unwrap();
         for key in ["system_title_bar", "request_width", "request_height"] {
-            assert!(json.get(key).is_none(), "{key} must be skipped at its default");
+            assert!(
+                json.get(key).is_none(),
+                "{key} must be skipped at its default"
+            );
         }
     }
 
@@ -297,13 +353,20 @@ mod round_trip_tests {
         });
         let reference = crate::ui::theme::REFERENCE_PANES;
         assert_eq!(custom.request_width, Some((reference.width * 0.3).round()));
-        assert_eq!(custom.request_height, Some((reference.height * 0.3).round()));
+        assert_eq!(
+            custom.request_height,
+            Some((reference.height * 0.3).round())
+        );
         let both = restored(&AppSession {
             panel_split: 30,
             request_width: Some(700.0),
             ..AppSession::default()
         });
-        assert_eq!(both.request_width, Some(700.0), "a saved size wins over the ratio");
+        assert_eq!(
+            both.request_width,
+            Some(700.0),
+            "a saved size wins over the ratio"
+        );
     }
 
     /// A fresh install starts at the mockup geometry.
@@ -311,11 +374,21 @@ mod round_trip_tests {
     fn a_fresh_install_uses_the_new_defaults() {
         let dir = TempDir::new("fresh");
         let state = crate::app::boot::load(dir.path().to_path_buf());
-        assert_eq!(state.sidebar_width, crate::state::session::default_sidebar_width());
-        assert!(state.horizontal_layout, "side by side in the default 1280 px window");
+        assert_eq!(
+            state.sidebar_width,
+            crate::state::session::default_sidebar_width()
+        );
+        assert!(
+            state.horizontal_layout,
+            "side by side in the default 1280 px window"
+        );
         assert_eq!(state.window_prefs, crate::app::WindowPrefs::fresh());
         let saved = session_from_state(&state);
-        assert_eq!(window_prefs(&saved), crate::app::WindowPrefs::fresh(), "and keeps it on the next launch");
+        assert_eq!(
+            window_prefs(&saved),
+            crate::app::WindowPrefs::fresh(),
+            "and keeps it on the next launch"
+        );
     }
 
     /// A saved session missing the fields keeps what that user saw.
@@ -325,7 +398,10 @@ mod round_trip_tests {
         assert_eq!(sess.sidebar_width, 200.0);
         assert!(!sess.horizontal_layout, "stacked, as before");
         let prefs = window_prefs(&sess);
-        assert_eq!(prefs.request_width, Some((crate::ui::theme::REFERENCE_PANES.width * 0.5).round()));
+        assert_eq!(
+            prefs.request_width,
+            Some((crate::ui::theme::REFERENCE_PANES.width * 0.5).round())
+        );
         assert!(!prefs.system_title_bar);
     }
 
@@ -347,7 +423,10 @@ mod round_trip_tests {
 
     #[test]
     fn a_session_on_the_old_settings_panel_restores_to_collections() {
-        assert_eq!(super::parse_sidebar_panel("Settings"), SidebarPanel::Collections);
+        assert_eq!(
+            super::parse_sidebar_panel("Settings"),
+            SidebarPanel::Collections
+        );
         assert_eq!(super::parse_sidebar_panel("Git"), SidebarPanel::Git);
     }
 }
@@ -369,7 +448,9 @@ mod autosave_tests {
     }
 
     fn saved_timeout(state: &AppState) -> Option<u64> {
-        storage::load_session(&state.db()).unwrap().map(|s| s.default_timeout_ms)
+        storage::load_session(&state.db())
+            .unwrap()
+            .map(|s| s.default_timeout_ms)
     }
 
     fn autosave_tick(state: &mut AppState) {
@@ -409,7 +490,9 @@ mod autosave_tests {
 
         // A connection of its own, without waiting on the store thread.
         let conn = storage::open(dir.path()).unwrap();
-        let saved = storage::load_session(&conn).unwrap().map(|s| s.default_timeout_ms);
+        let saved = storage::load_session(&conn)
+            .unwrap()
+            .map(|s| s.default_timeout_ms);
         assert_eq!(saved, Some(4321));
     }
 }
@@ -428,7 +511,10 @@ mod autosave_bench {
     fn bench_autosave_with_a_5_mb_tab() {
         let dir = TempDir::new("autosave-bench");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        state.tabs.active_tab_mut().reset_body_editor(&"x".repeat(5_000_000));
+        state
+            .tabs
+            .active_tab_mut()
+            .reset_body_editor(&"x".repeat(5_000_000));
         state.tabs.new_tab();
 
         let (mut ui, mut written) = (std::time::Duration::ZERO, std::time::Duration::ZERO);

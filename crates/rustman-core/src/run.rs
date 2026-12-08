@@ -14,8 +14,11 @@ use crate::domain::resolved::ResolvedRequest;
 use crate::domain::response::{HttpResponse, Redirect};
 use crate::script::{ScriptHost, ScriptsOutcome, prepare, run_tests};
 
+/// A policy hook the transport calls for the URL and each redirect target.
+pub type UrlGuard = fn(&str) -> Result<(), String>;
+
 /// How a request is sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct SendOptions {
     /// For the whole exchange, from connecting to the body's last byte.
     pub timeout: Duration,
@@ -23,13 +26,31 @@ pub struct SendOptions {
     /// rather than buffering a body of any size: a small gzip bomb
     /// decompresses to gigabytes.
     pub body_limit: usize,
+    /// Checked against the request's URL and every redirect target. It runs
+    /// on the transport's thread and must be cheap; a policy that resolves
+    /// DNS checks the first URL before calling the transport.
+    pub guard: Option<UrlGuard>,
 }
+
+/// Function pointers can't be compared reliably (different codegen units may
+/// give the same function different addresses), so equality is about the
+/// parts a caller configures as data.
+impl PartialEq for SendOptions {
+    fn eq(&self, other: &Self) -> bool {
+        self.timeout == other.timeout
+            && self.body_limit == other.body_limit
+            && self.guard.is_some() == other.guard.is_some()
+    }
+}
+
+impl Eq for SendOptions {}
 
 impl Default for SendOptions {
     fn default() -> Self {
         Self {
             timeout: Duration::from_secs(30),
             body_limit: 10_000_000,
+            guard: None,
         }
     }
 }

@@ -40,12 +40,20 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
             };
             let info = info.clone();
             state.update = UpdateState::Installing;
+            // Release the sibling MCP executable before the updater replaces
+            // it. Windows won't overwrite a running process image.
+            crate::app::ipc::stop(state);
             return Task::perform(update::install(info, env!("CARGO_PKG_VERSION")), |res| {
                 Message::Update(UpdateMsg::Installed(res))
             });
         }
         UpdateMsg::Installed(Ok(version)) => state.update = UpdateState::Ready(version),
-        UpdateMsg::Installed(Err(e)) => state.update = UpdateState::Failed(e),
+        UpdateMsg::Installed(Err(e)) => {
+            state.update = UpdateState::Failed(e);
+            if state.mcp_enabled {
+                crate::app::ipc::restart(state);
+            }
+        }
         UpdateMsg::Dismiss => state.update = UpdateState::Idle,
         UpdateMsg::Restart => restart(state, update::restart),
     }
@@ -77,7 +85,11 @@ mod tests {
         let dir = DATA_DIR.lock().unwrap().clone().unwrap();
         let conn = storage::open(&dir).map_err(|e| e.to_string())?;
         let saved: Option<AppSession> = storage::load_session(&conn)?;
-        let urls: Vec<String> = saved.into_iter().flat_map(|s| s.tabs).map(|t| t.url).collect();
+        let urls: Vec<String> = saved
+            .into_iter()
+            .flat_map(|s| s.tabs)
+            .map(|t| t.url)
+            .collect();
         Err(urls.join(" "))
     }
 
@@ -86,10 +98,18 @@ mod tests {
         let dir = crate::test_support::TempDir::new("restart");
         *DATA_DIR.lock().unwrap() = Some(dir.path().to_path_buf());
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        let _ = crate::app::update::update(&mut state, Message::Request(RequestMsg::UrlChanged("https://pending.example".into())));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Request(RequestMsg::UrlChanged("https://pending.example".into())),
+        );
         assert!(state.session_dirty, "not autosaved yet");
         restart(&mut state, relaunch);
-        let UpdateState::Failed(on_disk) = &state.update else { panic!("the stand-in relaunch fails") };
-        assert!(on_disk.contains("https://pending.example"), "on disk at relaunch: {on_disk:?}");
+        let UpdateState::Failed(on_disk) = &state.update else {
+            panic!("the stand-in relaunch fails")
+        };
+        assert!(
+            on_disk.contains("https://pending.example"),
+            "on disk at relaunch: {on_disk:?}"
+        );
     }
 }

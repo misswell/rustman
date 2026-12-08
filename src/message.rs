@@ -89,7 +89,9 @@ pub enum SidebarMsg {
     ItemDragEnd,
     /// Backstop from a global listener for a release (`pressed: false`) or a
     /// new press the pressed row never saw. Only touches an active drag.
-    ItemDragStray { pressed: bool },
+    ItemDragStray {
+        pressed: bool,
+    },
     /// Escape or window focus loss mid-gesture: abandon it, no click.
     ItemDragCancel,
     /// Toggle the action menu of the tree row with this id.
@@ -342,7 +344,10 @@ pub enum ResponseMsg {
     SearchQueryChanged(String),
     /// Typing in the find bar paused: scan for query edit `edit` of tab
     /// `tab_id` unless something newer came first.
-    SearchSettled { tab_id: String, edit: u64 },
+    SearchSettled {
+        tab_id: String,
+        edit: u64,
+    },
     SearchToggleCase,
     /// Enter / F3 and Shift+Enter / Shift+F3: step matches, wrapping.
     SearchNext,
@@ -444,7 +449,10 @@ pub enum GitMsg {
     RemoveRepo(String),
     /// Remove the repository, deleting its collections from the workspace or
     /// keeping them out of every repository.
-    ConfirmRemoveRepo { id: String, keep_collections: bool },
+    ConfirmRemoveRepo {
+        id: String,
+        keep_collections: bool,
+    },
     CommitMessageChanged(String),
     Commit,
     RemoteUrlChanged(String),
@@ -491,7 +499,10 @@ pub struct RepoSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoHealth {
-    Ready { branch: String, changes: usize },
+    Ready {
+        branch: String,
+        changes: usize,
+    },
     /// The folder is gone: moved, deleted or on an unmounted drive.
     Missing,
     /// The folder exists but is no longer a repository.
@@ -691,7 +702,11 @@ pub enum AppMsg {
     /// Close whichever menu is open.
     MenuDismissed,
     /// The tab strip scrolled: offset, visible width and content width.
-    TabStripScrolled { offset: f32, viewport: f32, content: f32 },
+    TabStripScrolled {
+        offset: f32,
+        viewport: f32,
+        content: f32,
+    },
     /// Window is closing — persist session before the process exits.
     WindowCloseRequested(iced::window::Id),
     AutoSaveSession,
@@ -706,8 +721,15 @@ pub enum AppMsg {
     CycleTab(i8),
     /// A queued storage write failed once it reached the database.
     StoreFailed(String),
+    /// MCP changed the workspace behind the GUI.
+    ExternalWorkspaceChanged,
+    /// The workspace re-read after an MCP change.
+    WorkspaceReloaded(Result<rustman_core::store::Workspace, String>),
     /// Saving tab `tab_id` as a request failed once it reached the database.
-    RequestSaveFailed { tab_id: String, error: String },
+    RequestSaveFailed {
+        tab_id: String,
+        error: String,
+    },
     Noop,
 }
 
@@ -734,6 +756,13 @@ pub enum SettingsMsg {
     GlobalTestScriptEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).
     TlsOptionToggled(TlsOption),
+    /// Offer the local MCP endpoint to AI clients.
+    McpEnabledToggled(bool),
+    /// One of "read_only", "read_write", "full_access".
+    McpPermissionChanged(String),
+    McpHttpToggled(bool),
+    McpHttpPortChanged(String),
+    McpCopyConfig,
     /// Three taps on the About footer reveal the creator card.
     CreatorTapped,
     #[cfg(feature = "self-update")]

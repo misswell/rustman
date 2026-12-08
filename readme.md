@@ -18,6 +18,7 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 - **Saving in the background.** With a 5 MB request open, autosave froze the window for about 0.1 s. It now takes about 1 ms, and quitting always writes the latest changes first.
 - **Safer Git.** Tokens and passwords stay out of commits, and a branch switch, pull or restore no longer throws away your edits.
 - **`rustman-cli run`**, a command line runner for collections ([#19](https://github.com/rust-man-org/rustman/issues/19)).
+- **MCP**, so Codex, Claude Code, Cursor and other agents can inspect, edit, send and test the same workspace over STDIO, local IPC or loopback Streamable HTTP.
 
 ## Free, and staying that way
 
@@ -45,6 +46,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 | Command palette | Yes | Yes | Yes |
 | Pre/post scripts | Yes (own Rust language, not JS) | Yes | Yes |
 | Command line runner | Yes (`rustman-cli`) | Yes (Newman) | Yes (Bruno CLI) |
+| MCP server | Yes (`rustman-mcp`) | No | No |
 | Large response viewer | Yes | No | No |
 
 ## Features
@@ -157,7 +159,25 @@ target/release/rustman-cli run api.postman_collection.json --var base_url=https:
 - `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `rustman-cli --help` lists everything.
 - A request fails when no response came back, its status is 400 or more, or a test failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
-The CLI isn't in the release archives yet; build it from source as above.
+Each release ships the CLI and MCP server as separate archives beside the app.
+
+## MCP
+
+`rustman-mcp` exposes the running Rustman workspace to MCP hosts. It is not a second API client: tools call the same Rust service used by the GUI and CLI, and the GUI stays the owner of the data directory.
+
+- **Transports.** STDIO is the default. `--http` serves Streamable HTTP at `/mcp` on loopback only; non-loopback binds are refused.
+- **Shared data.** When Rustman is open, the MCP server connects to its local Unix socket or Windows named pipe. The GUI keeps the data-directory lock and refreshes itself after agent writes. When Rustman is closed, `--headless` opens SQLite through the same single-writer lock; it never starts a second writer.
+- **Surface.** 53 tools cover requests, collections and folders, environments, scripts, runs, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
+- **Permissions.** Settings → MCP offers Read only, Read write and Full access. Secrets are masked by default and are only revealed in Full access with `include_secrets: true`. Every delete requires `confirm: true`, including in Full access.
+- **Safety.** Cloud metadata addresses are blocked before sends and on redirects. Response previews, batch runs, load tests and timeouts have hard caps. STDIO logs go to stderr, never stdout.
+
+Print a ready-to-paste client entry:
+
+```sh
+rustman-mcp --data-dir "$HOME/.local/share/rustman" --print-config
+```
+
+Settings → MCP can copy the same configuration, start a loopback HTTP child, switch the tool permission mode, and show connected clients plus the recent tool-call log. The protocol and architecture details are in [docs/MCP.md](docs/MCP.md).
 
 ## What works and what does not
 
@@ -180,6 +200,8 @@ Grab the latest build from the [releases page](https://github.com/rust-man-org/r
 | Windows arm64 | `rustman-windows-aarch64.zip` |
 | Linux x86_64 | `rustman-linux-x86_64.tar.gz` |
 | Linux arm64 | `rustman-linux-aarch64.tar.gz` |
+| CLI (Linux/macOS/Windows) | `rustman-cli-<arch>-<os>` archives |
+| MCP server (Linux/macOS/Windows) | `rustman-mcp-<arch>-<os>` archives |
 
 From 0.4.0 on, each release also has a `SHA256SUMS` file for checking the downloads.
 
@@ -239,10 +261,12 @@ cargo test --workspace
 - **Code editor and highlighting.** Rustman's [iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman) fork (upstream by LuDog71), pinned to a tag and backed by syntect.
 - **Self update.** self-replace.
 - **Scripting.** [rustman-engine](https://github.com/rust-man-org/rustman-engine), its own crate, not JS or QuickJS.
+- **MCP.** The official [rmcp](https://crates.io/crates/rmcp) Rust SDK, pinned to `3.12.1`, with local IPC over Unix sockets or Windows named pipes.
 
 ## Documentation
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, the workspace crates, the app's architecture, persistence and testing.
+- [docs/MCP.md](docs/MCP.md): MCP tools, resources, prompts, process model, permissions and security boundaries.
 - [rust-man-org.github.io/rustman/scripting.html](https://rust-man-org.github.io/rustman/scripting.html): the scripting reference, with worked examples and an LLM prompt you can copy.
 - [rust-man-org.github.io/rustman/#roadmap](https://rust-man-org.github.io/rustman/#roadmap): what I am building next.
 

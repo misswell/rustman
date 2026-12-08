@@ -5,7 +5,7 @@ use rustman_core::domain::group::ImportedCollection;
 use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
 use rustman_formats::import::{ImportOutcome, import_collection};
-use rustman_store::SqliteStore;
+use rustman_store::{SqliteStore, open_app_data};
 use serde::Deserialize;
 
 use crate::args::RunOptions;
@@ -83,7 +83,8 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
             data_dir.display()
         ));
     }
-    let store = SqliteStore::open(data_dir).map_err(|e| e.to_string())?;
+    let data = open_app_data(data_dir).map_err(|e| e.to_string())?;
+    let store = SqliteStore::from_connection(data.conn);
     let workspace = store.load_workspace().map_err(|e| e.to_string())?;
     let global = match store.load_session::<Session>() {
         Ok(Some(session)) => Scripts {

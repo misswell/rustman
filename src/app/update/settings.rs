@@ -23,12 +23,47 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::DefaultTimeoutChanged(v) => {
             state.default_timeout_ms = v.trim().parse().unwrap_or(0);
             state.default_timeout_text = v;
+            crate::app::ipc::sync_service_settings(state);
         }
         SettingsMsg::GitNameChanged(name) => state.git_user_name = name,
         SettingsMsg::GitEmailChanged(email) => state.git_user_email = email,
-        SettingsMsg::GlobalPreRequestScriptEdited(action) => state.global_pre_request_editor.perform(action),
-        SettingsMsg::GlobalTestScriptEdited(action) => state.global_test_editor.perform(action),
-        SettingsMsg::TlsOptionToggled(option) => toggle_tls(state, option),
+        SettingsMsg::GlobalPreRequestScriptEdited(action) => {
+            state.global_pre_request_editor.perform(action);
+            crate::app::ipc::sync_service_settings(state);
+        }
+        SettingsMsg::GlobalTestScriptEdited(action) => {
+            state.global_test_editor.perform(action);
+            crate::app::ipc::sync_service_settings(state);
+        }
+        SettingsMsg::TlsOptionToggled(option) => {
+            toggle_tls(state, option);
+            crate::app::ipc::sync_service_settings(state);
+        }
+        SettingsMsg::McpEnabledToggled(enabled) => {
+            state.mcp_enabled = enabled;
+            if enabled {
+                crate::app::ipc::restart(state);
+            } else {
+                crate::app::ipc::stop(state);
+            }
+        }
+        SettingsMsg::McpPermissionChanged(mode) => {
+            if matches!(mode.as_str(), "read_only" | "read_write" | "full_access") {
+                state.mcp_permission_mode.clone_from(&mode);
+                crate::app::ipc::sync_service_settings(state);
+            }
+        }
+        SettingsMsg::McpHttpToggled(enabled) => {
+            state.mcp_http_enabled = enabled;
+            crate::app::ipc::sync_http(state);
+        }
+        SettingsMsg::McpHttpPortChanged(port) => {
+            state.mcp_http_port_text = port;
+            crate::app::ipc::sync_http(state);
+        }
+        SettingsMsg::McpCopyConfig => {
+            return iced::clipboard::write::<Message>(crate::app::ipc::client_config(state));
+        }
         SettingsMsg::CreatorTapped => {
             state.creator_taps += 1;
             if state.creator_taps >= 3 {
@@ -37,7 +72,9 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             }
         }
         #[cfg(feature = "self-update")]
-        SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
+        SettingsMsg::AutoCheckUpdatesToggled => {
+            state.auto_check_updates = !state.auto_check_updates
+        }
     }
     Task::none()
 }
@@ -56,7 +93,11 @@ fn toggle_tls(state: &mut AppState, option: TlsOption) {
 
 /// Selecting the active pin clears it; selecting another replaces it.
 fn toggled_pin(current: TlsPin, selected: TlsPin) -> TlsPin {
-    if current == selected { TlsPin::Any } else { selected }
+    if current == selected {
+        TlsPin::Any
+    } else {
+        selected
+    }
 }
 
 #[cfg(test)]
@@ -78,7 +119,10 @@ mod tests {
         let (mut state, _dir) = app();
         let _ = send(&mut state, SettingsMsg::PageSelected(Page::General));
         assert_eq!(state.settings_page, Some(Page::General));
-        assert!(state.any_visible_code_editor_focused(), "app undo stands down for the script editors");
+        assert!(
+            state.any_visible_code_editor_focused(),
+            "app undo stands down for the script editors"
+        );
         let _ = send(&mut state, SettingsMsg::PageSelected(Page::Appearance));
         assert!(!state.any_visible_code_editor_focused());
         let _ = send(&mut state, SettingsMsg::Closed);
@@ -97,16 +141,35 @@ mod tests {
     #[test]
     fn the_identity_is_kept_in_settings_and_never_written_to_git_config() {
         let (mut state, _dir) = app();
-        assert_eq!(send(&mut state, SettingsMsg::GitNameChanged("Ada".into())).units(), 0);
-        assert_eq!(send(&mut state, SettingsMsg::GitEmailChanged("ada@example.invalid".into())).units(), 0);
-        assert_eq!((state.git_user_name.as_str(), state.git_user_email.as_str()), ("Ada", "ada@example.invalid"));
+        assert_eq!(
+            send(&mut state, SettingsMsg::GitNameChanged("Ada".into())).units(),
+            0
+        );
+        assert_eq!(
+            send(
+                &mut state,
+                SettingsMsg::GitEmailChanged("ada@example.invalid".into())
+            )
+            .units(),
+            0
+        );
+        assert_eq!(
+            (state.git_user_name.as_str(), state.git_user_email.as_str()),
+            ("Ada", "ada@example.invalid")
+        );
     }
 
     #[test]
     fn the_tls_version_pins_exclude_each_other() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::TlsOptionToggled(TlsOption::ForceTls12));
-        let _ = send(&mut state, SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13));
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsOptionToggled(TlsOption::ForceTls12),
+        );
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13),
+        );
         assert_eq!(state.tls_options.pin, TlsPin::Tls13);
     }
 }

@@ -1,0 +1,412 @@
+# Rustman MCP architecture
+
+Status: implemented and covered by automated tests. This document describes the
+code that ships, not an aspirational design. The architecture of the app itself
+remains documented in `docs/DEVELOPMENT.md`.
+
+## 1. Goal
+
+Expose Rustman's workspace and its API-workflow primitives over the Model
+Context Protocol without creating a second API client. The GUI, CLI and MCP
+server must use the same domain model, templating, HTTP transport, scripting
+engine, storage and redaction rules.
+
+Rustman remains native Rust. The MCP runtime does not depend on Node.js and does
+not simulate GUI input.
+
+## 2. Workspace layout
+
+| Layer | Crate | Responsibility |
+|---|---|---|
+| Domain and ports | `rustman-core` | collections, requests, environments, history, templates, secrets, `Runner`, script preparation and tests |
+| HTTP | `rustman-http` | `ReqwestTransport`, streaming decoded-body cap, TLS, redirects and the URL guard hook |
+| Scripts | `rustman-script` | the one scripting host, backed by `rustman-engine` |
+| Storage | `rustman-store` | SQLite schema, `StoreThread`, workspace/history/session ports, `DataDirLock` |
+| Formats | `rustman-formats` | cURL, Postman, OpenAPI and native import/export |
+| Application service | `rustman-service` | workspace CRUD, send pipeline, runs, imports/exports, diagnostics, permissions, redaction and JSON-RPC dispatch |
+| Local transport | `rustman-ipc` | Unix socket / Windows named pipe, length-prefixed JSON, handshake, token and permissions |
+| MCP server | `rustman-mcp` | rmcp tools/resources/prompts, STDIO, Streamable HTTP and backend selection |
+| CLI | `rustman-cli` | `rustman-cli run`; now executes through `rustman-service` |
+| GUI | `rustman` | iced reducer, views, session autosave, IPC host and MCP settings page |
+
+No crate below the app depends on iced.
+
+The MCP SDK is pinned to `rmcp = "=3.12.1"`, which `cargo search rmcp` reports
+as the current crates.io release in this workspace. The pin is intentional:
+rmcp's macros and transport module paths move between minor versions.
+
+## 3. What was reused
+
+No HTTP, scripting or storage engine was reimplemented.
+
+| Capability | Existing implementation reused by the service |
+|---|---|
+| Request model and resolution | `rustman_core::domain::model::{Request, Scripts}`, `ResolvedRequest` |
+| Variable expansion | `rustman_core::template` through `Request::resolve` |
+| Pre-request and test scripts | `rustman_core::script::{prepare, run_tests}` with `rustman_script::Engine` |
+| HTTP execution | `rustman_core::run::Runner` over `rustman_http::ReqwestTransport` |
+| Workspace mutations | `rustman_core::store::Change` and the existing `WorkspaceStore` ports |
+| SQLite and lock | `rustman_store::{open_app_data, DataDirLock, StoreThread, SqliteStore}` |
+| Import/export | `rustman_formats::{curl, import, ExportOptions}` |
+| Secret rules | `rustman_core::secrets::{is_credential_name, is_secret_value, redact_url, strip_collection_secrets}` |
+| Collection tree order | `ImportedCollection::{from_parts, all_requests, all_groups}` and app tree helpers |
+
+`rustman-service` adds orchestration and policy around those primitives. It does
+not add another transport or another script interpreter.
+
+## 4. Application service
+
+`Service` is cloneable and owns:
+
+- a SQLite `StoreThread`;
+- an in-memory `Workspace` snapshot and monotonic revision;
+- runtime settings (global scripts, timeout, TLS, permission mode, network
+  policy);
+- the HTTP client pool;
+- bounded run state and cancellation tokens;
+- the last response per request, used by `get_last_response`.
+
+Constructors reflect the ownership rules:
+
+- `Service::open_owned(data_dir)` calls `open_app_data`, requires a writable
+  connection, keeps the `DataDirLock`, and loads the workspace. This is the
+  headless MCP owner and the owner used by tests.
+- `Service::from_store_thread(...)` wraps the GUI's existing `StoreThread`
+  without taking another lock or opening another SQLite connection. The GUI's
+  window and its in-process IPC handler therefore enqueue through one writer.
+- `Service::from_app_data(...)` wraps an existing writable `AppData` for callers
+  that already booted the GUI.
+- `Service::in_memory(settings)` is used by CLI runs and tests that must not
+  touch the app's database.
+
+Every mutation is still a `Vec<Change>` committed through a `StoreThread`.
+The service never writes SQLite from the UI thread or from an async request
+task.
+
+### 4.1 Shared send pipeline
+
+`Service::send_request`, `send_raw`, runs and diagnostics all reach the same
+`send_saved` path:
+
+1. choose the active environment or the explicitly named one;
+2. run the global and request pre-request scripts;
+3. persist script-mutated environment values;
+4. resolve `{{variables}}` and check the network policy;
+5. execute through `Runner` and `ReqwestTransport`;
+6. run the global and request test scripts, including when the transfer failed;
+7. append a history entry when requested;
+8. keep the response for `get_last_response`.
+
+The GUI, MCP, CLI and IPC all use this pipeline. A GUI send passes its draft and
+active environment to `Service::send_draft`; the reducer keeps only loading,
+tab generations and presentation. Test parity is covered by service tests whose
+local HTTP server asserts wire bytes and whose scripts assert the same results
+the GUI displays.
+
+## 5. Process model
+
+### 5.1 GUI running
+
+```text
+MCP host (Codex / Claude Code / Cursor)
+        │ STDIO or loopback Streamable HTTP
+        ▼
+rustman-mcp
+        │ local IPC: Unix socket or Windows named pipe
+        ▼
+Rustman GUI process
+  ├─ main StoreThread and UI state
+  ├─ IPC handler
+  └─ Service::from_store_thread → the same StoreThread
+        │
+        ▼
+data_dir/rustman.db
+```
+
+The GUI holds `rustman.lock`. Its service deliberately queues on the GUI's
+store thread, so there is exactly one SQLite writer and one ordered queue in
+the process. There is never a second writer process or connection.
+
+Before each IPC call the handler refreshes the service snapshot, so it sees
+committed GUI writes. After a successful MCP write the handler sends
+`ExternalWorkspaceChanged`; the reducer reloads the workspace and replaces the
+sidebar's collections, folders, requests and environments while leaving open
+tab text alone.
+
+### 5.2 GUI not running
+
+```text
+MCP host
+   │ STDIO
+   ▼
+rustman-mcp
+   └─ Service::open_owned → DataDirLock + StoreThread + SQLite
+```
+
+`rustman-mcp --headless` always takes this path. Without `--headless`, the
+resolver first tries IPC, then `open_owned`. If another process holds the lock,
+it retries IPC for up to two seconds and otherwise exits with a message telling
+the user to restart or quit Rustman. It never falls back to a second writer.
+
+### 5.3 CLI
+
+`rustman-cli run <SOURCE>` reads a collection file or the saved workspace, builds
+an in-memory `Service`, imports the collection/requests/environments and sends
+each request through the service pipeline. A saved workspace is read through
+`open_app_data`, so it is read-only while the GUI owns the directory and cannot
+silently become another writer.
+
+## 6. IPC
+
+`rustman-ipc` is a small typed transport, not a second business layer.
+
+- Endpoint: `data_dir/rustman.sock` on Unix; `\\.\pipe\rustman-<hash>` on
+  Windows. A data path too long for `sun_path` uses a private hashed directory
+  under the temp directory, derived identically by both processes.
+- Frames: 4-byte big-endian length plus JSON, with a 16 MiB maximum. Malformed,
+  truncated and oversized frames are errors; they are never parsed with
+  unchecked indexing or `unwrap`.
+- Handshake: protocol version, client name and a token. The server replies with
+  its version and revision. Wrong protocol or token is rejected before any
+  method is dispatched.
+- Token: `data_dir/ipc.token`, created with mode 0600 on Unix, 256 bits from two
+  v4 UUIDs, compared in constant time.
+- Unix permissions: the socket is 0600 and its parent 0700. Linux additionally
+  checks `SO_PEERCRED` and rejects a different UID. Windows uses the per-data-dir
+  named pipe plus the same token handshake.
+- Methods: the same `rustman_service::rpc` dispatcher used by the headless MCP
+  backend. The IPC module owns framing and authentication only.
+- Presence: after the token and protocol handshake, the server reports the
+  authenticated client name to the GUI and reports its disconnect when the
+  connection ends, including error paths.
+
+The GUI's call log stores method names and sequence numbers, not arguments or
+tokens. Settings → MCP shows the currently connected client names and per-name
+connection counts.
+
+## 7. MCP surface
+
+### 7.1 Tools
+
+There are 53 tools, all discoverable through `tools/list`:
+
+- requests: `list_requests`, `get_request`, `create_request`, `update_request`,
+  `delete_request`, `duplicate_request`, `search_requests`, `send_request`,
+  `send_raw_request`, `get_last_response`;
+- collections and folders: `list_collections`, `get_collection`,
+  `create_collection`, `update_collection`, `delete_collection`, `list_groups`,
+  `create_group`, `update_group`, `delete_group`, `move_request`;
+- environments: `list_environments`, `get_environment`, `create_environment`,
+  `update_environment`, `delete_environment`, `activate_environment`,
+  `get_environment_variables`, `set_environment_variable`,
+  `delete_environment_variable`;
+- runs: `run_collection`, `run_group`, `run_requests`, `run_test`,
+  `get_test_results`, `get_run_report`, `cancel_run`;
+- history: `list_history`, `get_history_detail`, `compare_responses`,
+  `clear_history`;
+- import/export: `import_curl`, `export_curl`, `import_postman_collection`,
+  `export_postman_collection`, `import_openapi`, `export_openapi`;
+- diagnostics: `compare_environments`, `validate_openapi`, `check_api_schema`,
+  `generate_test_cases`, `analyze_response`, `benchmark_request`,
+  `run_load_test`.
+
+Tool inputs use `schemars` generated schemas and serde validation at the service
+boundary. Results use `structuredContent`; failures use a stable `{code,
+message}` object.
+
+### 7.2 Resources
+
+Concrete resources:
+
+- `rustman://collections`
+- `rustman://environments`
+- `rustman://history/recent`
+
+Templates:
+
+- `rustman://collections/{id}`
+- `rustman://requests/{id}`
+- `rustman://runs/{id}`
+
+Resources go through the same redacted RPC paths as tools. They are JSON with
+an explicit MIME type.
+
+### 7.3 Prompts
+
+- `debug_api`
+- `test_api`
+- `test_collection`
+- `compare_environments`
+- `analyze_api_response`
+- `generate_api_collection`
+
+Each prompt declares its arguments and produces a user message that names the
+relevant Rustman tools and the redaction boundary.
+
+### 7.4 Transports
+
+- Default: STDIO. The process writes protocol frames to stdout and all logging
+  to stderr.
+- `--http`: rmcp Streamable HTTP at `/mcp`. It binds loopback only; a non-loopback
+  `--host` is refused rather than exposing an unauthenticated workspace. Remote
+  use must go through a tunnel or an authenticated reverse proxy.
+- `--print-config`: prints a client configuration containing the `rustman-mcp`
+  path and, when supplied, `--data-dir`.
+
+The GUI's Settings → MCP page can start and stop a loopback HTTP child process
+and copy a STDIO client configuration. The child always connects back to the GUI
+over IPC, so it cannot become another writer.
+
+## 8. Security model
+
+### 8.1 Permission modes
+
+`PermissionMode` is checked inside the service, so MCP and IPC cannot bypass it.
+
+| Mode | Allowed |
+|---|---|
+| `read_only` | reads only; no writes, sends or runs |
+| `read_write` | reads, writes, sends and runs; deletes require `confirm: true`; secrets remain masked |
+| `full_access` | everything, including confirmed deletes and explicit `include_secrets: true` reads |
+
+Every secret-bearing read path checks `include_secrets` through
+`Service::allow_secrets`, including collection trees, request lists, search,
+environment lists/details, history detail, exports and environment comparison.
+Write methods return redacted objects so a created or updated credential is not
+echoed back.
+
+### 8.2 Redaction
+
+`rustman-service::redact` masks bearer tokens, Basic passwords, API-key values,
+JWT secrets, cookie values, credential headers and credential query parameters.
+URL userinfo and credential query values are redacted. Environment variables
+whose names look like credentials are masked. Placeholders such as
+`{{API_TOKEN}}` are preserved so an agent can still understand the template.
+
+Default output omits secrets; `full_access` plus `include_secrets: true` is
+required to reveal them. cURL, Postman and OpenAPI exports default to the same
+redacted view.
+
+### 8.3 Network and size controls
+
+- Hard request timeout: 120 seconds; caller timeouts below one second fall back
+  to the configured default.
+- Decoded body cap: 10 MB in the transport; MCP views default to 256 KiB and cap
+  explicit views at 10 MB.
+- Batch runs: at most 1000 requests and 32 concurrent requests.
+- Load tests: at most 1000 requests and 32 concurrent requests.
+- Benchmarks: at most 100 iterations.
+- Response previews and JSON summaries are bounded and cut on UTF-8 boundaries.
+- Cloud metadata endpoints are denied before the first request and on every
+  redirect, including hostnames resolved to metadata addresses and IPv4-mapped
+  IPv6 addresses.
+- `NetworkPolicy` can restrict private or public targets and has an explicit
+  denied-host list. Loopback and private targets are allowed by default because
+  Rustman is a local API client.
+- Protocol schemes other than HTTP and HTTPS are refused.
+
+### 8.4 Logging
+
+The MCP binary has a private stderr logger and never writes ordinary logs to
+stdout. Neither the IPC call log nor MCP errors include request URLs with
+credentials or complete tokens. Transport errors are reduced to a category and
+the deepest cause by `rustman-http`.
+
+## 9. Settings
+
+Settings → MCP contains:
+
+- enable/disable the local MCP endpoint;
+- Read only / Read write / Full access;
+- Streamable HTTP enable and port;
+- runtime status and served-call count;
+- connected clients and per-client connection counts;
+- recent call method log;
+- copyable STDIO client configuration.
+
+MCP settings are stored in `AppSession` with serde defaults. Existing sessions
+and golden files remain readable; omitted fields mean MCP enabled, read-write
+permission and port 7799.
+
+The service settings are synchronized when global scripts, timeout, TLS or
+permission changes, so MCP calls observe the same live behavior as the GUI.
+
+## 10. File map
+
+New crates:
+
+- `crates/rustman-service/src/service.rs` — service ownership, workspace and
+  settings;
+- `crates/rustman-service/src/send.rs` — shared send pipeline;
+- `crates/rustman-service/src/run.rs` — bounded background runs;
+- `crates/rustman-service/src/rpc.rs` — JSON dispatcher used by IPC and
+  headless MCP;
+- `crates/rustman-service/src/diagnostics.rs` — diff, schema, analysis,
+  benchmark and load tests;
+- `crates/rustman-service/src/imports.rs` — cURL/Postman/OpenAPI and export;
+- `crates/rustman-service/src/policy.rs` — permissions, metadata deny list and
+  redirect guard;
+- `crates/rustman-service/src/redact.rs` — output masking;
+- `crates/rustman-ipc/src/{protocol,framing,endpoint,auth,server,client}.rs` —
+  local transport;
+- `crates/rustman-mcp/src/{main,backend,server,schema}.rs` — MCP entry point,
+  backend resolution, tools/resources/prompts and input schemas.
+
+GUI and existing crates:
+
+- `src/app/ipc.rs` — GUI endpoint, service settings sync and HTTP child;
+- `src/ui/settings/mcp.rs` — MCP settings page;
+- `src/app/boot.rs`, `src/app/mod.rs`, `src/app/subscription.rs`,
+  `src/app/update/app_msg.rs` — service ownership and external-workspace reload;
+- `src/state/session.rs`, `src/app/session.rs`, `src/message.rs` — persisted MCP
+  settings and messages;
+- `crates/rustman-cli/src/{main,source,report}.rs` — CLI through the service;
+- `crates/rustman-core/src/run.rs`, `crates/rustman-http/src/transport.rs` — URL
+  guard hook and redirect guard;
+- `.github/workflows/{ci-iced,release}.yml` — build, test and package the MCP
+  binary on Linux, macOS and Windows.
+
+## 11. Test plan
+
+Automated suites cover:
+
+- service CRUD, duplicate naming, move/cascade rules and JSON dispatch;
+- GUI/service send parity: the GUI consumes `Service::send_draft` outcomes for
+  scripts, environment changes, test results, history, timeout, cancellation
+  and body cap;
+- open-owned and shared-store-thread behavior, plus refusal of a second writer
+  process;
+- IPC round trip, wrong token, wrong protocol, oversized frame and closed peer;
+- 53-tool discovery, representative tool calls, resources, prompts and
+  structured errors via an in-memory rmcp client;
+- secret checks on every read path, write-return redaction, metadata blocking
+  and permission modes;
+- cURL/Postman/OpenAPI round trips, schema check, response comparison,
+  benchmark and bounded load test;
+- session golden compatibility with the new MCP fields;
+- CLI end-to-end tests against a local HTTP server.
+
+Commands:
+
+```bash
+cargo test --workspace --all-targets
+cargo test --workspace --all-targets --no-default-features
+cargo clippy -p rustman-service -p rustman-ipc -p rustman-mcp -p rustman-cli --all-targets -- -D warnings
+```
+
+The golden suite must pass untouched. MCP adds no on-disk format; new session
+fields are defaulted and omitted when equal to their defaults.
+
+## 12. Remaining acceptance work
+
+The following require an environment beyond this checkout and are not claimed
+as verified by the unit suite:
+
+- a live Codex connection and a live Claude Code connection using their current
+  client versions;
+- Windows named-pipe and macOS socket checks on real machines;
+- Linux/macOS/Windows release builds through CI;
+- installation from the produced release archives;
+
+No push, tag, upload or release is performed by the implementation run when the
+configured `luna_worker` build/release agent is unavailable.

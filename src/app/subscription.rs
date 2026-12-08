@@ -10,7 +10,11 @@ use crate::{
 use super::AppState;
 
 pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
-    let keys: KeyListener = if state.modal_open() { window_keys } else { global_keys };
+    let keys: KeyListener = if state.modal_open() {
+        window_keys
+    } else {
+        global_keys
+    };
     let global = event::listen_with(keys);
     let kbd = if state.palette_open {
         Subscription::batch([global, event::listen_with(palette_keys)])
@@ -65,6 +69,9 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     }
     if let Some(store) = &state.store {
         all.push(store.failures());
+    }
+    if let Some(feed) = &state.mcp_ipc {
+        all.push(feed.messages());
     }
     if !code_editor_focused {
         all.push(event::listen_with(tab_key));
@@ -145,7 +152,9 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                     }
                 }
                 Err(e) => {
-                    let _ = output.send(Message::WebSocket(WsMsg::Error { tab_id, error: e })).await;
+                    let _ = output
+                        .send(Message::WebSocket(WsMsg::Error { tab_id, error: e }))
+                        .await;
                 }
             }
         },
@@ -174,10 +183,14 @@ fn tree_drag_events(event: Event, _status: event::Status, _window: window::Id) -
     match event {
         Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => {
-            Some(Message::Sidebar(SidebarMsg::ItemDragStray { pressed: false }))
+            Some(Message::Sidebar(SidebarMsg::ItemDragStray {
+                pressed: false,
+            }))
         }
         Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
-            Some(Message::Sidebar(SidebarMsg::ItemDragStray { pressed: true }))
+            Some(Message::Sidebar(SidebarMsg::ItemDragStray {
+                pressed: true,
+            }))
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -214,8 +227,9 @@ type KeyListener = fn(Event, event::Status, window::Id) -> Option<Message>;
 /// The only key handling under a modal: the modal's own widgets take the
 /// keys, and the window can still be closed.
 fn window_keys(event: Event, _status: event::Status, window_id: window::Id) -> Option<Message> {
-    matches!(event, Event::Window(window::Event::CloseRequested))
-        .then_some(Message::App(crate::message::AppMsg::WindowCloseRequested(window_id)))
+    matches!(event, Event::Window(window::Event::CloseRequested)).then_some(Message::App(
+        crate::message::AppMsg::WindowCloseRequested(window_id),
+    ))
 }
 
 fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Option<Message> {
@@ -349,7 +363,10 @@ mod tests {
         ));
         assert!(global_keys(ctrl_w(), event::Status::Captured, id).is_none());
         let close = Event::Window(window::Event::CloseRequested);
-        assert!(global_keys(close, event::Status::Captured, id).is_some(), "closing the window always works");
+        assert!(
+            global_keys(close, event::Status::Captured, id).is_some(),
+            "closing the window always works"
+        );
     }
 
     /// Ctrl+F opens the response find bar unless a widget took it: a focused
@@ -372,7 +389,11 @@ mod tests {
         state.tabs.new_tab();
         let idle = subscription(&state).units();
         state.tabs.tabs[0].is_loading = true;
-        assert_eq!(subscription(&state).units(), idle, "a background tab's request redraws nothing");
+        assert_eq!(
+            subscription(&state).units(),
+            idle,
+            "a background tab's request redraws nothing"
+        );
         state.tabs.active_tab_mut().is_loading = true;
         assert_eq!(subscription(&state).units(), idle + 1);
     }
@@ -380,7 +401,12 @@ mod tests {
     #[test]
     fn under_a_modal_only_closing_the_window_gets_through() {
         let id = window::Id::unique();
-        for key in [ctrl_w(), press("t", Modifiers::COMMAND), press("i", Modifiers::COMMAND), press("1", Modifiers::ALT)] {
+        for key in [
+            ctrl_w(),
+            press("t", Modifiers::COMMAND),
+            press("i", Modifiers::COMMAND),
+            press("1", Modifiers::ALT),
+        ] {
             assert!(window_keys(key, event::Status::Ignored, id).is_none());
         }
         let close = Event::Window(window::Event::CloseRequested);

@@ -1,6 +1,6 @@
 [package]
 name = "rustman"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 description = "Rustman — pure-Rust native API testing tool built with iced"
 authors = ["animeshchaudhri"]
@@ -13,7 +13,7 @@ path = "src/main.rs"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 authors = ["animeshchaudhri"]
 license = "MIT"
@@ -24,7 +24,9 @@ rustman-core = { path = "crates/rustman-core" }
 rustman-formats = { path = "crates/rustman-formats" }
 rustman-git = { path = "crates/rustman-git" }
 rustman-http = { path = "crates/rustman-http" }
+rustman-ipc = { path = "crates/rustman-ipc" }
 rustman-script = { path = "crates/rustman-script" }
+rustman-service = { path = "crates/rustman-service" }
 rustman-store = { path = "crates/rustman-store" }
 rustman-testkit = { path = "crates/rustman-testkit" }
 rustman-update = { path = "crates/rustman-update" }
@@ -133,6 +135,7 @@ reqwest.workspace = true
 
 # Async runtime (trimmed: task/select/sync/fs only — net, io, signal and
 # process come transitively only if someone actually needs them)
+async-trait = "0.1"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "fs"] }
 # Cooperative cancellation for background jobs (CancellationToken)
 tokio-util.workspace = true
@@ -144,6 +147,8 @@ rustman-core.workspace = true
 rustman-formats.workspace = true
 rustman-git.workspace = true
 rustman-http.workspace = true
+rustman-ipc.workspace = true
+rustman-service.workspace = true
 rustman-store.workspace = true
 
 # Serialisation
