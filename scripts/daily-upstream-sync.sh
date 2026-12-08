@@ -206,6 +206,7 @@ fi
 
 say "release workflow run: $RUN_ID"
 
+RETRIED=0
 end=$(( $(date +%s) + WATCH_TIMEOUT ))
 while :; do
   STATE="$(gh run view "$RUN_ID" --repo "$SLUG" --json status,conclusion \
@@ -213,6 +214,19 @@ while :; do
   case "$STATE" in
     completed/success) break ;;
     completed/*)
+      CANCELED="$(gh run view "$RUN_ID" --repo "$SLUG" --json jobs \
+                    --jq '[.jobs[] | select(.conclusion == "cancelled")] | length')"
+      # A runner that never got scheduled reports as cancelled with no steps;
+      # GitHub drops queued macOS jobs like that. One retry of the failed jobs
+      # usually gets a runner, and a real failure still surfaces on the second try.
+      if [ "$RETRIED" = 0 ] && [ "${CANCELED:-0}" != 0 ]; then
+        RETRIED=1
+        say "queued runner was dropped; retrying the failed jobs once"
+        gh run rerun "$RUN_ID" --repo "$SLUG" --failed >/dev/null
+        end=$(( $(date +%s) + WATCH_TIMEOUT ))
+        sleep 30
+        continue
+      fi
       gh run view "$RUN_ID" --repo "$SLUG" --json jobs \
         --jq '.jobs[] | select(.conclusion != "success") | "\(.name): \(.conclusion)"' >&2 || true
       die 4 "release workflow $RUN_ID finished as $STATE (https://github.com/$SLUG/actions/runs/$RUN_ID)"
