@@ -397,16 +397,43 @@ cargo clippy -p rustman-service -p rustman-ipc -p rustman-mcp -p rustman-cli --a
 The golden suite must pass untouched. MCP adds no on-disk format; new session
 fields are defaulted and omitted when equal to their defaults.
 
-## 12. Remaining acceptance work
+## 12. Verification record (2026-12-09)
 
-The following require an environment beyond this checkout and are not claimed
-as verified by the unit suite:
+Live client checks:
 
-- a live Codex connection and a live Claude Code connection using their current
-  client versions;
-- Windows named-pipe and macOS socket checks on real machines;
-- Linux/macOS/Windows release builds through CI;
-- installation from the produced release archives;
+- **Codex CLI 0.174.0-alpha.17** connected over STDIO to a scratch headless
+  workspace, called `create_collection` and `list_collections`, and both tool
+  results were returned by the real MCP server.
+- **Claude Code 2.1.292** connected over STDIO to a separate scratch workspace,
+  called `create_collection` and `list_collections`, and both tool results were
+  returned by the real MCP server.
+- A fresh headless process reopened the same scratch workspace and still saw
+  the Codex-created collection. A second headless process was refused with
+  `Rustman is already open in another window`, without creating a second
+  SQLite writer.
 
-No push, tag, upload or release is performed by the implementation run when the
-configured `luna_worker` build/release agent is unavailable.
+Automated evidence:
+
+| Acceptance item | Evidence |
+|---|---|
+| Tools and schemas | `all_tools_are_discoverable_with_schemas` checks all 53 names, input schemas, boolean `confirm` fields and destructive required lists |
+| Resources and prompts | `resources_and_prompts_are_advertised` reads resources and gets a prompt |
+| GUI/MCP one workspace | `the_gui_and_mcp_share_one_writer_and_one_workspace` creates from each side and reads from the other |
+| GUI open: no second writer | `a_second_writer_is_refused` and the shared-writer test both refuse another owner |
+| Headless | live Codex, Claude and persistence checks above |
+| Variable replacement and scripts | `scripts_run_the_way_the_gui_runs_them` checks `set_env`, `set_body`, `{{variable}}` on the wire, test scripts, history and saved environment changes |
+| cURL | `curl_round_trips_through_a_saved_request` |
+| Timeout | `a_request_times_out_at_the_configured_limit` sends to a non-answering local listener and checks the 1-second timeout result |
+| Cancellation | `cancellation_stops_the_request` and `a_run_can_be_cancelled` |
+| Secrets | `secret_flags_are_checked_on_every_rpc_read_path` and `diagnostics_compare_and_validate_without_leaking_secrets` |
+| Metadata and network controls | policy unit tests cover metadata IPs, host names, redirects and private/public switches |
+| macOS build and distribution | local universal build, Developer ID signature, notarization and stapling; release `v0.5.0-fork.20261209` |
+| Linux and Windows builds | GitHub Actions release run 48120781351: Linux x86_64/aarch64 and Windows x86_64/aarch64 passed |
+
+Still environment-specific:
+
+- The Windows named-pipe runtime path was compiled in CI but not exercised on a
+  Windows machine. The Unix socket path has local and IPC tests.
+- The GUI data path is covered by the real shared `StoreThread` service test;
+  a live Rustman window was not opened against a scratch workspace.
+- Cursor and installation from the published DMG were not exercised.

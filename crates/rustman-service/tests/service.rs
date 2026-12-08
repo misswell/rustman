@@ -214,6 +214,51 @@ async fn cancellation_stops_the_request() {
 }
 
 #[tokio::test]
+async fn a_request_times_out_at_the_configured_limit() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Slow", Origin::Mcp)
+        .await
+        .unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (_stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+    });
+    let mut draft = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let outcome = service
+        .send_request(
+            &request.id,
+            SendRequestOptions {
+                timeout: Some(Duration::from_secs(1)),
+                ..SendRequestOptions::default()
+            },
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(
+        outcome
+            .response
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Request timed out")),
+        "{:?}",
+        outcome.response.error
+    );
+}
+
+#[tokio::test]
 async fn read_only_refuses_writes_and_secrets() {
     let service = Service::in_memory(ServiceSettings {
         permission: PermissionMode::ReadOnly,
