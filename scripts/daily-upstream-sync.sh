@@ -15,7 +15,7 @@
 #                              commit (we mirror its stable release)
 #        v<version>-fork.<day> otherwise (date-stamped, never collides)
 #   5. Pushes master and the tag, which triggers .github/workflows/release.yml.
-#   6. Waits for that run (default 45 min), then verifies the release assets
+#   6. Waits for that run (default 60 min), then verifies the release assets
 #      the in-app updater and the downloads page need.
 #
 # Usage:  scripts/daily-upstream-sync.sh [--dry-run]
@@ -33,7 +33,7 @@ UPSTREAM_REMOTE="${UPSTREAM_REMOTE:-upstream}"
 ORIGIN_REMOTE="${ORIGIN_REMOTE:-origin}"
 BRANCH="${BRANCH:-master}"
 SLUG="${RUSTMAN_SLUG:-misswell/rustman}"
-WATCH_TIMEOUT="${WATCH_TIMEOUT:-2700}"
+WATCH_TIMEOUT="${WATCH_TIMEOUT:-3600}"
 WORKFLOW_NAME="${WORKFLOW_NAME:-Release}"
 LOCK_DIR="/tmp/rustman-upstream-sync.lock"
 
@@ -155,16 +155,34 @@ say "pushed $BRANCH and $TAG"
 
 # ── wait for the Release workflow ──────────────────────────────────────────
 RUN_ID=""
-deadline=$(( $(date +%s) + 900 ))
+find_run() {
+  gh run list --repo "$SLUG" --limit 30 \
+    --json databaseId,headBranch,headSha,workflowName,createdAt \
+    --jq "[.[] | select(.workflowName == \"$WORKFLOW_NAME\" and (.headBranch == \"$TAG\" or .headSha == \"$NEW_HEAD\"))][0].databaseId // empty"
+}
+
+# A tag-triggered run reports the tag in headBranch, but the tag and the commit
+# both identify it; match either so a naming difference can't hide it.
+deadline=$(( $(date +%s) + 150 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  # A tag-triggered run reports the tag in headBranch, but the tag and the
-  # commit both identify it; match either so a naming difference can't hide it.
-  RUN_ID="$(gh run list --repo "$SLUG" --limit 30 \
-              --json databaseId,headBranch,headSha,workflowName \
-              --jq "[.[] | select(.workflowName == \"$WORKFLOW_NAME\" and (.headBranch == \"$TAG\" or .headSha == \"$NEW_HEAD\"))][0].databaseId // empty")"
+  RUN_ID="$(find_run)"
   [ -n "$RUN_ID" ] && break
   sleep 10
 done
+
+# A fork's workflows are only indexed after its first push, so the tag push that
+# happens on the very first run can be dropped. Dispatch the same version by hand
+# instead; the workflow derives the identical tag, so it stays idempotent.
+if [ -z "$RUN_ID" ]; then
+  say "tag push produced no run; dispatching $WORKFLOW_NAME by hand"
+  gh workflow run "$WORKFLOW_NAME" --repo "$SLUG" -f "version=$VERSION" >/dev/null
+  deadline=$(( $(date +%s) + 900 ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    RUN_ID="$(find_run)"
+    [ -n "$RUN_ID" ] && break
+    sleep 10
+  done
+fi
 [ -n "$RUN_ID" ] || die 6 "no '$WORKFLOW_NAME' run appeared for tag $TAG within 15 min"
 
 say "release workflow run: $RUN_ID"
