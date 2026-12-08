@@ -171,6 +171,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          draft: ${{ inputs.draft || false }}
           files: |
             rustman-linux-${{ matrix.arch }}.tar.gz
             rustman-cli-${{ matrix.arch }}-linux.tar.gz
@@ -310,6 +311,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          draft: ${{ inputs.draft || false }}
           files: |
             Rustman-macos-universal.dmg
             Rustman-macos-universal.tar.gz
@@ -366,6 +368,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          draft: ${{ inputs.draft || false }}
           files: |
             rustman-windows-${{ matrix.arch }}.zip
             rustman-cli-${{ matrix.arch }}-windows.zip
@@ -396,4 +399,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          draft: ${{ inputs.draft || false }}
           files: SHA256SUMS
