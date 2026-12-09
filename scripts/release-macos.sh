@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build, Developer ID sign, notarize, staple, and package the macOS release.
+# Build, sign, package the macOS release as RustmanX.
 #
-# The local Keychain is the signing authority. Notarization uses the first
-# working credential source, in this order:
+# Signing is Developer ID when an identity is available — the local Keychain,
+# or `RUSTMAN_DEVELOPER_ID` — and ad-hoc otherwise, so a machine without the
+# certificate still produces runnable artifacts. Notarization runs only for a
+# Developer ID build, using the first working credential source, in this order:
 #
 #   RUSTMAN_NOTARY_PROFILE     notarytool keychain profile
 #   RUSTMAN_NOTARY_KEY_PATH    App Store Connect API key
@@ -14,11 +16,16 @@ set -euo pipefail
 #
 # No credential value is printed. Nothing here writes a private key into the
 # repository or a release archive.
+#
+# Artifacts, all named the way the release workflow and the in-app updater
+# expect them: RustmanX.app, RustmanX-macos-universal.{dmg,tar.gz}, the CLI and
+# MCP tarballs, and SHA256SUMS-macos.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 VERSION="${RUSTMAN_VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)}"
+SHORT_VERSION="${VERSION%%-*}"
 OUT="${RUSTMAN_MACOS_OUT:-$ROOT/dist/macos}"
 APP="$OUT/RustmanX.app"
 ZIP="$OUT/RustmanX-app-notarize.zip"
@@ -36,19 +43,22 @@ if [[ -z "$IDENTITY" ]]; then
       | head -1
   )"
 fi
-if [[ -z "$IDENTITY" ]]; then
-  echo "no Developer ID Application identity found in the Keychain" >&2
-  echo "set RUSTMAN_DEVELOPER_ID to the identity from:" >&2
-  echo "  security find-identity -v -p codesigning" >&2
-  exit 1
+if [[ -n "$IDENTITY" ]]; then
+  SIGNING="developer-id"
+else
+  SIGNING="adhoc"
 fi
 
-echo "==> Version: $VERSION"
-echo "==> Developer ID: $IDENTITY"
+echo "==> Version: $VERSION ($SHORT_VERSION)"
+if [[ "$SIGNING" == "developer-id" ]]; then
+  echo "==> Developer ID: $IDENTITY"
+else
+  echo "==> No Developer ID Application identity: signing ad-hoc, not notarizing"
+fi
 
-# The release tag carries the full version (for example 0.5.0-fork.20261209),
-# while the source tree keeps the next clean semver. Build the same version CI
-# would build, then put the source and lockfile back even if the build fails.
+# The release tag carries the full version (for example 0.5.1-fork.20261209.2),
+# while the source tree keeps the clean semver. Build the same version CI would
+# build, then put the source and lockfile back even if the build fails.
 VERSION_BACKUP="$(mktemp -d)"
 cp Cargo.toml Cargo.lock "$VERSION_BACKUP/"
 restore_version_files() {
@@ -67,26 +77,26 @@ apple_id=""
 apple_password=""
 team_id=""
 
-if [[ -n "${RUSTMAN_NOTARY_PROFILE:-}" ]] \
-  && xcrun notarytool history --keychain-profile "$RUSTMAN_NOTARY_PROFILE" >/dev/null 2>&1; then
-  notary_mode="profile"
-  notary_profile="$RUSTMAN_NOTARY_PROFILE"
-elif [[ -n "${RUSTMAN_NOTARY_KEY_PATH:-}" ]]; then
-  notary_mode="key"
-  notary_key_path="$RUSTMAN_NOTARY_KEY_PATH"
-  notary_key_id="${RUSTMAN_NOTARY_KEY_ID:?set RUSTMAN_NOTARY_KEY_ID with RUSTMAN_NOTARY_KEY_PATH}"
-  notary_issuer_id="${RUSTMAN_NOTARY_ISSUER_ID:?set RUSTMAN_NOTARY_ISSUER_ID with RUSTMAN_NOTARY_KEY_PATH}"
-elif asc notarization list --limit 1 >/dev/null 2>&1; then
-  notary_mode="asc"
-elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${TEAM_ID:-}" ]]; then
-  notary_mode="apple-id"
-  apple_id="$APPLE_ID"
-  apple_password="$APPLE_PASSWORD"
-  team_id="$TEAM_ID"
-else
-  echo "no working notarization credential" >&2
-  echo "restore a notarytool profile, set an App Store Connect API key, or run: asc auth status" >&2
-  exit 1
+if [[ "$SIGNING" == "developer-id" ]]; then
+  if [[ -n "${RUSTMAN_NOTARY_PROFILE:-}" ]] \
+    && xcrun notarytool history --keychain-profile "$RUSTMAN_NOTARY_PROFILE" >/dev/null 2>&1; then
+    notary_mode="profile"
+    notary_profile="$RUSTMAN_NOTARY_PROFILE"
+  elif [[ -n "${RUSTMAN_NOTARY_KEY_PATH:-}" ]]; then
+    notary_mode="key"
+    notary_key_path="$RUSTMAN_NOTARY_KEY_PATH"
+    notary_key_id="${RUSTMAN_NOTARY_KEY_ID:?set RUSTMAN_NOTARY_KEY_ID with RUSTMAN_NOTARY_KEY_PATH}"
+    notary_issuer_id="${RUSTMAN_NOTARY_ISSUER_ID:?set RUSTMAN_NOTARY_ISSUER_ID with RUSTMAN_NOTARY_KEY_PATH}"
+  elif asc notarization list --limit 1 >/dev/null 2>&1; then
+    notary_mode="asc"
+  elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${TEAM_ID:-}" ]]; then
+    notary_mode="apple-id"
+    apple_id="$APPLE_ID"
+    apple_password="$APPLE_PASSWORD"
+    team_id="$TEAM_ID"
+  else
+    echo "==> No notarization credential: shipping the Developer ID build without a staple"
+  fi
 fi
 
 submit() {
@@ -111,6 +121,38 @@ submit() {
   esac
 }
 
+# libgit2's build finds the build machine's Homebrew zlib and records
+# `/usr/local/lib/libz.1.dylib` (or the /opt/homebrew twin) in the binary. On
+# a user's Mac that path holds a differently-signed zlib, and dyld refuses to
+# map it into a hardened process ("different Team IDs"), so the app died at
+# launch before it drew a window. Point the reference at the OS's own zlib,
+# which is platform-signed and always loadable.
+relink_system_zlib() {
+  local binary="$1"
+  local brew
+  for brew in /usr/local/lib/libz.1.dylib /opt/homebrew/lib/libz.1.dylib; do
+    if /usr/bin/otool -L "$binary" | grep -q "$brew"; then
+      /usr/bin/install_name_tool -change "$brew" /usr/lib/libz.1.dylib "$binary"
+    fi
+  done
+}
+
+# A distribution build must not depend on the build machine: fail here, before
+# anything is packaged, rather than ship a binary that only runs where it was
+# built.
+verify_system_only() {
+  local binary="$1"
+  local deps
+  deps="$(/usr/bin/otool -L "$binary" \
+    | tail -n +2 | awk '{print $1}' \
+    | grep -v -E '^(/usr/lib/|/System/Library/|/usr/lib/dyld)' || true)"
+  if [[ -n "$deps" ]]; then
+    echo "error: $binary links libraries that only exist on the build machine:" >&2
+    echo "$deps" >&2
+    exit 1
+  fi
+}
+
 echo "==> Building universal binaries"
 cargo build --release --target aarch64-apple-darwin \
   -p rustman -p rustman-cli -p rustman-mcp
@@ -118,6 +160,9 @@ cargo build --release --target x86_64-apple-darwin \
   -p rustman -p rustman-cli -p rustman-mcp
 
 mkdir -p "$OUT"
+# The app binary is built as `rustman` (the Cargo target) and shipped as
+# `rustmanx`: its own name is what keeps a side-by-side install, and its own
+# self-update, away from Rustman's binary.
 lipo -create \
   target/aarch64-apple-darwin/release/rustman \
   target/x86_64-apple-darwin/release/rustman \
@@ -131,9 +176,12 @@ lipo -create \
   target/x86_64-apple-darwin/release/rustman-mcp \
   -output "$OUT/rustman-mcp"
 
-if [[ -e "$APP" ]]; then
-  rm -r "$APP"
-fi
+for binary in "$OUT/rustmanx" "$OUT/rustman-cli" "$OUT/rustman-mcp"; do
+  relink_system_zlib "$binary"
+  verify_system_only "$binary"
+done
+
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT/AppIcon.iconset"
 cp "$OUT/rustmanx" "$APP/Contents/MacOS/rustmanx"
 cp "$OUT/rustman-mcp" "$APP/Contents/MacOS/rustman-mcp"
@@ -154,7 +202,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key>
   <string>$VERSION</string>
   <key>CFBundleShortVersionString</key>
-  <string>$VERSION</string>
+  <string>$SHORT_VERSION</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleIconFile</key>
@@ -179,35 +227,48 @@ sips -z 512 512 public/icon.png --out "$OUT/AppIcon.iconset/icon_512x512.png" >/
 sips -z 1024 1024 public/icon.png --out "$OUT/AppIcon.iconset/icon_512x512@2x.png" >/dev/null
 iconutil -c icns "$OUT/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
-echo "==> Signing with Developer ID"
+sign() {
+  local target="$1"
+  if [[ "$SIGNING" == "developer-id" ]]; then
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$target"
+  else
+    codesign --force --sign - "$target"
+  fi
+}
+
+echo "==> Signing ($SIGNING)"
 for binary in \
   "$APP/Contents/MacOS/rustman-mcp" \
   "$APP/Contents/MacOS/rustmanx" \
   "$OUT/rustman-cli" \
   "$OUT/rustman-mcp" \
   "$OUT/rustmanx"; do
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$binary"
+  sign "$binary"
 done
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
-codesign --verify --deep --strict --verbose=2 "$APP"
+sign "$APP"
+codesign --verify --deep --strict "$APP"
 
-echo "==> Notarizing the app"
-rm -f "$ZIP"
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-submit "$ZIP"
-xcrun stapler staple "$APP"
-xcrun stapler validate "$APP"
+if [[ -n "$notary_mode" ]]; then
+  echo "==> Notarizing the app ($notary_mode)"
+  rm -f "$ZIP"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  submit "$ZIP"
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+fi
 
-echo "==> Building and notarizing the DMG"
+echo "==> Building the DMG"
 rm -f "$DMG"
-hdiutil create -quiet -volname "RustmanX $VERSION" -srcfolder "$APP" \
+hdiutil create -quiet -volname "RustmanX $SHORT_VERSION" -srcfolder "$APP" \
   -ov -format UDZO "$DMG"
-codesign --force --timestamp --sign "$IDENTITY" "$DMG"
-submit "$DMG"
-xcrun stapler staple "$DMG"
-xcrun stapler validate "$DMG"
+sign "$DMG"
+if [[ -n "$notary_mode" ]]; then
+  submit "$DMG"
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+fi
 
-echo "==> Packaging signed binaries for the updater"
+echo "==> Packaging the binaries for the in-app updater"
 rm -f "$TAR" "$CLI_TAR" "$MCP_TAR"
 tar czf "$TAR" -C "$OUT" rustmanx rustman-mcp
 tar czf "$CLI_TAR" -C "$OUT" rustman-cli
@@ -215,10 +276,12 @@ tar czf "$MCP_TAR" -C "$OUT" rustman-mcp
 
 echo "==> Verifying the artifacts a user will download"
 codesign --verify --deep --strict "$APP"
-xcrun stapler validate "$APP"
-xcrun stapler validate "$DMG"
-spctl --assess --type execute --verbose "$APP"
-spctl --assess --type open --context context:primary-signature --verbose "$DMG"
+if [[ -n "$notary_mode" ]]; then
+  xcrun stapler validate "$APP"
+  xcrun stapler validate "$DMG"
+  spctl --assess --type execute --verbose "$APP"
+  spctl --assess --type open --context context:primary-signature --verbose "$DMG"
+fi
 
 (
   cd "$OUT"
@@ -226,5 +289,5 @@ spctl --assess --type open --context context:primary-signature --verbose "$DMG"
     "$(basename "$CLI_TAR")" "$(basename "$MCP_TAR")" > "$(basename "$SUMS")"
 )
 
-echo "Done. Signed and notarized artifacts:"
+echo "Done ($SIGNING${notary_mode:+, notarized $notary_mode}). Artifacts:"
 printf '  %s\n' "$APP" "$DMG" "$TAR" "$CLI_TAR" "$MCP_TAR" "$SUMS"

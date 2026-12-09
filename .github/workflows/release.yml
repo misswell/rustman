@@ -199,14 +199,21 @@ jobs:
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Import Developer ID certificate
+      - name: Import Developer ID certificate (when configured)
+        # Without the certificate the build still has to ship: the script signs
+        # ad-hoc and skips notarization, which is what this fork's releases have
+        # done so far. Add APPLE_CERTIFICATE_P12 / APPLE_CERTIFICATE_PASSWORD
+        # (and the notarization secrets) and this step switches to Developer ID
+        # signing with no other change.
         env:
           APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${APPLE_CERTIFICATE_P12:?APPLE_CERTIFICATE_P12 is not configured}"
-          : "${APPLE_CERTIFICATE_PASSWORD:?APPLE_CERTIFICATE_PASSWORD is not configured}"
+          if [ -z "${APPLE_CERTIFICATE_P12:-}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
+            echo "::notice::no Developer ID certificate configured: ad-hoc signing, no notarization"
+            exit 0
+          fi
 
           KEYCHAIN_PATH="$RUNNER_TEMP/rustman-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(uuidgen)"
@@ -229,7 +236,7 @@ jobs:
             "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
-      - name: Build, Developer ID sign, notarize, and package
+      - name: Build, sign, notarize (when possible), and package
         env:
           APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -238,15 +245,11 @@ jobs:
           RUSTMAN_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          : "${APPLE_DEVELOPER_ID:?APPLE_DEVELOPER_ID is not configured}"
-          : "${APPLE_ID:?APPLE_ID is not configured}"
-          : "${APPLE_APP_SPECIFIC_PASSWORD:?APPLE_APP_SPECIFIC_PASSWORD is not configured}"
-          : "${APPLE_TEAM_ID:?APPLE_TEAM_ID is not configured}"
           RUSTMAN_MACOS_OUT="$GITHUB_WORKSPACE/dist/macos" \
-          RUSTMAN_DEVELOPER_ID="$APPLE_DEVELOPER_ID" \
-          APPLE_ID="$APPLE_ID" \
-          APPLE_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD" \
-          TEAM_ID="$APPLE_TEAM_ID" \
+          RUSTMAN_DEVELOPER_ID="${APPLE_DEVELOPER_ID:-}" \
+          APPLE_ID="${APPLE_ID:-}" \
+          APPLE_PASSWORD="${APPLE_APP_SPECIFIC_PASSWORD:-}" \
+          TEAM_ID="${APPLE_TEAM_ID:-}" \
           bash scripts/release-macos.sh
 
       - name: Upload to GitHub Release
