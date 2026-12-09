@@ -37,7 +37,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 setting_row(
                     t,
                     "Use system title bar",
-                    "Use your desktop's window frame instead of Rustman's title bar.",
+                    "Use your desktop's window frame instead of RustmanX's title bar.",
                     switch(t, state.window_prefs.system_title_bar, Message::Window(WindowMsg::SystemTitleBarToggled)),
                 ),
                 setting_row(

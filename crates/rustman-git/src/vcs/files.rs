@@ -101,7 +101,7 @@ impl std::fmt::Display for UnreadableFile {
             FileProblem::Unsupported(e) => {
                 write!(
                     f,
-                    "{file} can't be read, maybe it's from a newer Rustman ({e})"
+                    "{file} can't be read, maybe it's from a newer build ({e})"
                 )
             }
             FileProblem::OtherCollection(id) => write!(f, "{file} holds collection {id}"),

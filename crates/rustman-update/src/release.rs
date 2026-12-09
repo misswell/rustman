@@ -8,8 +8,20 @@ use crate::archive;
 use crate::error::UpdateError;
 use crate::{Asset, UpdateInfo};
 
-const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/rust-man-org/rustman/releases/latest";
+/// The update channel: this fork's own releases. Upstream's
+/// (`rust-man-org/rustman`) is a different product — different binary name,
+/// different bundle id — so its archives must never be offered here.
+const DEFAULT_REPO: &str = "misswell/rustman";
+
+/// Points the updater at another repository of the same shape, for a staging
+/// channel or a mirror. `owner/repo`; anything else is ignored.
+const REPO_VAR: &str = "RUSTMANX_UPDATE_REPO";
+
+/// The archive prefix this channel publishes. Assets without it belong to
+/// the other project on this workspace (Rustman's own releases), whose binary
+/// must never be installed here: it is a different product with a different
+/// name, and swapping it in would replace this app with that one.
+const ASSET_PREFIX: &str = "RustmanX-";
 
 /// The archive type the updater installs. The macOS release also uploads a
 /// DMG whose name holds the same platform token, so the name alone can't
@@ -49,9 +61,31 @@ const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const MAX_REDIRECTS: usize = 10;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
-/// An API token, sent to the GitHub API only, and only when set here rather
-/// than picked up from a CI-style `GITHUB_TOKEN`.
-const TOKEN_VAR: &str = "RUSTMAN_GITHUB_TOKEN";
+/// An API token for this channel's repository, sent to the GitHub API only,
+/// and only when set here rather than picked up from a CI-style
+/// `GITHUB_TOKEN`.
+const TOKEN_VAR: &str = "RUSTMANX_GITHUB_TOKEN";
+
+/// The channel's repository: [`DEFAULT_REPO`], or [`REPO_VAR`] when it holds
+/// an `owner/repo`.
+fn repo() -> String {
+    repo_from(std::env::var(REPO_VAR).ok())
+}
+
+fn repo_from(overridden: Option<String>) -> String {
+    overridden
+        .map(|slug| slug.trim().to_owned())
+        .filter(|slug| slug.split_once('/').is_some_and(|(owner, repo)| !owner.is_empty() && !repo.is_empty()))
+        .unwrap_or_else(|| DEFAULT_REPO.to_owned())
+}
+
+fn latest_release_api() -> String {
+    latest_release_api_for(&repo())
+}
+
+fn latest_release_api_for(slug: &str) -> String {
+    format!("https://api.github.com/repos/{slug}/releases/latest")
+}
 
 pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateError> {
     let target = asset_target()?;
@@ -154,7 +188,7 @@ fn api_client(current: &str) -> Result<Client, UpdateError> {
         }
     }
     Ok(Client::builder()
-        .user_agent(format!("rustman/{current}"))
+        .user_agent(format!("rustmanx/{current}"))
         .default_headers(headers)
         .build()?)
 }
@@ -173,14 +207,14 @@ fn download_client(current: &str) -> Result<Client, UpdateError> {
         }
     });
     Ok(Client::builder()
-        .user_agent(format!("rustman/{current}"))
+        .user_agent(format!("rustmanx/{current}"))
         .redirect(policy)
         .build()?)
 }
 
 async fn fetch_latest(current: &str) -> Result<GhRelease, UpdateError> {
     Ok(api_client(current)?
-        .get(LATEST_RELEASE_API)
+        .get(latest_release_api())
         .send()
         .await?
         .error_for_status()?
@@ -247,9 +281,9 @@ fn verify(archive: &[u8], name: &str, checksums: &[u8]) -> Result<(), UpdateErro
     }
 }
 
-/// The asset for `target` with `extension`. Assets with `nokit` in their
-/// name are a variant older releases also published; the standard build is
-/// the one to install.
+/// The asset for `target` with `extension`, published by this channel
+/// ([`ASSET_PREFIX`]). Assets with `nokit` in their name are a variant older
+/// releases also published; the standard build is the one to install.
 fn pick_asset<'a>(
     assets: &'a [GhAsset],
     release: &str,
@@ -259,7 +293,10 @@ fn pick_asset<'a>(
     assets
         .iter()
         .find(|a| {
-            !a.name.contains("nokit") && a.name.contains(target) && a.name.ends_with(extension)
+            a.name.starts_with(ASSET_PREFIX)
+                && !a.name.contains("nokit")
+                && a.name.contains(target)
+                && a.name.ends_with(extension)
         })
         .ok_or_else(|| UpdateError::NoAsset {
             release: release.to_owned(),
@@ -268,18 +305,37 @@ fn pick_asset<'a>(
         })
 }
 
-/// Whether `MAJOR.MINOR.PATCH` version `a` is newer than `b`. Pre-release
-/// and build suffixes are ignored, so a dev build of the current version is
-/// not an update.
+/// Whether version `a` is newer than `b`. Release order for one core
+/// version is: pre-releases (`-dev.7`, `-rc.1`), then the release itself,
+/// then date-stamped fork builds, newest day first —
+/// `0.4.1-dev.7 < 0.4.1 < 0.4.1-fork.20261209 < 0.4.1-fork.20261210`.
+///
+/// The fork builds matter here: this channel cuts `v<version>-fork.<day>`
+/// tags, which share the core version of the upstream release they were
+/// built from, so ignoring the suffix would mean never offering an update.
 fn version_gt(a: &str, b: &str) -> bool {
     parse_version(a) > parse_version(b)
 }
 
-fn parse_version(v: &str) -> (u64, u64, u64) {
+fn parse_version(v: &str) -> (u64, u64, u64, i64) {
     let core = v.split(['-', '+']).next().unwrap_or(v);
     let mut parts = core.split('.').map(|x| x.trim().parse().unwrap_or(0));
     let mut next = || parts.next().unwrap_or(0);
-    (next(), next(), next())
+    let suffix = v.split_once('-').map_or("", |(_, suffix)| suffix);
+    (next(), next(), next(), build_rank(suffix))
+}
+
+/// Where a build sits among builds of the same core version: `0` is the
+/// release, `fork.<YYYYMMDD>[.<n>]` sorts after it by day, and every other
+/// suffix (`dev.7`, `rc.1`) sorts before it.
+fn build_rank(suffix: &str) -> i64 {
+    let Some(rest) = suffix.strip_prefix("fork.") else {
+        return if suffix.is_empty() { 0 } else { -1 };
+    };
+    let mut parts = rest.split('.');
+    let day = parts.next().and_then(|d| d.parse::<i64>().ok()).unwrap_or(0);
+    let nth = parts.next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+    day.saturating_mul(1_000).saturating_add(nth)
 }
 
 #[cfg(test)]
@@ -296,6 +352,43 @@ mod tests {
         assert!(!version_gt("0.3.2-dev.5", "0.3.2"));
     }
 
+    /// This channel's tags carry a `-fork.<day>` suffix on the core version
+    /// of the upstream release, so a fork build must replace the release it
+    /// was cut from, and later days must replace earlier ones.
+    #[test]
+    fn fork_builds_sort_after_the_release_they_were_cut_from() {
+        assert!(version_gt("0.4.1-fork.20261209", "0.4.1"));
+        assert!(version_gt("0.4.1-fork.20261210", "0.4.1-fork.20261209"));
+        assert!(version_gt("0.4.1-fork.20261209.2", "0.4.1-fork.20261209"));
+        assert!(!version_gt("0.4.1-fork.20261209", "0.4.1-fork.20261209"));
+        assert!(!version_gt("0.4.1", "0.4.1-fork.20261209"), "a plain release is not newer than its fork build");
+        assert!(version_gt("0.4.2", "0.4.1-fork.20261210"), "a newer core version beats any earlier fork build");
+    }
+
+    /// The channel is this fork's, never upstream's: their archives name a
+    /// different binary and the swap would install it over ours.
+    #[test]
+    fn the_channel_is_this_forks_repository() {
+        assert_eq!(DEFAULT_REPO, "misswell/rustman");
+        assert!(!latest_release_api().contains("rust-man-org"), "{}", latest_release_api());
+        assert!(
+            latest_release_api().ends_with("/repos/misswell/rustman/releases/latest"),
+            "{}",
+            latest_release_api()
+        );
+    }
+
+    #[test]
+    fn the_update_repository_can_be_overridden() {
+        assert_eq!(repo_from(Some("staging/rustmanx".to_owned())), "staging/rustmanx");
+        assert_eq!(repo_from(Some("  staging/rustmanx  ".to_owned())), "staging/rustmanx");
+        for malformed in ["not-a-slug", "/repo", "owner/", "", "   "] {
+            assert_eq!(repo_from(Some(malformed.to_owned())), DEFAULT_REPO, "{malformed:?} is ignored");
+        }
+        assert_eq!(repo_from(None), DEFAULT_REPO);
+        assert_eq!(latest_release_api_for("owner/repo"), "https://api.github.com/repos/owner/repo/releases/latest");
+    }
+
     fn asset(name: &str) -> GhAsset {
         GhAsset {
             name: name.to_owned(),
@@ -303,20 +396,32 @@ mod tests {
         }
     }
 
+    /// Rustman's own archives sit beside ours in no release we publish, but
+    /// a fork that mirrors them must still never install their binary here.
+    #[test]
+    fn another_projects_archive_is_never_the_update() {
+        let assets = vec![
+            asset("rustman-linux-x86_64.tar.gz"),
+            asset("Rustman-linux-x86_64.tar.gz"),
+        ];
+        let err = pick_asset(&assets, "1.2.3", "linux-x86_64", ".tar.gz").unwrap_err();
+        assert!(matches!(err, UpdateError::NoAsset { .. }), "{err}");
+    }
+
     #[test]
     fn picks_the_tarball_not_the_dmg_when_both_contain_the_target() {
         for assets in [
             vec![
-                asset("Rustman-macos-universal.dmg"),
-                asset("Rustman-macos-universal.tar.gz"),
+                asset("RustmanX-macos-universal.dmg"),
+                asset("RustmanX-macos-universal.tar.gz"),
             ],
             vec![
-                asset("Rustman-macos-universal.tar.gz"),
-                asset("Rustman-macos-universal.dmg"),
+                asset("RustmanX-macos-universal.tar.gz"),
+                asset("RustmanX-macos-universal.dmg"),
             ],
         ] {
             let picked = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz").unwrap();
-            assert_eq!(picked.name, "Rustman-macos-universal.tar.gz");
+            assert_eq!(picked.name, "RustmanX-macos-universal.tar.gz");
         }
     }
 
@@ -328,23 +433,23 @@ mod tests {
             "rustman-cli-universal-macos.tar.gz",
             "rustman-cli-x86_64-windows.zip",
             "rustman-cli-aarch64-windows.zip",
-            "rustman-linux-x86_64.tar.gz",
-            "rustman-linux-aarch64.tar.gz",
-            "Rustman-macos-universal.tar.gz",
-            "rustman-windows-x86_64.zip",
-            "rustman-windows-aarch64.zip",
+            "RustmanX-linux-x86_64.tar.gz",
+            "RustmanX-linux-aarch64.tar.gz",
+            "RustmanX-macos-universal.tar.gz",
+            "RustmanX-windows-x86_64.zip",
+            "RustmanX-windows-aarch64.zip",
         ]
         .map(asset);
         for (target, extension, app) in [
-            ("linux-x86_64", ".tar.gz", "rustman-linux-x86_64.tar.gz"),
-            ("linux-aarch64", ".tar.gz", "rustman-linux-aarch64.tar.gz"),
+            ("linux-x86_64", ".tar.gz", "RustmanX-linux-x86_64.tar.gz"),
+            ("linux-aarch64", ".tar.gz", "RustmanX-linux-aarch64.tar.gz"),
             (
                 "macos-universal",
                 ".tar.gz",
-                "Rustman-macos-universal.tar.gz",
+                "RustmanX-macos-universal.tar.gz",
             ),
-            ("windows-x86_64", ".zip", "rustman-windows-x86_64.zip"),
-            ("windows-aarch64", ".zip", "rustman-windows-aarch64.zip"),
+            ("windows-x86_64", ".zip", "RustmanX-windows-x86_64.zip"),
+            ("windows-aarch64", ".zip", "RustmanX-windows-aarch64.zip"),
         ] {
             assert_eq!(
                 pick_asset(&assets, "1.2.3", target, extension)
@@ -357,7 +462,7 @@ mod tests {
 
     #[test]
     fn errors_clearly_when_no_matching_asset_exists() {
-        let assets = vec![asset("Rustman-macos-universal.dmg")];
+        let assets = vec![asset("RustmanX-macos-universal.dmg")];
         let err = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz")
             .unwrap_err()
             .to_string();
@@ -367,11 +472,11 @@ mod tests {
     #[test]
     fn never_picks_a_nokit_asset() {
         let assets = vec![
-            asset("rustman-linux-x86_64-nokit.tar.gz"),
-            asset("rustman-linux-x86_64.tar.gz"),
+            asset("RustmanX-linux-x86_64-nokit.tar.gz"),
+            asset("RustmanX-linux-x86_64.tar.gz"),
         ];
         let picked = pick_asset(&assets, "1.2.3", "linux-x86_64", ".tar.gz").unwrap();
-        assert_eq!(picked.name, "rustman-linux-x86_64.tar.gz");
+        assert_eq!(picked.name, "RustmanX-linux-x86_64.tar.gz");
     }
 
     const ARCHIVE: &[u8] = b"archive bytes";
@@ -388,9 +493,9 @@ mod tests {
             .collect();
         let good = sums(&[
             format!("{} other.zip", "0".repeat(64)),
-            format!("{actual}  rustman-linux-x86_64.tar.gz"),
+            format!("{actual}  RustmanX-linux-x86_64.tar.gz"),
         ]);
-        verify(ARCHIVE, "rustman-linux-x86_64.tar.gz", &good).unwrap();
+        verify(ARCHIVE, "RustmanX-linux-x86_64.tar.gz", &good).unwrap();
         let binary_mode = sums(&[format!("{} *a.zip", actual.to_uppercase())]);
         verify(ARCHIVE, "a.zip", &binary_mode).unwrap();
 
@@ -408,7 +513,7 @@ mod tests {
     #[test]
     fn only_https_github_downloads_are_trusted() {
         for url in [
-            "https://github.com/rust-man-org/rustman/releases/download/v1/a.zip",
+            "https://github.com/misswell/rustman/releases/download/v1/a.zip",
             "https://objects.githubusercontent.com/x",
             "https://release-assets.githubusercontent.com/x",
         ] {

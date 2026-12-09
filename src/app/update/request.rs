@@ -18,12 +18,54 @@ use rustman_core::text::human_size;
 /// paste never adds parsing time to iced's own input shaping.
 const ASYNC_IMPORT_LEN: usize = 256 * 1024;
 
-/// The active tab as a cURL command. `{{variables}}` are filled from the
+/// A tab's request as a cURL command. `{{variables}}` are filled from the
 /// active environment, so the command runs as copied, unless the user
 /// asked to keep them.
-fn export_curl(state: &AppState) -> Result<String, String> {
+fn export_curl_for(state: &AppState, tab: &RequestTabState) -> Result<String, String> {
     let env = if state.chrome.curl_keep_variables { None } else { state.active_env() };
-    curl::export(&state.tabs.active_tab().to_request().resolve(env))
+    curl::export(&tab.to_request().resolve(env))
+}
+
+fn export_curl(state: &AppState) -> Result<String, String> {
+    export_curl_for(state, state.tabs.active_tab())
+}
+
+/// The tab strip's context menu for `id`, or closed when it was already
+/// open on that tab. Opening it closes any dropdown menu already up.
+fn open_tab_menu(state: &mut AppState, id: String) -> Task<Message> {
+    state.chrome.open_menu = None;
+    state.chrome.tab_menu = (state.chrome.tab_menu.as_deref() != Some(id.as_str())).then_some(id);
+    Task::none()
+}
+
+/// Opens an unsaved copy of `id` beside it and puts the copy in front, with
+/// the cursor in its URL: the reason to duplicate a tab is usually to edit
+/// the copy.
+fn duplicate_tab(state: &mut AppState, id: String) -> Task<Message> {
+    state.chrome.tab_menu = None;
+    if state.tabs.duplicate(&id).is_none() {
+        return Task::none();
+    }
+    super::app_msg::focus_url_bar(state)
+}
+
+/// `id`'s request as a cURL command on the clipboard. The tab named by the
+/// menu is not always the active one, so the command is built from it.
+fn copy_tab_curl(state: &mut AppState, id: String) -> Task<Message> {
+    state.chrome.tab_menu = None;
+    let Some(tab) = state.tabs.get(&id) else {
+        return Task::none();
+    };
+    match export_curl_for(state, tab) {
+        Ok(cmd) => {
+            state.status_message = Some("cURL command copied!".to_owned());
+            iced::clipboard::write::<Message>(cmd)
+        }
+        Err(err) => {
+            state.status_message = Some(err);
+            Task::none()
+        }
+    }
 }
 
 /// Sends the active tab unless its URL is empty, and records what went out
@@ -80,8 +122,17 @@ fn request_close(state: &mut AppState, id: String) {
     }
     match state.tabs.tabs.iter().find(|t| t.id == id) {
         Some(tab) if tab.modified => state.close_confirm_tab = Some(id),
-        Some(_) => state.tabs.close(&id),
+        Some(_) => close_tab(state, &id),
         None => {}
+    }
+}
+
+/// Closes `id` and forgets the tab strip's menu if it was open on it: the
+/// menu would otherwise point at a tab that is gone.
+fn close_tab(state: &mut AppState, id: &str) {
+    state.tabs.close(id);
+    if state.chrome.tab_menu.as_deref() == Some(id) {
+        state.chrome.tab_menu = None;
     }
 }
 
@@ -115,6 +166,18 @@ fn for_tab(
 }
 
 pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
+    // The tab strip's menu acts on the tab it names, which need not be the
+    // active one; before the borrow of the active tab below.
+    match &msg {
+        RequestMsg::TabMenuOpened(id) => return open_tab_menu(state, id.clone()),
+        RequestMsg::TabMenuClosed => {
+            state.chrome.tab_menu = None;
+            return Task::none();
+        }
+        RequestMsg::DuplicateTab(id) => return duplicate_tab(state, id.clone()),
+        RequestMsg::CopyTabCurl(id) => return copy_tab_curl(state, id.clone()),
+        _ => {}
+    }
     let (tab, edit) = match &msg {
         RequestMsg::ForTab(tab_id, edit) => (state.tabs.get_mut(tab_id), &**edit),
         edit => (Some(state.tabs.active_tab_mut()), edit),
@@ -151,6 +214,12 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         msg => (state.tabs.active_tab_mut(), msg),
     };
     match msg {
+        // The tab strip's menu works on the tab it names and never on the
+        // active tab this function binds, so `handle` answers it first.
+        RequestMsg::TabMenuOpened(_)
+        | RequestMsg::TabMenuClosed
+        | RequestMsg::DuplicateTab(_)
+        | RequestMsg::CopyTabCurl(_) => {}
         RequestMsg::Undo => walk_history(state, false),
         RequestMsg::Redo => walk_history(state, true),
         RequestMsg::Pasted(edit) => return handle(state, *edit),
@@ -288,7 +357,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ConfirmCloseTab => {
             if let Some(id) = state.close_confirm_tab.take() {
-                state.tabs.close(&id);
+                close_tab(state, &id);
             }
             return Task::none();
         }
@@ -2222,7 +2291,7 @@ fn apply_parsed_command(
         match method.parse() {
             Ok(m) => tab.method = m,
             Err(_) => notes.push(format!(
-                "Rustman can't send {method} requests, so this one is {}.",
+                "RustmanX can't send {method} requests, so this one is {}.",
                 tab.method.as_str()
             )),
         }
@@ -2704,6 +2773,103 @@ mod tab_routing_tests {
                 })
                 .collect(),
         )
+    }
+
+    /// What `task` puts on the clipboard.
+    fn copied(task: Task<Message>) -> Option<String> {
+        use futures_util::StreamExt;
+        use iced_runtime::{Action, clipboard::Action as Clipboard};
+        let stream = iced_runtime::task::into_stream(task)?;
+        let written: Vec<String> = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            stream
+                .filter_map(|action| async move {
+                    match action {
+                        Action::Clipboard(Clipboard::Write { contents, .. }) => Some(contents),
+                        _ => None,
+                    }
+                })
+                .collect(),
+        );
+        written.into_iter().next()
+    }
+
+    /// Two tabs, the first at `first` and the second at `second`.
+    fn two_tabs(name: &str, first: &str, second: &str) -> (TempDir, AppState) {
+        let dir = TempDir::new(name);
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.active_tab_mut().set_url(first.to_owned());
+        state.tabs.new_tab();
+        state.tabs.active_tab_mut().set_url(second.to_owned());
+        (dir, state)
+    }
+
+    #[test]
+    fn the_strip_menu_opens_on_one_tab_at_a_time() {
+        use crate::message::{AppMsg, MenuId};
+        let (_dir, mut state) = two_tabs("tab-menu-toggle", "https://a.test", "https://b.test");
+        let first = state.tabs.tabs[0].id.clone();
+        let second = state.tabs.tabs[1].id.clone();
+
+        let _ = handle(&mut state, RequestMsg::TabMenuOpened(first.clone()));
+        assert_eq!(state.chrome.tab_menu.as_deref(), Some(first.as_str()));
+        let _ = handle(&mut state, RequestMsg::TabMenuOpened(second.clone()));
+        assert_eq!(state.chrome.tab_menu.as_deref(), Some(second.as_str()), "another tab takes it over");
+        let _ = handle(&mut state, RequestMsg::TabMenuOpened(second.clone()));
+        assert!(state.chrome.tab_menu.is_none(), "the same tab again closes it");
+
+        let _ = handle(&mut state, RequestMsg::TabMenuOpened(first));
+        let _ = crate::app::update::update(&mut state, Message::App(AppMsg::MenuToggled(MenuId::Method)));
+        assert!(state.chrome.tab_menu.is_none(), "a dropdown puts it away");
+    }
+
+    #[test]
+    fn the_strip_menu_copies_the_tab_it_names() {
+        let (_dir, mut state) = two_tabs("tab-menu-curl", "https://first.test/a", "https://second.test/b");
+        let first = state.tabs.tabs[0].id.clone();
+        let task = handle(&mut state, RequestMsg::CopyTabCurl(first));
+        let command = copied(task).expect("a cURL command on the clipboard");
+        assert!(command.contains("https://first.test/a"), "{command}");
+        assert!(!command.contains("second.test"), "the active tab's request is not copied: {command}");
+        assert_eq!(state.status_message.as_deref(), Some("cURL command copied!"));
+        assert!(state.chrome.tab_menu.is_none(), "choosing an item closes the menu");
+    }
+
+    #[test]
+    fn duplicating_a_tab_opens_an_unsaved_copy_beside_it() {
+        use crate::domain::collection::{Collection, SavedRequest};
+        let dir = TempDir::new("tab-duplicate");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let collection = Collection::new("c".into());
+        let mut saved = SavedRequest::new_in(collection.id.clone(), "r".into());
+        saved.name = "List users".into();
+        saved.url = "https://api.example.com/users".into();
+        saved.params = sync_params_from_url(&saved.url, &[]);
+        let collection_id = collection.id.clone();
+        state.requests.insert(collection_id.clone(), vec![saved.clone()]);
+        state.collections.push(collection);
+        state.tabs.open_request(&saved);
+        let saved_at = state.tabs.active;
+        let saved_tab = state.tabs.active_tab().id.clone();
+        state.tabs.new_tab();
+        let before = state.tabs.tabs.len();
+
+        let _ = handle(&mut state, RequestMsg::DuplicateTab(saved_tab.clone()));
+        assert_eq!(state.tabs.tabs.len(), before + 1, "one more tab");
+        let copy = &state.tabs.tabs[saved_at + 1];
+        assert_ne!(copy.id, saved_tab, "the copy has its own identity");
+        assert_eq!(state.tabs.active, saved_at + 1, "the copy sits beside the original, in front");
+        assert_eq!(copy.url, "https://api.example.com/users");
+        assert_eq!(copy.title, "List users");
+        assert!(copy.saved_as.is_none(), "the copy is not linked to the saved request");
+        assert_eq!(
+            state.tabs.tabs[saved_at].saved_as.as_ref().map(|(c, _)| c.as_str()),
+            Some(collection_id.as_str()),
+            "the original stays saved"
+        );
+        assert_eq!(state.tabs.tabs.last().expect("a tab").url, "", "the open tab after it is untouched");
+
+        let _ = handle(&mut state, RequestMsg::DuplicateTab("gone".into()));
+        assert_eq!(state.tabs.tabs.len(), before + 1, "an unknown tab duplicates nothing");
     }
 
     fn deliver(state: &mut AppState, messages: Vec<Message>) {

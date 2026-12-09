@@ -28,13 +28,13 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             setting_row(
                 t,
                 "Name",
-                "Leave empty to use your git config. If set, every commit Rustman makes uses it.",
+                "Leave empty to use your git config. If set, every commit RustmanX makes uses it.",
                 input(fallback.map_or("Your Name", |id| id.name.as_str()), &state.git_user_name, SettingsMsg::GitNameChanged),
             ),
             setting_row(
                 t,
                 "Email",
-                "Goes with the name. Rustman never changes your git config.",
+                "Goes with the name. RustmanX never changes your git config.",
                 input(fallback.map_or("you@example.com", |id| id.email.as_str()), &state.git_user_email, SettingsMsg::GitEmailChanged),
             ),
         ],

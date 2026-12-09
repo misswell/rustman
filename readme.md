@@ -1,10 +1,19 @@
-# Rustman
+# RustmanX
 
-A free and open source API client built in Rust with iced. Native, no webview.
+RustmanX is the fork of [Rustman](https://github.com/rust-man-org/rustman) that lives beside it: a free and open source API client built in Rust with iced. Native, no webview.
 
 I got tired of API clients that want an account, take hundreds of megabytes, and ship a whole browser to send an HTTP request, so I built my own. Nothing you do in it leaves your machine.
 
-**[Download](https://github.com/rust-man-org/rustman/releases/latest)** · **[Website](https://rust-man-org.github.io/rustman/)** · **[Discord](https://discord.gg/vfa8rKYzKG)**
+**[RustmanX releases](https://github.com/misswell/rustman/releases/latest)** · **[Upstream Rustman](https://github.com/rust-man-org/rustman)**
+
+## RustmanX beside Rustman
+
+- **Both installs, at once.** RustmanX has its own bundle id (`io.github.misswell.rustmanx`), its own executable (`rustmanx`), its own launcher entry and icon, so `Rustman.app` and `RustmanX.app` (or the Linux and Windows equivalents) never overwrite each other and can run side by side.
+- **One workspace.** Both apps use the same data directory (`rustman`, under the platform data dir): the same SQLite database, session and collection git trees. Save a request in either one and the other shows it; the file names inside that directory are the interop contract and stay exactly as Rustman has them.
+- **One writer at a time.** Whichever app holds `rustman.lock` writes; the other opens read-only, says so in the status bar, and follows along. That is the same rule Rustman already had — the shared directory just makes it visible.
+- **Its own update channel.** RustmanX updates from this fork's releases only, never upstream's, and only ever replaces its own binary. Point it at another repository of the same shape with `RUSTMANX_UPDATE_REPO=owner/repo`. Its log is `rustmanx.log`, beside the shared database, so the two processes don't interleave.
+
+The sections after this describe the app both projects share.
 
 ---
 
@@ -22,7 +31,7 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 
 ## Free, and staying that way
 
-Rustman is free and open source, and it will stay that way.
+RustmanX is free and open source, and it will stay that way.
 
 - No paid plans or subscriptions.
 - No account.

@@ -402,6 +402,13 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay
             .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
     }
 
+    /// Panels are drawn as overlays: an operation (a test reading the
+    /// frame, a focus move) has to reach their widgets through here, or the
+    /// contents of an open menu are invisible to it.
+    fn operate(&mut self, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
+        self.panel.as_widget_mut().operate(self.tree, layout, renderer, operation);
+    }
+
     fn update(
         &mut self,
         event: &Event,

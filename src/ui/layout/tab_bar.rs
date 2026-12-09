@@ -17,7 +17,7 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{hairline, status_dot, tooltip};
 use crate::ui::icons;
-use crate::ui::sidebar::collections::METHOD_COLUMN;
+use crate::ui::sidebar::collections::method_label;
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
     TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
@@ -41,6 +41,8 @@ const SEARCH_WIDTH: f32 = 220.0;
 /// Below this window width the tab-strip search collapses to an icon.
 const SEARCH_COLLAPSE_BELOW: f32 = 1100.0;
 const MENU_WIDTH: f32 = 400.0;
+/// The tab strip's context menu, wide enough for its two items.
+const TAB_MENU_WIDTH: f32 = 200.0;
 
 /// What a tab is called: a saved request's name, else its URL without the
 /// scheme (which is the same on every tab), else its title.
@@ -131,7 +133,8 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
             for (i, tab) in state.tabs.tabs.iter().enumerate() {
-                tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, t));
+                let open_menu = state.chrome.tab_menu.as_deref() == Some(tab.id.as_str());
+                tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, open_menu, t));
             }
         }
         tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(t));
@@ -220,7 +223,13 @@ fn estimated_viewport(state: &AppState) -> f32 {
     window - crate::ui::theme::RAIL_WIDTH - sidebar - CONTROL_MD - SPACE_MD - SPACE_XS - CONTROL_MD
 }
 
-fn tab_view<'a>(tab: &'a RequestTabState, index: usize, active: bool, t: &'a Tokens) -> Element<'a, Message> {
+fn tab_view<'a>(
+    tab: &'a RequestTabState,
+    index: usize,
+    active: bool,
+    open_menu: bool,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let label = &tab.strip_label;
     let method_color = t.method_color(method_text(tab));
     let content = |end: Element<'a, Message>| {
@@ -258,10 +267,41 @@ fn tab_view<'a>(tab: &'a RequestTabState, index: usize, active: bool, t: &'a Tok
     } else {
         card.into()
     };
-    mouse_area(card)
+    let tab_id = tab.id.clone();
+    let area: Element<'a, Message> = mouse_area(card)
         .on_press(Message::Request(RequestMsg::SwitchTab(index)))
-        .on_middle_press(Message::Request(RequestMsg::CloseTab(tab.id.clone())))
-        .into()
+        .on_middle_press(Message::Request(RequestMsg::CloseTab(tab_id.clone())))
+        .on_right_press(Message::Request(RequestMsg::TabMenuOpened(tab_id.clone())))
+        .into();
+    if !open_menu {
+        return area;
+    }
+    menu::popover(
+        area,
+        Some(tab_menu(t, &tab_id)),
+        Align::Start,
+        Message::Request(RequestMsg::TabMenuClosed),
+    )
+}
+
+/// The tab strip's right-click menu: work on this tab without switching to
+/// it first.
+fn tab_menu<'a>(t: &'a Tokens, tab_id: &str) -> Element<'a, Message> {
+    let entries: Vec<Entry<'a, Message>> = vec![
+        Item::new(
+            "Duplicate tab",
+            Message::Request(RequestMsg::DuplicateTab(tab_id.to_owned())),
+        )
+        .icon(icons::copy())
+        .into(),
+        Item::new(
+            "Copy as cURL",
+            Message::Request(RequestMsg::CopyTabCurl(tab_id.to_owned())),
+        )
+        .icon(icons::curl())
+        .into(),
+    ];
+    menu::panel(t, entries, TAB_MENU_WIDTH)
 }
 
 /// The full title, and for a named request the URL it points at.
@@ -329,11 +369,11 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             .iter()
             .enumerate()
             .map(|(i, tab)| {
-                let method = text(method_text(tab))
-                    .font(MONO)
-                    .size(TEXT_CAPTION)
-                    .color(t.on_raised.methods.for_method(method_text(tab)))
-                    .width(*METHOD_COLUMN);
+                let method = method_label(
+                    method_text(tab),
+                    TEXT_CAPTION,
+                    t.on_raised.methods.for_method(method_text(tab)),
+                );
                 Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
                     .lead(method)
                     .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
@@ -387,6 +427,7 @@ const PALETTE_KEYS: &str = "Ctrl K";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::sidebar::collections::METHOD_COLUMN;
 
     fn tab_with_url(url: &str) -> RequestTabState {
         let mut tab = RequestTabState::new();
@@ -467,8 +508,139 @@ mod tests {
     fn the_open_tabs_menu_fits_every_method_with_a_gap() {
         for method in crate::domain::request::HttpMethod::all() {
             let label = Measured::new(method.as_str(), TEXT_CAPTION, Face::Mono).width();
-            assert!(*METHOD_COLUMN - label >= SPACE_MD, "{} leaves {:.1}px", method.as_str(), *METHOD_COLUMN - label);
+            assert!(*METHOD_COLUMN >= label + SPACE_MD, "{} leaves {:.1}px", method.as_str(), *METHOD_COLUMN - label);
         }
+    }
+}
+
+#[cfg(test)]
+mod tab_menu_tests {
+    use super::*;
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::{Id, Operation};
+    use iced::{Pixels, Rectangle};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    use crate::app::AppState;
+    use crate::test_support::TempDir;
+    use crate::ui::layout::sync_strip_labels;
+
+    /// Every text drawn in one frame, menus included: menu items live in
+    /// an overlay, which `operate` walks after the base tree.
+    #[derive(Default)]
+    struct Texts(Vec<String>);
+
+    impl Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn text(&mut self, _id: Option<&Id>, _bounds: Rectangle, text: &str) {
+            self.0.push(text.to_owned());
+        }
+    }
+
+    fn window_texts(state: &AppState) -> Vec<String> {
+        let mut renderer =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
+                .expect("software renderer");
+        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut texts = Texts::default();
+        ui.operate(&renderer, &mut texts);
+        texts.0
+    }
+
+    fn two_tabs(name: &str) -> (TempDir, AppState) {
+        let dir = TempDir::new(name);
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.active_tab_mut().set_url("https://first.test/a".into());
+        state.tabs.new_tab();
+        state.tabs.active_tab_mut().set_url("https://second.test/b".into());
+        // The strip's labels are the reducer's job; a test that sets URLs
+        // directly has to rebuild them itself.
+        sync_strip_labels(&mut state.tabs);
+        (dir, state)
+    }
+
+    /// The left edge of the first tab's label, as laid out.
+    fn first_label(state: &AppState) -> Rectangle {
+        #[derive(Default)]
+        struct Labels(Vec<Rectangle>);
+
+        impl Operation for Labels {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+                if text.starts_with("first.test") {
+                    self.0.push(bounds);
+                }
+            }
+        }
+
+        let mut renderer =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
+                .expect("software renderer");
+        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut labels = Labels::default();
+        ui.operate(&renderer, &mut labels);
+        labels.0.into_iter().next().expect("the first tab's label is on screen")
+    }
+
+    fn right_press(state: &AppState, at: iced::Point) -> Vec<crate::message::Message> {
+        use iced::mouse;
+        let mut renderer =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
+                .expect("software renderer");
+        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut messages = Vec::new();
+        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+        let _ = ui.update(
+            &[press],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        messages
+    }
+
+    /// A right press on a tab asks for its menu, and the menu then draws.
+    #[test]
+    fn a_right_press_on_a_tab_opens_its_menu() {
+        let (_dir, mut state) = two_tabs("tab-menu-press");
+        let target = state.tabs.tabs[0].id.clone();
+        let label = first_label(&state);
+        let at = iced::Point::new(label.x + 4.0, label.y + label.height / 2.0);
+        let messages = right_press(&state, at);
+        assert!(
+            messages.iter().any(|m| matches!(m, crate::message::Message::Request(RequestMsg::TabMenuOpened(id)) if id == &target)),
+            "the first tab's menu was asked for: {messages:?}"
+        );
+        assert!(
+            !messages.iter().any(|m| matches!(m, crate::message::Message::Request(RequestMsg::SwitchTab(_)))),
+            "a right press never switches tabs: {messages:?}"
+        );
+        // What the reducer does with that message is the menu's state; the
+        // frame test below draws it.
+        state.chrome.tab_menu = Some(target);
+        let texts = window_texts(&state);
+        assert!(texts.iter().any(|t| t == "Duplicate tab"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Copy as cURL"), "{texts:?}");
+    }
+
+    /// The strip's context menu is drawn only for the tab it was opened on.
+    #[test]
+    fn the_strip_menu_shows_on_the_tab_it_was_opened_for() {
+        let (_dir, mut state) = two_tabs("tab-menu-frame");
+        let idle = window_texts(&state);
+        assert!(!idle.iter().any(|t| t == "Duplicate tab"), "no menu before a right press: {idle:?}");
+
+        state.chrome.tab_menu = Some(state.tabs.tabs[0].id.clone());
+        let open = window_texts(&state);
+        assert!(open.iter().any(|t| t == "Duplicate tab"), "{open:?}");
+        assert!(open.iter().any(|t| t == "Copy as cURL"), "{open:?}");
     }
 }
 

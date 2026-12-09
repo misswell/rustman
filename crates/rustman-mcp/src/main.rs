@@ -20,7 +20,7 @@ use rustman_mcp::{RustmanServer, resolve};
 use tokio_util::sync::CancellationToken;
 
 const USAGE: &str = "\
-rustman-mcp — Model Context Protocol server for Rustman
+rustman-mcp — Model Context Protocol server for Rustman and RustmanX
 
 USAGE:
     rustman-mcp [OPTIONS]
@@ -30,7 +30,7 @@ Code or Cursor to launch. The GUI owns the workspace; when the GUI isn't
 running this process takes the data-directory lock and runs headless.
 
 OPTIONS:
-    --data-dir <PATH>     Use this data directory (default: the Rustman one)
+    --data-dir <PATH>     Use this data directory (default: the shared Rustman/RustmanX one)
     --headless            Never connect to the GUI; own the data directory
     --http                Serve Streamable HTTP instead of STDIO
     --host <ADDR>         Loopback HTTP bind address (default 127.0.0.1)

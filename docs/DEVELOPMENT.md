@@ -1,8 +1,26 @@
-# Rustman development notes
+# RustmanX development notes
 
-This is the doc I keep for myself about how Rustman is built, what is solid, and what is still rough. Rustman is an [iced](https://iced.rs) API client in a Cargo workspace: the app in `src/` (about 34k lines) and library crates in `crates/` (about 22k), tests included, plus [rustman-engine](https://github.com/rust-man-org/rustman-engine) for scripting. The app's entry point is `src/main.rs`, which calls `app::run` in `src/app/mod.rs`.
+This is the doc I keep for myself about how RustmanX (the fork of Rustman) is built, what is solid, and what is still rough. Rustman is an [iced](https://iced.rs) API client in a Cargo workspace: the app in `src/` (about 34k lines) and library crates in `crates/` (about 22k), tests included, plus [rustman-engine](https://github.com/rust-man-org/rustman-engine) for scripting. The app's entry point is `src/main.rs`, which calls `app::run` in `src/app/mod.rs`.
 
 Where something is stubbed or half wired, I say so.
+
+## RustmanX's own identity
+
+`src/brand.rs` holds every fact that makes this build RustmanX rather than Rustman, and the values two projects must not share:
+
+| Constant | Value | Why |
+|---|---|---|
+| `NAME` | `RustmanX` | Window title, title bar, About, prose. |
+| `ID` | `io.github.misswell.rustmanx` | Bundle id, Linux `.desktop` basename and Wayland app id. Rustman's is `io.github.animeshchaudhri.rustman`; a shared id would put both apps in one Launch Services slot, one dock icon group and one window class. |
+| `DATA_DIR` | `rustman` | **Shared with Rustman on purpose.** Same SQLite database, same session blob, same collection git trees — that is the interop. The file names inside it (`rustman.db`, `rustman.lock`, `collections/`) are the contract and never change. |
+| `LOG_FILE` | `rustmanx.log` | Beside the shared database, so two processes don't interleave one log. |
+| `UPDATE_REPO` | `misswell/rustman` | This fork's release channel. Rustman's updater reads `rust-man-org/rustman`; neither may offer the other's archives. |
+
+The packaged executable is `rustmanx` (`RustmanX.exe` on Windows), while Cargo still builds the target as `rustman`: `release.yml` renames it as it packs. That name is what a self-update swaps (`rustman-update`'s `archive::BIN_NAME`) and what the desktop entry, the installer and the Windows install folder key on. The MCP server and the CLI keep their `rustman-*` names and speak the same protocol over the same directory, so either channel's copy serves either app.
+
+Two apps on one workspace means one writer: the first to take `rustman.lock` writes, the other opens read-only and says so (`rustman-store`'s `ReadOnly::InUse`). The banner wording names both apps on purpose. Schema changes belong in `rustman-store` and must stay readable by Rustman; a newer-only schema would lock the original out of its own data.
+
+The update channel lives in `crates/rustman-update/src/release.rs`: `DEFAULT_REPO`, an `RUSTMANX_UPDATE_REPO=owner/repo` override for staging, an `RUSTMANX_GITHUB_TOKEN` for a private mirror, and asset names that must match `release.yml` (`RustmanX-linux-<arch>.tar.gz`, `RustmanX-windows-<arch>.zip`, `RustmanX-macos-universal.tar.gz`/`.dmg`, plus `SHA256SUMS`). Version order is core first, then the build: `0.4.1-dev.N` < `0.4.1` < `0.4.1-fork.<day>` < `0.4.1-fork.<day>.N`, so this channel's date-stamped fork releases actually replace the upstream release they were cut from.
 
 ## Toolchain
 
@@ -203,6 +221,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |
+| Tab strip menu | works | Right-click a tab: "Duplicate tab" opens an independent unsaved copy of it beside the original, in front, with the cursor in its URL; "Copy as cURL" puts that tab's request on the clipboard without switching to it (`{{variables}}` filled unless the cURL dialog's keep-variables setting is on). Actions always target the tab the menu named, which need not be the active one. |
 
 ## Roadmap
 

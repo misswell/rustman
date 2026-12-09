@@ -1343,6 +1343,28 @@ impl TabManager {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
 
+    /// The open tab with `id`, read-only: an action aimed at a tab the
+    /// strip's menu named, which need not be the active one.
+    pub fn get(&self, id: &str) -> Option<&RequestTabState> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    /// Opens an independent copy of the tab with `id` beside it, in front.
+    /// The copy is unsaved and unlinked from the saved request, so editing
+    /// it can never write back into the original.
+    pub fn duplicate(&mut self, id: &str) -> Option<String> {
+        let idx = self.tabs.iter().position(|t| t.id == id)?;
+        let mut snapshot = TabSnapshot::from(&self.tabs[idx]);
+        snapshot.id = uuid::Uuid::new_v4().to_string();
+        snapshot.saved_as = None;
+        let mut tab = RequestTabState::from_snapshot(snapshot);
+        tab.revealed = true;
+        let new_id = tab.id.clone();
+        self.tabs.insert(idx + 1, tab);
+        self.active = idx + 1;
+        Some(new_id)
+    }
+
     /// A new tab the user asked for, so it is revealed at once.
     pub fn new_tab(&mut self) {
         let mut tab = RequestTabState::new();

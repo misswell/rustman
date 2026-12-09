@@ -1,6 +1,8 @@
 //! The app's log: warnings and errors from Rustman's own crates, appended to
-//! `rustman.log` in the data directory and echoed to stderr. A Windows build
-//! has no console, so the file is the only place they can be read.
+//! `rustmanx.log` in the data directory and echoed to stderr. A Windows build
+//! has no console, so the file is the only place they can be read. The name
+//! is this build's, not Rustman's: the data directory is shared, and two
+//! processes appending to one log would interleave.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -9,8 +11,8 @@ use std::sync::{Mutex, OnceLock};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
-const FILE: &str = "rustman.log";
-const ROTATED: &str = "rustman.log.1";
+const FILE: &str = crate::brand::LOG_FILE;
+const ROTATED: &str = "rustmanx.log.1";
 /// A log past this size at startup moves to [`ROTATED`], replacing it.
 const ROTATE_BYTES: u64 = 1024 * 1024;
 

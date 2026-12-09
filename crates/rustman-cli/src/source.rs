@@ -79,7 +79,7 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
     }
     if !data_dir.join("rustman.db").is_file() {
         return Err(format!(
-            "no saved Rustman data in {}; pass --data-dir, or a collection file",
+            "no saved Rustman/RustmanX data in {}; pass --data-dir, or a collection file",
             data_dir.display()
         ));
     }

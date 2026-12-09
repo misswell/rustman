@@ -16,10 +16,11 @@ const LOCK_FILE: &str = "rustman.lock";
 /// for a banner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadOnly {
-    /// Another Rustman holds the data directory.
+    /// Another app holds the data directory — Rustman or RustmanX, they
+    /// share it.
     InUse,
-    /// The database was last written by a newer Rustman, whose data this
-    /// build could damage.
+    /// The database was last written by a newer build, whose data this one
+    /// could damage.
     NewerSchema,
 }
 
@@ -27,10 +28,10 @@ impl fmt::Display for ReadOnly {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InUse => {
-                "Rustman is already open in another window, so changes made here aren't saved."
+                "This workspace is open in another window (Rustman or RustmanX), so changes made here aren't saved."
             }
             Self::NewerSchema => {
-                "This data was saved by a newer Rustman, so changes made here aren't saved. Update Rustman to edit it."
+                "This data was saved by a newer build, so changes made here aren't saved. Update the app to edit it."
             }
         })
     }
@@ -53,8 +54,8 @@ pub struct DataDirLock {
 }
 
 /// Opens the app's data in `data_dir`, creating it if needed: read-write
-/// when no other Rustman holds the directory and the schema is one this
-/// build knows, read-only otherwise.
+/// when no other app holds the directory and the schema is one this build
+/// knows, read-only otherwise.
 pub fn open_app_data(data_dir: &Path) -> rusqlite::Result<AppData> {
     create_private_dir(data_dir).map_err(|e| fs_error("create", data_dir, &e))?;
     let Some(lock) = lock(data_dir).map_err(|e| fs_error("lock", data_dir, &e))? else {

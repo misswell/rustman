@@ -253,7 +253,7 @@ fn nothing_to_run_is_a_usage_error() {
     let output = cli(&["run", "Shop", "--data-dir", &data_dir]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("no saved Rustman data in"),
+        stderr(&output).contains("no saved Rustman/RustmanX data in"),
         "{}",
         stderr(&output)
     );

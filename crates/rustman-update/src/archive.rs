@@ -2,11 +2,15 @@ use std::path::Path;
 
 use crate::error::UpdateError;
 
-/// The executable inside a release archive.
+/// The executable inside a release archive: this fork's own name, so a
+/// self-update can never replace Rustman's binary with ours or the other way
+/// round. The MCP server keeps its name: it speaks the same protocol and
+/// serves the same shared data directory, so the two channels' copies are
+/// interchangeable.
 #[cfg(not(target_os = "windows"))]
-const BIN_NAME: &str = "rustman";
+const BIN_NAME: &str = "rustmanx";
 #[cfg(target_os = "windows")]
-const BIN_NAME: &str = "rustman.exe";
+const BIN_NAME: &str = "rustmanx.exe";
 #[cfg(not(target_os = "windows"))]
 const MCP_BIN_NAME: &str = "rustman-mcp";
 #[cfg(target_os = "windows")]
@@ -17,7 +21,7 @@ const MCP_BIN_NAME: &str = "rustman-mcp.exe";
 pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> {
     let current = std::env::current_exe()?;
     let dir = current.parent().ok_or(UpdateError::NoExeDir)?;
-    let tmp = dir.join(".rustman-update.tmp");
+    let tmp = dir.join(".rustmanx-update.tmp");
     extract_binary(archive, &tmp)?;
     verify_binary(&tmp)?;
 
@@ -99,8 +103,8 @@ fn extract_entry(archive: &[u8], wanted: &str, out: &Path) -> Result<bool, Updat
     let mut tarball = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     for entry in tarball.entries()? {
         let mut entry = entry?;
-        // The Linux tarball opens with a `rustman/` directory entry, whose
-        // file name is also `rustman`.
+        // The Linux tarball opens with a `rustmanx/` directory entry, whose
+        // file name is also `rustmanx`; the macOS one holds the bare binary.
         let is_binary = entry.header().entry_type().is_file()
             && entry
                 .path()
@@ -130,7 +134,14 @@ fn extract_entry(archive: &[u8], wanted: &str, out: &Path) -> Result<bool, Updat
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_error)?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(archive_error)?;
-        if entry.name().rsplit(['/', '\\']).next() == Some(wanted) {
+        // Windows file names are case-insensitive and the release packs
+        // `RustmanX.exe`, so compare the same way.
+        if entry
+            .name()
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+        {
             let mut file = std::fs::File::create(out)?;
             std::io::copy(&mut entry, &mut file)?;
             return Ok(true);
@@ -164,7 +175,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            Self(std::env::temp_dir().join(format!("rustman-update-{name}-{}", std::process::id())))
+            Self(std::env::temp_dir().join(format!("rustmanx-update-{name}-{}", std::process::id())))
         }
     }
 
@@ -177,7 +188,7 @@ mod tests {
     #[test]
     fn the_binary_is_found_anywhere_in_the_tarball() {
         let out = Scratch::new("found");
-        let archive = tarball("rustman/rustman", b"\x7fELF and the rest");
+        let archive = tarball("rustmanx/rustmanx", b"\x7fELF and the rest");
         extract_binary(&archive, &out.0).unwrap();
         verify_binary(&out.0).unwrap();
         assert_eq!(std::fs::read(&out.0).unwrap(), b"\x7fELF and the rest");
@@ -193,14 +204,14 @@ mod tests {
         dir.set_size(0);
         dir.set_mode(0o755);
         builder
-            .append_data(&mut dir, "rustman/", std::io::empty())
+            .append_data(&mut dir, "rustmanx/", std::io::empty())
             .unwrap();
         let binary = b"\x7fELF and the rest";
         let mut file = tar::Header::new_gnu();
         file.set_size(binary.len() as u64);
         file.set_mode(0o755);
         builder
-            .append_data(&mut file, "rustman/rustman", &binary[..])
+            .append_data(&mut file, "rustmanx/rustmanx", &binary[..])
             .unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(&builder.into_inner().unwrap()).unwrap();
@@ -213,16 +224,16 @@ mod tests {
     #[test]
     fn an_archive_without_the_binary_is_an_error() {
         let out = Scratch::new("missing");
-        let err = extract_binary(&tarball("rustman/README", b"hi"), &out.0).unwrap_err();
-        assert_eq!(err.to_string(), "'rustman' not found in archive");
+        let err = extract_binary(&tarball("rustmanx/README", b"hi"), &out.0).unwrap_err();
+        assert_eq!(err.to_string(), "'rustmanx' not found in archive");
     }
 
     #[test]
     fn the_mcp_binary_is_extracted_from_the_same_archive() {
         let mut builder = tar::Builder::new(Vec::new());
         for (name, bytes) in [
-            ("rustman/rustman", &b"\x7fELF app"[..]),
-            ("rustman/rustman-mcp", &b"\x7fELF mcp"[..]),
+            ("rustmanx/rustmanx", &b"\x7fELF app"[..]),
+            ("rustmanx/rustman-mcp", &b"\x7fELF mcp"[..]),
         ] {
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
@@ -246,7 +257,7 @@ mod tests {
         let out = Scratch::new("mcp-absent");
         assert!(
             !extract_entry(
-                &tarball("rustman/rustman", b"\x7fELF app"),
+                &tarball("rustmanx/rustmanx", b"\x7fELF app"),
                 MCP_BIN_NAME,
                 &out.0
             )

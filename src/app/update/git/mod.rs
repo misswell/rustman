@@ -371,7 +371,7 @@ fn remove_repo(state: &mut AppState, id: &str, keep_collections: bool) -> Task<M
     let notes: Vec<String> = save_repos(state).into_iter().collect();
     state.status_message = Some(sync::with_notes(
         format!(
-            "Removed {} from Rustman; its folder is untouched",
+            "Removed {} from RustmanX; its folder is untouched",
             repo.name
         ),
         &notes,

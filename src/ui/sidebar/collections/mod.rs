@@ -8,7 +8,7 @@ pub mod model;
 mod row;
 
 pub use cache::TreeCache;
-pub use row::METHOD_COLUMN;
+pub use row::{METHOD_COLUMN, METHOD_GAP, method_label};
 
 use std::ops::Range;
 
@@ -167,7 +167,7 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
 mod tests {
     use iced::advanced::renderer::Headless;
     use iced::advanced::widget::{Id, Operation, operation};
-    use iced::{Pixels, Rectangle, Vector};
+    use iced::{Event, Pixels, Point, Rectangle, Vector, mouse};
     use iced_runtime::user_interface::{Cache, UserInterface};
 
     use super::*;
@@ -182,7 +182,7 @@ mod tests {
     #[derive(Default)]
     struct Frame {
         texts: Vec<String>,
-        inputs: Vec<Id>,
+        inputs: Vec<(Option<Id>, Rectangle)>,
         extents: Vec<f32>,
     }
 
@@ -195,8 +195,8 @@ mod tests {
             self.texts.push(text.to_owned());
         }
 
-        fn text_input(&mut self, id: Option<&Id>, _bounds: Rectangle, _state: &mut dyn operation::TextInput) {
-            self.inputs.extend(id.cloned());
+        fn text_input(&mut self, id: Option<&Id>, bounds: Rectangle, _state: &mut dyn operation::TextInput) {
+            self.inputs.push((id.cloned(), bounds));
         }
 
         fn scrollable(
@@ -266,7 +266,64 @@ mod tests {
             target: RenameTarget::Request { id: last, collection_id: "c".into() },
             original: format!("Request {}", REQUESTS - 1),
         });
-        assert!(frame(&state).inputs.contains(&rename_input_id()));
+        let ids: Vec<Option<Id>> = frame(&state).inputs.into_iter().map(|(id, _)| id).collect();
+        assert!(ids.contains(&Some(rename_input_id())));
+    }
+
+    /// The rename field's rectangle, as laid out in a frame.
+    fn rename_field(state: &AppState) -> Rectangle {
+        let frame = frame(state);
+        let (_, bounds) = frame
+            .inputs
+            .iter()
+            .find(|(id, _)| id.as_ref() == Some(&rename_input_id()))
+            .expect("the rename field is on screen");
+        *bounds
+    }
+
+    /// What one left press at `at` publishes.
+    fn press_at(state: &AppState, at: Point) -> Vec<Message> {
+        let mut renderer =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
+                .expect("software renderer");
+        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut messages = Vec::new();
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let _ = ui.update(
+            &[press],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        messages
+    }
+
+    fn commits(messages: &[Message]) -> bool {
+        messages.iter().any(|m| matches!(m, Message::Sidebar(SidebarMsg::RenameFinished)))
+    }
+
+    /// Clicking away from an open rename keeps the name and closes the
+    /// field; clicking inside it keeps editing.
+    #[test]
+    fn a_rename_commits_when_the_press_lands_outside_the_field() {
+        let dir = TempDir::new("tree-rename-outside");
+        let mut state = big_tree(&dir);
+        let id = state.requests["c"][0].id.clone();
+        state.sidebar.renaming = Some(Rename {
+            target: RenameTarget::Request { id, collection_id: "c".into() },
+            original: "Request 0".into(),
+        });
+        let field = rename_field(&state);
+        let inside = Point::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+        assert!(!commits(&press_at(&state, inside)), "a press in the field is editing, not committing");
+
+        for at in [
+            Point::new(1_200.0, 700.0),
+            Point::new(field.x + 10.0, field.y + 3.0 * ROW_HEIGHT),
+        ] {
+            assert!(commits(&press_at(&state, at)), "{at:?} is outside the field");
+        }
     }
 
     #[test]

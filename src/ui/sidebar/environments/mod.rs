@@ -10,6 +10,7 @@ use crate::domain::request::KeyValue;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
+use crate::ui::components::click_outside::click_outside;
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{field, hairline, scroll, tooltip};
@@ -167,13 +168,18 @@ fn accent_bar<'a>(t: &'static Tokens) -> Element<'a, Message> {
 }
 
 fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
-    let input = text_input("Name", name)
-        .id(rename_input_id())
-        .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
-        .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
-        .size(TEXT_MD)
-        .padding([2.0, SPACE_XS + 2.0])
-        .style(move |_, status| field::field(t, status));
+    // Clicking away commits the name, the way closing the field does in
+    // every other inline editor here.
+    let input = click_outside(
+        text_input("Name", name)
+            .id(rename_input_id())
+            .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
+            .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
+            .size(TEXT_MD)
+            .padding([2.0, SPACE_XS + 2.0])
+            .style(move |_, status| field::field(t, status)),
+        Message::Sidebar(SidebarMsg::RenameFinished),
+    );
     container(input)
         .padding(Padding {
             left: INSET - SPACE_XS - 2.0,

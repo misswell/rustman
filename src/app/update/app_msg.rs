@@ -307,6 +307,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             }
         }
         AppMsg::MenuToggled(menu) => {
+            // One menu at a time: a dropdown opening puts the tab strip's
+            // context menu away.
+            state.chrome.tab_menu = None;
             state.chrome.open_menu = (state.chrome.open_menu != Some(menu)).then_some(menu);
         }
         AppMsg::MenuDismissed => state.chrome.open_menu = None,

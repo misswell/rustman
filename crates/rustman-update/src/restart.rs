@@ -72,16 +72,16 @@ mod tests {
 
     #[test]
     fn strips_the_deleted_suffix_proc_self_exe_reports_after_the_swap() {
-        let deleted = PathBuf::from("/opt/rustman/rustman (deleted)");
+        let deleted = PathBuf::from("/opt/rustmanx/rustmanx (deleted)");
         assert_eq!(
             strip_deleted_suffix(deleted),
-            PathBuf::from("/opt/rustman/rustman")
+            PathBuf::from("/opt/rustmanx/rustmanx")
         );
     }
 
     #[test]
     fn leaves_a_normal_path_untouched() {
-        let normal = PathBuf::from("/usr/local/bin/rustman");
+        let normal = PathBuf::from("/usr/local/bin/rustmanx");
         assert_eq!(strip_deleted_suffix(normal.clone()), normal);
     }
 }

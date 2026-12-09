@@ -53,7 +53,7 @@ fn brand(t: &Tokens) -> Element<'_, Message> {
     row![
         lead,
         Space::new().width(SPACE_LG),
-        text("Rustman").size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
+        text(crate::brand::NAME).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
     ]
     .align_y(Alignment::Center)
     .into()

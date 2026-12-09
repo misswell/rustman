@@ -18,8 +18,8 @@ use crate::schema::*;
 
 /// Instruction text a client shows its model after `initialize`.
 const INSTRUCTIONS: &str = "\
-Rustman is a native API client whose workspace holds collections, folders, \
-saved requests, environments and history. Use list_requests/get_request to \
+RustmanX is a native API client (this server also serves Rustman, which \
+shares the same workspace): saved requests, environments and history. Use list_requests/get_request to \
 find a request, send_request to run it (pre-request scripts, environment \
 variables and test scripts all run exactly as in the GUI), and run_collection \
 or run_requests for batches. Read tools are always allowed; writes need \

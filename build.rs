@@ -4,7 +4,7 @@
 //! `window::Settings::icon` only sets the *runtime* window icon; the icon shown
 //! by Explorer, the taskbar's pinned entry, Alt-Tab and the shortcut/installer
 //! comes from a Win32 `RT_GROUP_ICON` resource compiled into the binary. With
-//! no resource, `rustman.exe` shipped with the generic default icon.
+//! no resource, the executable shipped with the generic default icon.
 //!
 //! This is a no-op on every other platform.
 
@@ -21,8 +21,8 @@ fn main() {
         }
         let mut res = winresource::WindowsResource::new();
         res.set_icon("public/icon.ico");
-        res.set("ProductName", "Rustman");
-        res.set("FileDescription", "Rustman — native API testing tool");
+        res.set("ProductName", "RustmanX");
+        res.set("FileDescription", "RustmanX — native API testing tool");
         res.set("CompanyName", "animeshchaudhri");
         res.set("LegalCopyright", "MIT licensed");
         if let Err(err) = res.compile() {

@@ -123,7 +123,7 @@ fn describe(skipped: &Skipped, collections: &[ImportedCollection]) -> Vec<String
     let unreadable = skipped
         .unreadable
         .iter()
-        .map(|u| format!("{u}. Rustman leaves it alone."));
+        .map(|u| format!("{u}. RustmanX leaves it alone."));
     invalid.chain(unreadable).collect()
 }
 

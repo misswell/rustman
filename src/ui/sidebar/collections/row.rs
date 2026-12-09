@@ -1,13 +1,15 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use iced::widget::text::Wrapping;
 use iced::widget::{Space, container, hover, row, stack, text, text_input};
-use iced::{Alignment, Background, Element, Length, Padding};
+use iced::{Alignment, Background, Color, Element, Length, Padding};
 
 use crate::app::tree::{DropZones, NodeKind, drop_zones};
 use crate::domain::request::HttpMethod;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{Rename, TreeDrag, rename_input_id};
+use crate::ui::components::click_outside::click_outside;
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align};
 use crate::ui::components::{button, field, tooltip};
@@ -30,15 +32,38 @@ const INDENT: f32 = DISCLOSURE + SPACE_XS;
 /// Room kept free at the right for the "…" button.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
 
-/// Width of the method column: the widest method label plus a gap, on the
-/// spacing grid, so "OPTIONS" never touches the name after it.
-pub static METHOD_COLUMN: LazyLock<f32> = LazyLock::new(|| {
+/// Gap between the method column and the name after it.
+pub const METHOD_GAP: f32 = SPACE_MD;
+
+/// Width of the method column alone: the widest method label, on the spacing
+/// grid. Labels are right-aligned inside it, so the gap to the name is
+/// [`METHOD_GAP`] for every method instead of growing as the label shortens
+/// (a "PUT" in a left-aligned column left a hole before the name).
+pub static METHOD_LABEL: LazyLock<f32> = LazyLock::new(|| {
     let widest = HttpMethod::all()
         .iter()
         .map(|m| Measured::new(m.as_str(), TEXT_CAPTION, Face::Mono).width())
         .fold(0.0, f32::max);
-    ((widest + SPACE_MD) / SPACE_XS).ceil() * SPACE_XS
+    (widest / SPACE_XS).ceil() * SPACE_XS
 });
+
+/// [`METHOD_LABEL`] plus [`METHOD_GAP`]: the row width the method takes
+/// before the name starts.
+pub static METHOD_COLUMN: LazyLock<f32> = LazyLock::new(|| *METHOD_LABEL + METHOD_GAP);
+
+/// The method of a row: right-aligned in [`METHOD_LABEL`], for the tree,
+/// the history list and the open-tabs menu. Callers put [`METHOD_GAP`]
+/// between this and the name.
+pub fn method_label<'a, M: 'a>(method: &str, size: f32, color: Color) -> Element<'a, M> {
+    text(method.to_owned())
+        .size(size)
+        .font(MONO)
+        .color(color)
+        .width(*METHOD_LABEL)
+        .align_x(Alignment::End)
+        .wrapping(Wrapping::None)
+        .into()
+}
 
 /// What the rows of one frame share.
 pub struct Context<'a> {
@@ -208,27 +233,26 @@ fn lead_width(row: &Row) -> f32 {
 }
 
 fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
-    let lead: Element<'static, Message> = match &line.row.kind {
-        RowKind::Request { method, .. } => text(method.as_str())
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(t.method_color(method.as_str()))
-            .width(*METHOD_COLUMN)
-            .into(),
+    let (lead, gap): (Element<'static, Message>, f32) = match &line.row.kind {
+        RowKind::Request { method, .. } => (
+            method_label(method.as_str(), TEXT_CAPTION, t.method_color(method.as_str())),
+            METHOD_GAP,
+        ),
         RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
             let chevron = if *expanded { icons::chevron_down() } else { icons::chevron_right() };
-            row![
+            let lead: Element<'static, Message> = row![
                 container(chevron.size(ICON_SM).color(t.text_muted))
                     .center_x(DISCLOSURE)
                     .center_y(DISCLOSURE),
                 Space::new().width(INDENT - DISCLOSURE),
             ]
-            .into()
+            .into();
+            (lead, 0.0)
         }
-        RowKind::Empty { .. } => Space::new().into(),
+        RowKind::Empty { .. } => (Space::new().into(), 0.0),
     };
     let label = line.label.view(line.fitted.as_deref(), t.text, t);
-    row![lead, label].align_y(Alignment::Center).into()
+    row![lead, label].spacing(gap).align_y(Alignment::Center).into()
 }
 
 /// The "…" menu button, after a Refresh button on collections imported
@@ -256,13 +280,16 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
 fn rename_row(cx: &Context<'_>, row: &Row) -> Element<'static, Message> {
     let t = cx.t;
     let indent = SPACE_MD + row.depth as f32 * INDENT;
-    let input = text_input("Name", &row.name)
-        .id(rename_input_id())
-        .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
-        .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
-        .size(TEXT_MD)
-        .padding([2.0, SPACE_XS + 2.0])
-        .style(move |_, status| field::field(t, status));
+    let input = click_outside(
+        text_input("Name", &row.name)
+            .id(rename_input_id())
+            .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
+            .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
+            .size(TEXT_MD)
+            .padding([2.0, SPACE_XS + 2.0])
+            .style(move |_, status| field::field(t, status)),
+        Message::Sidebar(SidebarMsg::RenameFinished),
+    );
     container(input)
         .padding(Padding {
             left: indent,
@@ -313,11 +340,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_method_column_leaves_a_gap_after_the_longest_method() {
+    fn the_method_column_fits_the_widest_method_and_is_one_gap_wide() {
+        let widest = HttpMethod::all()
+            .iter()
+            .map(|m| Measured::new(m.as_str(), TEXT_CAPTION, Face::Mono).width())
+            .fold(0.0, f32::max);
         for method in HttpMethod::all() {
             let label = Measured::new(method.as_str(), TEXT_CAPTION, Face::Mono).width();
-            assert!(*METHOD_COLUMN - label >= SPACE_MD, "{} leaves {:.1}px", method.as_str(), *METHOD_COLUMN - label);
+            assert!(*METHOD_LABEL >= label, "{} needs {:.1}px in {:.1}px", method.as_str(), label, *METHOD_LABEL);
         }
+        assert!(*METHOD_LABEL - widest <= SPACE_XS, "no dead space around the widest method");
+        assert_eq!(*METHOD_COLUMN, *METHOD_LABEL + METHOD_GAP, "lead width is column plus one gap");
         assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
     }
 }

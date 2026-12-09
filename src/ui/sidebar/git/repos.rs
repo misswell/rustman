@@ -82,7 +82,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         } else {
             let remove = icon_button(t, icons::close(), IconSize::Small)
                 .on_press_maybe(idle.then(|| Message::Git(GitMsg::RemoveRepo(repo.id.clone()))));
-            let actions = container(tooltip::tooltip(t, remove, "Remove from Rustman", None))
+            let actions = container(tooltip::tooltip(t, remove, "Remove from RustmanX", None))
                 .width(Length::Fill)
                 .height(ROW_HEIGHT)
                 .align_x(Alignment::End)

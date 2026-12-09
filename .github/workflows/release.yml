@@ -75,20 +75,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: "Rustman ${{ steps.ver.outputs.tag }}"
+          name: "RustmanX ${{ steps.ver.outputs.tag }}"
           body: |
-            **Rustman ${{ steps.ver.outputs.tag }}**
+            **RustmanX ${{ steps.ver.outputs.tag }}**
 
             Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
 
-            Download the installer for your platform below. The app will also auto-update if you already have it installed.
+            Download the installer for your platform below. RustmanX updates itself from these releases only, and shares Rustman's workspace directory, so both apps see the same collections.
           draft: ${{ inputs.draft || false }}
           prerelease: false
           generate_release_notes: true
 
-  # ── Rustman iced · Linux binary ───────────────────────────────────────────────
+  # ── RustmanX · Linux binary ──────────────────────────────────────────────────
   build-linux-iced:
-    name: Build · Rustman iced · Linux ${{ matrix.arch }}
+    name: Build · RustmanX · Linux ${{ matrix.arch }}
     needs: prepare
     permissions:
       contents: write
@@ -147,17 +147,20 @@ jobs:
         # bare binary has no icon anywhere in a Linux desktop: Wayland
         # compositors resolve a window's icon by matching its app id against an
         # installed .desktop file, and X11 launchers need one too. Users ran
-        # Rustman with the generic placeholder icon because the tarball had
+        # RustmanX with the generic placeholder icon because the tarball had
         # nothing to install.
         run: |
-          mkdir -p dist/rustman
-          cp target/release/rustman dist/rustman/
-          cp target/release/rustman-mcp dist/rustman/
-          cp public/icon.png dist/rustman/
-          cp packaging/linux/io.github.animeshchaudhri.rustman.desktop dist/rustman/
-          cp packaging/linux/install-desktop-entry.sh dist/rustman/
-          chmod +x dist/rustman/install-desktop-entry.sh dist/rustman/rustman dist/rustman/rustman-mcp
-          tar czf rustman-linux-${{ matrix.arch }}.tar.gz -C dist rustman
+          # The app binary is built as `rustman` (that is the Cargo target) and
+          # shipped as `rustmanx`: its own name is what keeps a side-by-side
+          # install, and its own self-update, away from Rustman's binary.
+          mkdir -p dist/rustmanx
+          cp target/release/rustman dist/rustmanx/rustmanx
+          cp target/release/rustman-mcp dist/rustmanx/
+          cp public/icon.png dist/rustmanx/
+          cp packaging/linux/io.github.misswell.rustmanx.desktop dist/rustmanx/
+          cp packaging/linux/install-desktop-entry.sh dist/rustmanx/
+          chmod +x dist/rustmanx/install-desktop-entry.sh dist/rustmanx/rustmanx dist/rustmanx/rustman-mcp
+          tar czf RustmanX-linux-${{ matrix.arch }}.tar.gz -C dist rustmanx
 
       - name: Package CLI
         # Arch before OS, so the in-app updater (which matches "linux-<arch>")
@@ -173,13 +176,13 @@ jobs:
           tag_name: ${{ needs.prepare.outputs.tag }}
           draft: ${{ inputs.draft || false }}
           files: |
-            rustman-linux-${{ matrix.arch }}.tar.gz
+            RustmanX-linux-${{ matrix.arch }}.tar.gz
             rustman-cli-${{ matrix.arch }}-linux.tar.gz
             rustman-mcp-${{ matrix.arch }}-linux.tar.gz
 
-  # ── Rustman iced · macOS universal binary ────────────────────────────────────
+  # ── RustmanX · macOS universal binary ────────────────────────────────────────
   build-macos-iced:
-    name: Build · Rustman iced · macOS universal
+    name: Build · RustmanX · macOS universal
     needs: prepare
     permissions:
       contents: write
@@ -240,31 +243,33 @@ jobs:
 
       - name: Package universal binary (for in-app self-update)
         run: |
-          cp rustman-universal rustman
-          tar czf Rustman-macos-universal.tar.gz rustman rustman-mcp
+          # The updater swaps the binary by name; on macOS that is
+          # `RustmanX.app/Contents/MacOS/rustmanx`.
+          cp rustman-universal rustmanx
+          tar czf RustmanX-macos-universal.tar.gz rustmanx rustman-mcp
 
       - name: Build .app bundle
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          mkdir -p Rustman.app/Contents/MacOS
-          mkdir -p Rustman.app/Contents/Resources
-          cp rustman-universal Rustman.app/Contents/MacOS/rustman
-          cp rustman-mcp Rustman.app/Contents/MacOS/rustman-mcp
+          mkdir -p RustmanX.app/Contents/MacOS
+          mkdir -p RustmanX.app/Contents/Resources
+          cp rustman-universal RustmanX.app/Contents/MacOS/rustmanx
+          cp rustman-mcp RustmanX.app/Contents/MacOS/rustman-mcp
 
-          cat > Rustman.app/Contents/Info.plist << EOF
+          cat > RustmanX.app/Contents/Info.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleExecutable</key>
-            <string>rustman</string>
+            <string>rustmanx</string>
             <key>CFBundleIdentifier</key>
-            <string>com.animeshchaudhri.rustman</string>
+            <string>io.github.misswell.rustmanx</string>
             <key>CFBundleName</key>
-            <string>Rustman</string>
+            <string>RustmanX</string>
             <key>CFBundleDisplayName</key>
-            <string>Rustman</string>
+            <string>RustmanX</string>
             <key>CFBundleVersion</key>
             <string>${VERSION}</string>
             <key>CFBundleShortVersionString</key>
@@ -291,21 +296,21 @@ jobs:
           sips -z 128  128  public/icon.png --out AppIcon.iconset/icon_128x128.png
           sips -z 256  256  public/icon.png --out AppIcon.iconset/icon_128x128@2x.png
           sips -z 256  256  public/icon.png --out AppIcon.iconset/icon_256x256.png
-          iconutil -c icns AppIcon.iconset -o Rustman.app/Contents/Resources/AppIcon.icns
+          iconutil -c icns AppIcon.iconset -o RustmanX.app/Contents/Resources/AppIcon.icns
 
       - name: Create DMG
         run: |
           brew install create-dmg
           create-dmg \
-            --volname "Rustman" \
-            --volicon "Rustman.app/Contents/Resources/AppIcon.icns" \
+            --volname "RustmanX" \
+            --volicon "RustmanX.app/Contents/Resources/AppIcon.icns" \
             --window-size 800 400 \
             --icon-size 120 \
-            --icon "Rustman.app" 200 185 \
+            --icon "RustmanX.app" 200 185 \
             --app-drop-link 600 185 \
-            --hide-extension "Rustman.app" \
-            "Rustman-macos-universal.dmg" \
-            "Rustman.app"
+            --hide-extension "RustmanX.app" \
+            "RustmanX-macos-universal.dmg" \
+            "RustmanX.app"
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -313,14 +318,14 @@ jobs:
           tag_name: ${{ needs.prepare.outputs.tag }}
           draft: ${{ inputs.draft || false }}
           files: |
-            Rustman-macos-universal.dmg
-            Rustman-macos-universal.tar.gz
+            RustmanX-macos-universal.dmg
+            RustmanX-macos-universal.tar.gz
             rustman-cli-universal-macos.tar.gz
             rustman-mcp-universal-macos.tar.gz
 
-  # ── Rustman iced · Windows ───────────────────────────────────────────────────
+  # ── RustmanX · Windows ───────────────────────────────────────────────────────
   build-windows-iced:
-    name: Build · Rustman iced · Windows ${{ matrix.arch }}
+    name: Build · RustmanX · Windows ${{ matrix.arch }}
     needs: prepare
     permissions:
       contents: write
@@ -360,7 +365,10 @@ jobs:
       - name: Package binary
         shell: pwsh
         run: |
-          Compress-Archive -Path target\release\rustman.exe,target\release\rustman-mcp.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
+          # Renamed in the archive, not in Cargo: the installed executable is
+          # `RustmanX.exe`, beside Rustman's `rustman.exe` if it is installed.
+          Copy-Item target\release\rustman.exe target\release\RustmanX.exe -Force
+          Compress-Archive -Path target\release\RustmanX.exe,target\release\rustman-mcp.exe -DestinationPath RustmanX-windows-${{ matrix.arch }}.zip
           Compress-Archive -Path target\release\rustman-cli.exe -DestinationPath rustman-cli-${{ matrix.arch }}-windows.zip
           Compress-Archive -Path target\release\rustman-mcp.exe -DestinationPath rustman-mcp-${{ matrix.arch }}-windows.zip
 
@@ -370,7 +378,7 @@ jobs:
           tag_name: ${{ needs.prepare.outputs.tag }}
           draft: ${{ inputs.draft || false }}
           files: |
-            rustman-windows-${{ matrix.arch }}.zip
+            RustmanX-windows-${{ matrix.arch }}.zip
             rustman-cli-${{ matrix.arch }}-windows.zip
             rustman-mcp-${{ matrix.arch }}-windows.zip
 

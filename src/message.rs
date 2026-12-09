@@ -290,6 +290,14 @@ pub enum RequestMsg {
         file: Option<(String, Result<Vec<u8>, String>)>,
     },
     ExportCurl,
+    /// The tab strip's context menu, for the tab it names: reopening it on
+    /// the same tab closes it.
+    TabMenuOpened(String),
+    TabMenuClosed,
+    /// Opens an unsaved copy of that tab beside it.
+    DuplicateTab(String),
+    /// That tab's request as a cURL command, straight to the clipboard.
+    CopyTabCurl(String),
     /// The cURL dialog's "keep {{variables}}" toggle.
     CurlKeepVariablesToggled,
     CloseCurlModal,

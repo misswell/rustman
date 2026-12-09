@@ -366,7 +366,7 @@ mod tests {
             crate::services::import::import_collection(postman).expect("valid Postman file");
         assert!(
             !outcome.warnings.is_empty(),
-            "PROPFIND has no Rustman method"
+            "PROPFIND has no RustmanX method"
         );
         let dir = TempDir::new("postman-warnings");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());

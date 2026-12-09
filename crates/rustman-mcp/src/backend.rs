@@ -90,12 +90,12 @@ pub async fn resolve(data_dir: &Path) -> Result<Backend, String> {
                 }
             }
             Err(format!(
-                "{reason} Rustman's MCP endpoint ({} ) isn't answering. Restart Rustman, or quit it to use the headless runtime.",
+                "{reason} The Rustman/RustmanX MCP endpoint ({} ) isn't answering. Restart the app, or quit it to use the headless runtime.",
                 endpoint.describe()
             ))
         }
         Err(error) => Err(format!(
-            "couldn't open Rustman's data in {}: {error}",
+            "couldn't open the Rustman/RustmanX data in {}: {error}",
             data_dir.display()
         )),
     }

@@ -23,10 +23,14 @@ use super::store::Store;
 mod bench;
 
 /// Where the app keeps its database, git repositories and log.
+/// The workspace directory: `rustman` under the platform data dir, the
+/// same one Rustman uses. Shared on purpose — both apps read and write one
+/// database, so a collection saved in either shows up in the other. The
+/// lock decides which one writes; see `crate::brand`.
 pub(crate) fn data_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("rustman")
+        .join(crate::brand::DATA_DIR)
 }
 
 pub(crate) fn init() -> (AppState, Task<Message>) {
@@ -395,7 +399,8 @@ mod tests {
 
         assert_eq!(first.storage_error, None);
         let error = second.storage_error.clone().unwrap_or_default();
-        assert!(error.contains("already open in another window"), "{error}");
+        assert!(error.contains("open in another window"), "{error}");
+        assert!(error.contains("Rustman or RustmanX"), "the banner names both apps: {error}");
         assert!(!second.store.as_ref().unwrap().writable());
         second.write(vec![rustman_core::store::Change::PutEnvironment(
             crate::test_support::environments()[0].clone(),

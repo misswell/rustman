@@ -30,6 +30,8 @@ pub(crate) use boot::data_dir;
 #[derive(Debug, Default)]
 pub struct Chrome {
     pub open_menu: Option<crate::message::MenuId>,
+    /// The tab strip's context menu, by tab id. One tab at a time.
+    pub tab_menu: Option<String>,
     pub maximized: bool,
     /// The window's logical size, once known.
     pub window: Option<iced::Size>,
@@ -414,8 +416,8 @@ impl AppState {
     }
 }
 
-/// Reverse-DNS application id, and the basename of the installed
-/// `.desktop` file (`packaging/linux/io.github.animeshchaudhri.rustman.desktop`).
+/// The id Linux hands the window, and the basename of the installed
+/// `.desktop` file (`packaging/linux/io.github.misswell.rustmanx.desktop`).
 ///
 /// On Wayland this is the *only* way a window gets an icon: the compositor
 /// ignores the pixel buffer set via `window::Settings::icon` (that is an X11 /
@@ -423,7 +425,8 @@ impl AppState {
 /// app id against a `.desktop` file. With this unset — it defaults to an empty
 /// string — Rustman showed the generic placeholder icon in the dock, task
 /// switcher and window list on every Wayland desktop (GNOME, KDE, Sway).
-pub const APP_ID: &str = "io.github.animeshchaudhri.rustman";
+#[cfg(target_os = "linux")]
+const APP_ID: &str = crate::brand::ID;
 
 /// The window's size on first open.
 pub const WINDOW_SIZE: Size = Size::new(1280.0, 800.0);
@@ -449,7 +452,7 @@ pub fn run() -> iced::Result {
         ..iced::window::Settings::default()
     };
     iced::application(boot::init, update::update, view)
-        .title("Rustman")
+        .title(crate::brand::NAME)
         .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
         .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
         .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())

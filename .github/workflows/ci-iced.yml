@@ -1,4 +1,4 @@
-name: CI — Rustman iced
+name: CI — RustmanX (iced)
 
 on:
   push:

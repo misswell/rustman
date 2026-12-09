@@ -2,7 +2,7 @@
 name = "rustman"
 version = "0.5.1"
 edition = "2024"
-description = "Rustman — pure-Rust native API testing tool built with iced"
+description = "RustmanX — pure-Rust native API testing tool built with iced; the fork of Rustman that shares its workspace"
 authors = ["animeshchaudhri"]
 
 [[bin]]

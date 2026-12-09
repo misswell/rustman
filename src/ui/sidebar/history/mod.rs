@@ -11,7 +11,7 @@ use crate::message::{Message, RequestMsg, SidebarMsg};
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
 use crate::ui::components::{hairline, scroll, tooltip};
 use crate::ui::icons;
-use crate::ui::sidebar::collections::METHOD_COLUMN;
+use crate::ui::sidebar::collections::{METHOD_GAP, method_label};
 use crate::ui::theme::{
     LINE_MD, LINE_SM, line,
     CONTROL_SM, HAIRLINE, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
@@ -80,11 +80,8 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
         url = url.push(part(host, t.text_muted));
     }
     let content = row![
-        text(entry.method.clone())
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(t.method_color(&entry.method))
-            .width(*METHOD_COLUMN),
+        method_label(&entry.method, TEXT_CAPTION, t.method_color(&entry.method)),
+        Space::new().width(METHOD_GAP),
         container(url).width(Length::Fill).clip(true),
         Space::new().width(SPACE_MD),
         text(entry.status.clone())

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=RustmanX
+GenericName=API Client
+Comment=Native API testing tool built with Rust and iced (reads the same workspace as Rustman)
+Exec=rustmanx %U
+TryExec=rustmanx
+Icon=io.github.misswell.rustmanx
+Terminal=false
+Categories=Development;
+Keywords=API;REST;HTTP;WebSocket;testing;client;curl;
+StartupNotify=true
+StartupWMClass=io.github.misswell.rustmanx

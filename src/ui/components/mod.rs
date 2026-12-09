@@ -3,6 +3,7 @@
 
 pub mod button;
 pub mod card;
+pub mod click_outside;
 pub mod field;
 pub mod hover_box;
 pub mod icon_button;

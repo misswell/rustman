@@ -2,6 +2,7 @@ use iced::widget::{Space, column, container, row, svg, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::app::AppState;
+use crate::brand;
 use crate::message::{AppMsg, Message, SettingsMsg};
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on};
@@ -11,8 +12,6 @@ use crate::ui::theme::{
 };
 
 const LOGO: &[u8] = include_bytes!("../../../public/rustman-logo.svg");
-const REPOSITORY: &str = "https://github.com/rust-man-org/rustman";
-const ISSUES: &str = "https://github.com/rust-man-org/rustman/issues";
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let link = |label: &'static str, url: String| {
@@ -22,7 +21,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         row![
             svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
             column![
-                text(format!("Rustman {}", env!("CARGO_PKG_VERSION"))).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+                text(format!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION")))
+                    .size(TEXT_LG)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
                 text("A native API client. Everything stays on this machine: no account, no telemetry.")
                     .size(TEXT_SM)
                     .color(t.on_raised.text_muted),
@@ -32,8 +34,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .spacing(SPACE_LG)
         .align_y(Alignment::Center),
         row![
-            link("Source on GitHub", REPOSITORY.to_owned()),
-            link("Report a bug", ISSUES.to_owned()),
+            link("Source on GitHub", brand::REPOSITORY_URL.to_owned()),
+            link("Report a bug", brand::ISSUES_URL.to_owned()),
             link("Open log folder", state.data_dir.to_string_lossy().into_owned()),
         ]
         .spacing(SPACE_MD),
@@ -76,7 +78,7 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
             super::setting_row(
                 t,
                 "Check on launch",
-                "Off means no network at all when Rustman starts.",
+                "Off means no network at all when RustmanX starts.",
                 super::switch(t, state.auto_check_updates, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled)),
             ),
         ],
@@ -116,4 +118,55 @@ fn creator<'a>(t: &'static Tokens) -> Element<'a, Message> {
         ..Default::default()
     })
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::{Id, Operation};
+    use iced::{Pixels, Rectangle};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    use super::*;
+    use crate::test_support::TempDir;
+
+    /// Every text drawn in one frame of the About page.
+    #[derive(Default)]
+    struct Texts(Vec<String>);
+
+    impl Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn text(&mut self, _id: Option<&Id>, _bounds: Rectangle, text: &str) {
+            self.0.push(text.to_owned());
+        }
+    }
+
+    /// The About card names this build, not the one it forked.
+    #[test]
+    fn the_about_card_names_this_build_and_links_this_fork() {
+        let dir = TempDir::new("about-name");
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut renderer =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
+                .expect("software renderer");
+        let mut ui = UserInterface::build(
+            view(&state, state.tokens()),
+            iced::Size::new(900.0, 700.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut texts = Texts::default();
+        ui.operate(&renderer, &mut texts);
+
+        let expected = format!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
+        assert!(texts.0.iter().any(|text| text == &expected), "{:?}", texts.0);
+        assert!(
+            !texts.0.iter().any(|text| text.starts_with("Rustman ")),
+            "the bare fork name never renders: {:?}",
+            texts.0
+        );
+    }
 }

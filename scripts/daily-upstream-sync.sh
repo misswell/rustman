@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Daily upstream sync + release for the local Rustman fork.
+# Daily upstream sync + release for the local RustmanX fork.
 #
 #   upstream (rust-man-org/rustman, master)  →  origin (misswell/rustman, master)
 #
@@ -244,17 +244,18 @@ ASSETS="$(gh release view "$TAG" --repo "$SLUG" --json assets --jq '.assets[].na
 
 MISSING=""
 for want in SHA256SUMS \
-            rustman-linux-x86_64.tar.gz \
-            rustman-linux-aarch64.tar.gz \
+            RustmanX-linux-x86_64.tar.gz \
+            RustmanX-linux-aarch64.tar.gz \
             rustman-cli-x86_64-linux.tar.gz \
             rustman-cli-aarch64-linux.tar.gz \
             rustman-mcp-x86_64-linux.tar.gz \
             rustman-mcp-aarch64-linux.tar.gz \
-            Rustman-macos-universal.dmg \
+            RustmanX-macos-universal.dmg \
+            RustmanX-macos-universal.tar.gz \
             rustman-cli-universal-macos.tar.gz \
             rustman-mcp-universal-macos.tar.gz \
-            rustman-windows-x86_64.zip \
-            rustman-windows-aarch64.zip \
+            RustmanX-windows-x86_64.zip \
+            RustmanX-windows-aarch64.zip \
             rustman-cli-x86_64-windows.zip \
             rustman-cli-aarch64-windows.zip \
             rustman-mcp-x86_64-windows.zip \
