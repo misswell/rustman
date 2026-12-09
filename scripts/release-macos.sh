@@ -143,9 +143,12 @@ relink_system_zlib() {
 verify_system_only() {
   local binary="$1"
   local deps
+  # A universal binary prints one `path (architecture ...):` header per slice
+  # before its dependencies, so only lines whose first field is an absolute
+  # path are dependencies.
   deps="$(/usr/bin/otool -L "$binary" \
-    | tail -n +2 | awk '{print $1}' \
-    | grep -v -E '^(/usr/lib/|/System/Library/|/usr/lib/dyld)' || true)"
+    | awk 'substr($0, 1, 1) == "\t" {print $1}' \
+    | grep -v -E '^(/usr/lib/|/System/Library/)' || true)"
   if [[ -n "$deps" ]]; then
     echo "error: $binary links libraries that only exist on the build machine:" >&2
     echo "$deps" >&2
