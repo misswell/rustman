@@ -19,12 +19,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 VERSION="${RUSTMAN_VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)}"
-SHORT_VERSION="${VERSION%%-*}"
 OUT="${RUSTMAN_MACOS_OUT:-$ROOT/dist/macos}"
-APP="$OUT/Rustman.app"
-ZIP="$OUT/Rustman-app-notarize.zip"
-DMG="$OUT/Rustman-macos-universal.dmg"
-TAR="$OUT/Rustman-macos-universal.tar.gz"
+APP="$OUT/RustmanX.app"
+ZIP="$OUT/RustmanX-app-notarize.zip"
+DMG="$OUT/RustmanX-macos-universal.dmg"
+TAR="$OUT/RustmanX-macos-universal.tar.gz"
 CLI_TAR="$OUT/rustman-cli-universal-macos.tar.gz"
 MCP_TAR="$OUT/rustman-mcp-universal-macos.tar.gz"
 SUMS="$OUT/SHA256SUMS-macos"
@@ -44,7 +43,7 @@ if [[ -z "$IDENTITY" ]]; then
   exit 1
 fi
 
-echo "==> Version: $VERSION ($SHORT_VERSION)"
+echo "==> Version: $VERSION"
 echo "==> Developer ID: $IDENTITY"
 
 # The release tag carries the full version (for example 0.5.0-fork.20261209),
@@ -122,7 +121,7 @@ mkdir -p "$OUT"
 lipo -create \
   target/aarch64-apple-darwin/release/rustman \
   target/x86_64-apple-darwin/release/rustman \
-  -output "$OUT/rustman"
+  -output "$OUT/rustmanx"
 lipo -create \
   target/aarch64-apple-darwin/release/rustman-cli \
   target/x86_64-apple-darwin/release/rustman-cli \
@@ -132,9 +131,11 @@ lipo -create \
   target/x86_64-apple-darwin/release/rustman-mcp \
   -output "$OUT/rustman-mcp"
 
-rm -rf "$APP"
+if [[ -e "$APP" ]]; then
+  rm -r "$APP"
+fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OUT/AppIcon.iconset"
-cp "$OUT/rustman" "$APP/Contents/MacOS/rustman"
+cp "$OUT/rustmanx" "$APP/Contents/MacOS/rustmanx"
 cp "$OUT/rustman-mcp" "$APP/Contents/MacOS/rustman-mcp"
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -143,17 +144,17 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>rustman</string>
+  <string>rustmanx</string>
   <key>CFBundleIdentifier</key>
-  <string>com.animeshchaudhri.rustman</string>
+  <string>io.github.misswell.rustmanx</string>
   <key>CFBundleName</key>
-  <string>Rustman</string>
+  <string>RustmanX</string>
   <key>CFBundleDisplayName</key>
-  <string>Rustman</string>
+  <string>RustmanX</string>
   <key>CFBundleVersion</key>
-  <string>$SHORT_VERSION</string>
+  <string>$VERSION</string>
   <key>CFBundleShortVersionString</key>
-  <string>$SHORT_VERSION</string>
+  <string>$VERSION</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleIconFile</key>
@@ -181,10 +182,10 @@ iconutil -c icns "$OUT/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns
 echo "==> Signing with Developer ID"
 for binary in \
   "$APP/Contents/MacOS/rustman-mcp" \
-  "$APP/Contents/MacOS/rustman" \
+  "$APP/Contents/MacOS/rustmanx" \
   "$OUT/rustman-cli" \
   "$OUT/rustman-mcp" \
-  "$OUT/rustman"; do
+  "$OUT/rustmanx"; do
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$binary"
 done
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
@@ -199,7 +200,7 @@ xcrun stapler validate "$APP"
 
 echo "==> Building and notarizing the DMG"
 rm -f "$DMG"
-hdiutil create -quiet -volname "Rustman $SHORT_VERSION" -srcfolder "$APP" \
+hdiutil create -quiet -volname "RustmanX $VERSION" -srcfolder "$APP" \
   -ov -format UDZO "$DMG"
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 submit "$DMG"
@@ -208,7 +209,7 @@ xcrun stapler validate "$DMG"
 
 echo "==> Packaging signed binaries for the updater"
 rm -f "$TAR" "$CLI_TAR" "$MCP_TAR"
-tar czf "$TAR" -C "$OUT" rustman rustman-mcp
+tar czf "$TAR" -C "$OUT" rustmanx rustman-mcp
 tar czf "$CLI_TAR" -C "$OUT" rustman-cli
 tar czf "$MCP_TAR" -C "$OUT" rustman-mcp
 
