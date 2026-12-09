@@ -6,7 +6,12 @@
 //! only otherwise does this process take the data-directory lock itself.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use rmcp::ServiceExt;
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
@@ -30,6 +35,7 @@ OPTIONS:
     --http                Serve Streamable HTTP instead of STDIO
     --host <ADDR>         Loopback HTTP bind address (default 127.0.0.1)
     --port <PORT>         HTTP port (default 7799)
+    --token <TOKEN>       Bearer token (default: the data directory's ipc.token)
     --print-config        Print an MCP client configuration and exit
     -h, --help            Print this help
     -V, --version         Print the version
@@ -59,6 +65,7 @@ struct Options {
     http: bool,
     host: String,
     port: u16,
+    token: Option<String>,
     print_config: bool,
     help: bool,
     version: bool,
@@ -102,6 +109,14 @@ fn parse_args() -> Result<Options, String> {
                 options.port = value
                     .parse()
                     .map_err(|_| format!("'{value}' is not a port number"))?;
+            }
+            "--token" => {
+                options.token = Some(
+                    args.next()
+                        .ok_or("--token needs a value")?
+                        .into_string()
+                        .map_err(|_| "--token must be valid UTF-8".to_owned())?,
+                );
             }
             "--print-config" => options.print_config = true,
             "-h" | "--help" => options.help = true,
@@ -206,7 +221,7 @@ async fn run(options: Options) -> Result<(), String> {
     };
     let server = RustmanServer::new(backend);
     if options.http {
-        return serve_http(server, &options).await;
+        return serve_http(server, &options, &dir).await;
     }
     let service = server
         .serve(rmcp::transport::stdio())
@@ -219,18 +234,31 @@ async fn run(options: Options) -> Result<(), String> {
     Ok(())
 }
 
-async fn serve_http(server: RustmanServer, options: &Options) -> Result<(), String> {
+async fn serve_http(
+    server: RustmanServer,
+    options: &Options,
+    dir: &std::path::Path,
+) -> Result<(), String> {
     if !is_loopback_host(&options.host) {
         return Err(format!(
             "Streamable HTTP only binds loopback addresses; '{}' would expose the workspace without authentication. Use an SSH tunnel or an authenticated reverse proxy.",
             options.host
         ));
     }
+    let token = match &options.token {
+        Some(token) => token.clone(),
+        None => rustman_ipc::load_or_create_token(dir).map_err(|error| {
+            format!(
+                "couldn't read the bearer token in {}: {error}",
+                dir.display()
+            )
+        })?,
+    };
+    if token.trim().is_empty() {
+        return Err("the HTTP bearer token is empty".to_owned());
+    }
     let cancel = CancellationToken::new();
-    let config = StreamableHttpServerConfig::default().with_cancellation_token(cancel.clone());
-    let service: StreamableHttpService<RustmanServer, LocalSessionManager> =
-        StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config);
-    let router = axum::Router::new().route_service("/mcp", service);
+    let router = http_router(server, token, cancel.clone());
     let listener = tokio::net::TcpListener::bind((options.host.as_str(), options.port))
         .await
         .map_err(|error| {
@@ -242,7 +270,10 @@ async fn serve_http(server: RustmanServer, options: &Options) -> Result<(), Stri
     let address = listener
         .local_addr()
         .map_err(|error| format!("couldn't read the bound address: {error}"))?;
-    eprintln!("rustman-mcp: Streamable HTTP on http://{address}/mcp");
+    eprintln!(
+        "rustman-mcp: Streamable HTTP on http://{address}/mcp (bearer token from {})",
+        rustman_ipc::token_path(dir).display()
+    );
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
@@ -250,6 +281,38 @@ async fn serve_http(server: RustmanServer, options: &Options) -> Result<(), Stri
         })
         .await
         .map_err(|error| format!("the HTTP server stopped: {error}"))
+}
+
+fn http_router(server: RustmanServer, token: String, cancel: CancellationToken) -> axum::Router {
+    let config = StreamableHttpServerConfig::default()
+        .with_cancellation_token(cancel)
+        .with_allowed_origins(["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"])
+        .enforce_origin_validation();
+    let service: StreamableHttpService<RustmanServer, LocalSessionManager> =
+        StreamableHttpService::new(move || Ok(server.clone()), Default::default(), config);
+    axum::Router::new()
+        .route_service("/mcp", service)
+        .layer(middleware::from_fn_with_state(
+            Arc::<str>::from(token),
+            require_bearer,
+        ))
+}
+
+async fn require_bearer(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
+    let authorized = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|value| rustman_ipc::constant_time_eq(value.trim(), &token));
+    if !authorized {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized: missing or invalid bearer token",
+        )
+            .into_response();
+    }
+    next.run(request).await
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -261,6 +324,14 @@ fn is_loopback_host(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use axum::body::Body;
+    use axum::http::Request as HttpRequest;
+    use tower::ServiceExt;
+
+    use rustman_mcp::{Backend, RustmanServer};
+    use rustman_service::{Service, ServiceSettings};
+
+    use super::http_router;
     use super::is_loopback_host;
 
     #[test]
@@ -270,5 +341,78 @@ mod tests {
         assert!(is_loopback_host("localhost"));
         assert!(!is_loopback_host("0.0.0.0"));
         assert!(!is_loopback_host("192.168.1.2"));
+    }
+
+    fn router() -> axum::Router {
+        let service = Service::in_memory(ServiceSettings::default()).unwrap();
+        http_router(
+            RustmanServer::new(Backend::Local(service)),
+            "test-token".to_owned(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+    }
+
+    #[tokio::test]
+    async fn http_requires_a_bearer_token() {
+        let response = router()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("http://localhost/mcp")
+                    .header("host", "localhost")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+
+        let response = router()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("http://localhost/mcp")
+                    .header("host", "localhost")
+                    .header("authorization", "Bearer wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn http_rejects_a_cross_origin_request() {
+        let response = router()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("http://localhost/mcp")
+                    .header("host", "localhost")
+                    .header("authorization", "Bearer test-token")
+                    .header("origin", "http://evil.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn http_allows_a_loopback_origin() {
+        let status = router()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("http://localhost/mcp")
+                    .header("host", "localhost")
+                    .header("authorization", "Bearer test-token")
+                    .header("origin", "http://localhost:6274")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status();
+        assert_ne!(status, axum::http::StatusCode::UNAUTHORIZED);
+        assert_ne!(status, axum::http::StatusCode::FORBIDDEN);
     }
 }

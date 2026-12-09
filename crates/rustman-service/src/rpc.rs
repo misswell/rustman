@@ -48,6 +48,7 @@ pub async fn dispatch(
         "requests.send" => send_request(service, params).await,
         "requests.send_raw" => send_raw(service, params).await,
         "requests.last_response" => last_response(service, params),
+        "requests.capture_response_value" => capture_response_value(service, params).await,
         "environments.list" => list_environments(service, params),
         "environments.get" => get_environment(service, params),
         "environments.create" => create_environment(service, params).await,
@@ -375,7 +376,8 @@ impl TryFrom<DraftParams> for RequestDraft {
             .transpose()?;
         let api_key_location = params
             .api_key_location
-            .map(|location| ApiKeyLocation::from_str(&location).unwrap_or(ApiKeyLocation::Header));
+            .map(|location| ApiKeyLocation::from_str(&location).map_err(ServiceError::Invalid))
+            .transpose()?;
         Ok(Self {
             name: params.name,
             method,
@@ -522,10 +524,14 @@ struct SendParams {
     record_history: bool,
     #[serde(default)]
     max_response_bytes: Option<usize>,
+    /// Full access only: return the body and values unmasked.
+    #[serde(default)]
+    include_secrets: bool,
 }
 
 async fn send_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: SendParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
     let outcome = service
         .send_request(
             &params.id,
@@ -534,28 +540,32 @@ async fn send_request(service: &Service, params: Value) -> Result<Value, Service
                 timeout: params.timeout_ms.map(Duration::from_millis),
                 body_limit: params.body_limit,
                 record_history: params.record_history,
+                persist_environment: true,
             },
             tokio_util::sync::CancellationToken::new(),
             Origin::Mcp,
         )
         .await?;
-    outcome_value(outcome, params.max_response_bytes)
+    outcome_value(outcome, params.max_response_bytes, params.include_secrets)
 }
 
 fn outcome_value(
     outcome: crate::service::SendOutcome,
     max_response_bytes: Option<usize>,
+    include_secrets: bool,
 ) -> Result<Value, ServiceError> {
     let cap = max_response_bytes
         .unwrap_or(DEFAULT_VIEW_BYTES)
         .clamp(1, MAX_VIEW_BYTES);
     let mut response = outcome.response;
+    let masking = crate::redact::response_for_output(&mut response, include_secrets);
     truncate_body(&mut response, cap);
     to_value(&json!({
         "request_id": outcome.request_id,
         "url": rustman_core::secrets::redact_url(&outcome.url),
-        "request": crate::redact::request_for_output(&outcome.request, false),
+        "request": crate::redact::request_for_output(&outcome.request, include_secrets),
         "response": response,
+        "response_redacted": masking,
         "tests": outcome.tests,
         "logs": outcome.logs,
         "script_error": outcome.script_error,
@@ -609,10 +619,13 @@ struct SendRawParams {
     body_limit: Option<usize>,
     #[serde(default)]
     max_response_bytes: Option<usize>,
+    #[serde(default)]
+    include_secrets: bool,
 }
 
 async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: SendRawParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
     let raw = RawRequest {
         method: HttpMethod::from_str(&params.method).map_err(ServiceError::Invalid)?,
         url: params.url,
@@ -637,9 +650,9 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
         api_key_location: params
             .api_key_location
             .as_deref()
-            .map_or(ApiKeyLocation::Header, |location| {
-                ApiKeyLocation::from_str(location).unwrap_or(ApiKeyLocation::Header)
-            }),
+            .map_or(Ok(ApiKeyLocation::Header), |location| {
+                ApiKeyLocation::from_str(location).map_err(ServiceError::Invalid)
+            })?,
     };
     let outcome = service
         .send_raw(
@@ -649,23 +662,136 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
                 timeout: params.timeout_ms.map(Duration::from_millis),
                 body_limit: params.body_limit,
                 record_history: false,
+                persist_environment: true,
             },
             tokio_util::sync::CancellationToken::new(),
             Origin::Mcp,
         )
         .await?;
-    outcome_value(outcome, params.max_response_bytes)
+    outcome_value(outcome, params.max_response_bytes, params.include_secrets)
 }
 
 fn last_response(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: IdParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
     match service.last_response(&params.id) {
         Some(mut response) => {
+            let masking = crate::redact::response_for_output(&mut response, params.include_secrets);
             truncate_body(&mut response, DEFAULT_VIEW_BYTES);
-            to_value(&json!({"response": response}))
+            to_value(&json!({"response": response, "response_redacted": masking}))
         }
         None => Ok(json!({"response": null})),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct CaptureResponseValueParams {
+    request_id: String,
+    /// `$.data.access_token`, `$["data"]["access-token"]` or
+    /// `$.items[0].id`.
+    json_path: String,
+    #[serde(default)]
+    environment_id: Option<String>,
+    variable_name: String,
+    /// Marks the variable as a credential in the response to the caller;
+    /// the value itself is never returned either way.
+    #[serde(default)]
+    secret: bool,
+}
+
+/// Extracts a value from the last response and stores it in an environment
+/// without returning it. This is how an AI captures a login token while
+/// Read Write permission still keeps response secrets out of its context.
+async fn capture_response_value(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CaptureResponseValueParams = from_params(params)?;
+    if params.variable_name.trim().is_empty() {
+        return Err(ServiceError::Invalid(
+            "a captured value needs a variable name".to_owned(),
+        ));
+    }
+    let response = service
+        .last_response(&params.request_id)
+        .ok_or(ServiceError::NotFound {
+            kind: "kept response",
+            id: params.request_id,
+        })?;
+    let body: Value = serde_json::from_str(&response.body).map_err(|error| {
+        ServiceError::Invalid(format!(
+            "the last response isn't JSON, so a JSON path can't be read: {error}"
+        ))
+    })?;
+    let value = json_path(&body, &params.json_path).ok_or_else(|| ServiceError::NotFound {
+        kind: "JSON path",
+        id: params.json_path.clone(),
+    })?;
+    let value = match value {
+        Value::String(text) => text.clone(),
+        other => serde_json::to_string(other).map_err(|error| {
+            ServiceError::Invalid(format!("couldn't encode the value: {error}"))
+        })?,
+    };
+    let environment_id = match params.environment_id {
+        Some(id) => id,
+        None => service
+            .active_environment()
+            .map(|environment| environment.id)
+            .ok_or_else(|| {
+                ServiceError::Invalid(
+                    "there is no environment to capture into; pass environment_id".to_owned(),
+                )
+            })?,
+    };
+    let environment = service
+        .set_environment_variable(&environment_id, &params.variable_name, &value, Origin::Mcp)
+        .await?;
+    to_value(&json!({
+        "captured": true,
+        "environment_id": environment.id,
+        "variable_name": params.variable_name,
+        "secret": params.secret,
+    }))
+}
+
+fn json_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut rest = path.trim();
+    rest = rest.strip_prefix('$').unwrap_or(rest);
+    let mut current = root;
+    while !rest.is_empty() {
+        if let Some(next) = rest.strip_prefix('.') {
+            let end = next.find(['.', '[']).unwrap_or(next.len());
+            let key = &next[..end];
+            if key.is_empty() {
+                return None;
+            }
+            current = current.get(key)?;
+            rest = &next[end..];
+        } else if rest.starts_with('[') {
+            let close = rest.find(']')?;
+            let token = rest[1..close].trim();
+            current = if let Some(inner) = token
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .or_else(|| {
+                    token
+                        .strip_prefix('\'')
+                        .and_then(|inner| inner.strip_suffix('\''))
+                }) {
+                current.get(inner)?
+            } else {
+                current.get(token.parse::<usize>().ok()?)?
+            };
+            rest = &rest[close + 1..];
+        } else {
+            let end = rest.find(['.', '[']).unwrap_or(rest.len());
+            let key = &rest[..end];
+            if key.is_empty() {
+                return None;
+            }
+            current = current.get(key)?;
+            rest = &rest[end..];
+        }
+    }
+    Some(current)
 }
 
 fn list_environments(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -788,10 +914,20 @@ struct HistoryListParams {
 
 async fn list_history(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: HistoryListParams = from_params(params)?;
-    let mut history = service.list_history(params.limit.unwrap_or(50)).await?;
-    for entry in &mut history {
-        entry.url = rustman_core::secrets::redact_url(&entry.url);
-    }
+    let history = service.list_history(params.limit.unwrap_or(50)).await?;
+    let history: Vec<Value> = history
+        .iter()
+        .map(|entry| {
+            json!({
+                "id": entry.id,
+                "timestamp": entry.timestamp,
+                "method": entry.method,
+                "url": rustman_core::secrets::redact_url(&entry.url),
+                "status": entry.status,
+                "duration_ms": entry.duration_ms,
+            })
+        })
+        .collect();
     to_value(&json!({
         "history": history
     }))
@@ -801,9 +937,17 @@ async fn history_detail(service: &Service, params: Value) -> Result<Value, Servi
     let params: IdParams = from_params(params)?;
     service.allow_secrets(params.include_secrets)?;
     let mut entry = service.history_detail(&params.id).await?;
+    let mut response_redacted = crate::redact::ResponseMasking::default();
     if !params.include_secrets {
         entry.request = crate::redact::request_for_output(&entry.request, false);
         entry.url = rustman_core::secrets::redact_url(&entry.url);
+        if let Some(response) = &mut entry.response {
+            let (shown, masking) = crate::redact::history_response_for_output(response, false);
+            response.headers = shown.headers;
+            response.body = shown.body;
+            response.is_binary = shown.is_binary;
+            response_redacted = masking;
+        }
     }
     if entry.request.body.len() > DEFAULT_VIEW_BYTES {
         let original = entry.request.body.len();
@@ -815,7 +959,17 @@ async fn history_detail(service: &Service, params: Value) -> Result<Value, Servi
                 bytes: u64::try_from(original).unwrap_or(u64::MAX),
             });
     }
-    to_value(&entry)
+    if let Some(response) = &mut entry.response
+        && response.body.len() > DEFAULT_VIEW_BYTES
+    {
+        truncate_text(&mut response.body, DEFAULT_VIEW_BYTES);
+        response.body_stored = true;
+    }
+    let mut value = to_value(&entry)?;
+    if let Some(map) = value.as_object_mut() {
+        map.insert("response_redacted".to_owned(), json!(response_redacted));
+    }
+    Ok(value)
 }
 
 #[derive(Debug, Deserialize)]
@@ -878,6 +1032,7 @@ fn run_options(
         concurrency: concurrency.unwrap_or(1),
         max_requests: max_requests.unwrap_or(1000),
         stop_on_error,
+        isolate_environment: false,
     }
 }
 
@@ -1028,7 +1183,7 @@ async fn run_test(service: &Service, params: Value) -> Result<Value, ServiceErro
             Origin::Mcp,
         )
         .await?;
-    outcome_value(outcome, None)
+    outcome_value(outcome, None, false)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1069,10 +1224,11 @@ fn run_report(service: &Service, params: Value) -> Result<Value, ServiceError> {
 fn run_cancel(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: RunIdParams = from_params(params)?;
     let state = service.cancel_run(&params.run_id)?;
+    let cancelled = matches!(state.status.as_str(), "running" | "cancelled");
     to_value(&json!({
         "run_id": state.id,
         "status": state.status,
-        "cancelled": true,
+        "cancelled": cancelled,
     }))
 }
 
@@ -1145,11 +1301,10 @@ struct ImportDocumentParams {
 
 async fn import_postman(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: ImportDocumentParams = from_params(params)?;
-    to_value(
-        &service
-            .import_postman(&params.body, params.collection_id.as_deref(), Origin::Mcp)
-            .await?,
-    )
+    let summary = service
+        .import_postman(&params.body, params.collection_id.as_deref(), Origin::Mcp)
+        .await?;
+    to_value(&summary)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1168,11 +1323,10 @@ fn export_postman(service: &Service, params: Value) -> Result<Value, ServiceErro
 
 async fn import_openapi(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: ImportDocumentParams = from_params(params)?;
-    to_value(
-        &service
-            .import_openapi(&params.body, params.collection_id.as_deref(), Origin::Mcp)
-            .await?,
-    )
+    let summary = service
+        .import_openapi(&params.body, params.collection_id.as_deref(), Origin::Mcp)
+        .await?;
+    to_value(&summary)
 }
 
 fn export_openapi(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1244,12 +1398,19 @@ struct AnalyzeParams {
     request_id: Option<String>,
     #[serde(default)]
     history_id: Option<String>,
+    #[serde(default)]
+    include_secrets: bool,
 }
 
 async fn analyze(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: AnalyzeParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
     service
-        .analyze_response(params.request_id.as_deref(), params.history_id.as_deref())
+        .analyze_response(
+            params.request_id.as_deref(),
+            params.history_id.as_deref(),
+            params.include_secrets,
+        )
         .await
 }
 
@@ -1262,6 +1423,8 @@ struct BenchmarkParams {
     environment_id: Option<String>,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    confirm: bool,
 }
 
 async fn benchmark(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1272,6 +1435,7 @@ async fn benchmark(service: &Service, params: Value) -> Result<Value, ServiceErr
             params.iterations.unwrap_or(5),
             params.environment_id.as_deref(),
             params.timeout_ms,
+            params.confirm,
         )
         .await
 }
@@ -1287,6 +1451,8 @@ struct LoadTestParams {
     timeout_ms: Option<u64>,
     #[serde(default)]
     environment_id: Option<String>,
+    #[serde(default)]
+    confirm: bool,
 }
 
 async fn load_test(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1298,6 +1464,7 @@ async fn load_test(service: &Service, params: Value) -> Result<Value, ServiceErr
             params.concurrency.unwrap_or(4),
             params.timeout_ms,
             params.environment_id.as_deref(),
+            params.confirm,
         )
         .await
 }

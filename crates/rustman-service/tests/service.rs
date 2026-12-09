@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
 
 use rustman_service::{
     Origin, PermissionMode, RequestDraft, RequestFilter, SendRequestOptions, Service,
@@ -413,4 +415,533 @@ async fn raw_requests_do_not_need_a_saved_row() {
     assert!(wire.starts_with("POST "), "{wire}");
     assert_eq!(outcome.response.status, 201);
     assert!(outcome.history_id.is_none(), "history is opt-in here");
+}
+
+#[tokio::test]
+async fn a_raw_request_uses_the_environment_it_names() {
+    let service = Service::in_memory(settings()).unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let target = service
+        .create_environment(
+            "dev",
+            [("base_url".to_owned(), url)].into_iter().collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let active = service
+        .create_environment(
+            "prod",
+            [("base_url".to_owned(), "http://127.0.0.1:9".to_owned())]
+                .into_iter()
+                .collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&active.id), Origin::Mcp)
+        .await
+        .unwrap();
+
+    let outcome = service
+        .send_raw(
+            rustman_service::RawRequest {
+                url: "{{base_url}}/raw".into(),
+                ..rustman_service::RawRequest::default()
+            },
+            SendRequestOptions {
+                environment_id: Some(target.id.clone()),
+                ..SendRequestOptions::default()
+            },
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.response.status, 200, "{:?}", outcome.response.error);
+    assert!(server.join().unwrap().starts_with("GET /raw"));
+}
+
+#[tokio::test]
+async fn response_secrets_stay_out_of_read_write_results() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Secrets", Origin::Mcp)
+        .await
+        .unwrap();
+    let body = r#"{"access_token":"real-token","user":{"refresh_token":"refresh-secret","id":1}}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: sid=secret\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (url, server) = serve_once(response.into_bytes());
+    let mut draft = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+
+    let shown = rustman_service::rpc::dispatch(
+        &service,
+        "requests.send",
+        serde_json::json!({"id": request.id}),
+    )
+    .await
+    .unwrap();
+    let body = shown["response"]["body"].as_str().unwrap();
+    assert!(
+        !body.contains("real-token") && !body.contains("refresh-secret"),
+        "{body}"
+    );
+    assert_eq!(shown["response"]["headers"]["set-cookie"], "***");
+    assert_eq!(shown["response_redacted"]["secrets_masked"], true);
+    assert!(server.join().unwrap().starts_with("GET "));
+
+    let hidden = rustman_service::rpc::dispatch(
+        &service,
+        "requests.last_response",
+        serde_json::json!({"id": request.id}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !hidden["response"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("real-token")
+    );
+
+    service.set_settings(ServiceSettings {
+        permission: PermissionMode::FullAccess,
+        ..settings()
+    });
+    let raw = rustman_service::rpc::dispatch(
+        &service,
+        "requests.last_response",
+        serde_json::json!({"id": request.id, "include_secrets": true}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        raw["response"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("real-token")
+    );
+}
+
+#[tokio::test]
+async fn plain_text_responses_need_full_access() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Text", Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) = serve_once(
+        &b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 12\r\nConnection: close\r\n\r\nplain-secret"[..],
+    );
+    let draft = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let shown = rustman_service::rpc::dispatch(
+        &service,
+        "requests.send",
+        serde_json::json!({"id": request.id}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(shown["response"]["body"], "");
+    assert_eq!(shown["response_redacted"]["body_redacted"], true);
+    assert!(server.join().unwrap().starts_with("GET "));
+}
+
+#[tokio::test]
+async fn a_response_value_can_be_captured_without_returning_it() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Capture", Origin::Mcp)
+        .await
+        .unwrap();
+    let captured_value = "captured-token-value";
+    let body = format!(r#"{{"data":{{"access_token":"{captured_value}"}}}}"#);
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (url, server) = serve_once(response.into_bytes());
+    let draft = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let environment = service
+        .create_environment("dev", std::collections::HashMap::new(), Origin::Mcp)
+        .await
+        .unwrap();
+    service
+        .send_request(
+            &request.id,
+            SendRequestOptions::recording(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    server.join().unwrap();
+
+    let captured = rustman_service::rpc::dispatch(
+        &service,
+        "requests.capture_response_value",
+        serde_json::json!({
+            "request_id": request.id,
+            "json_path": "$.data.access_token",
+            "environment_id": environment.id,
+            "variable_name": "access_token",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(captured["captured"], true);
+    assert!(!captured.to_string().contains("captured-token-value"));
+    assert_eq!(
+        service.get_environment(&environment.id).unwrap().variables["access_token"],
+        "captured-token-value"
+    );
+}
+
+#[tokio::test]
+async fn history_keeps_response_snapshots_for_diffing() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("History", Origin::Mcp)
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    let mut request_ids = Vec::new();
+    for body in ["{\"v\":1}", "{\"v\":2}"] {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (url, server) = serve_once(response.into_bytes());
+        let mut draft = RequestDraft {
+            url: Some(url),
+            ..RequestDraft::default()
+        };
+        draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+        let request = service
+            .create_request(&collection.id, None, &draft, Origin::Mcp)
+            .await
+            .unwrap();
+        request_ids.push(request.id.clone());
+        let outcome = service
+            .send_request(
+                &request.id,
+                SendRequestOptions::recording(),
+                CancellationToken::new(),
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        ids.push(outcome.history_id.unwrap());
+        server.join().unwrap();
+    }
+    let compared = rustman_service::rpc::dispatch(
+        &service,
+        "history.compare",
+        serde_json::json!({"left": ids[0], "right": ids[1]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(compared["body_equal"], false);
+    assert_eq!(compared["left"]["body_available"], true);
+    assert_eq!(compared["right"]["body_available"], true);
+
+    let saved = service.get_request(&request_ids[0]).unwrap();
+    let legacy = rustman_core::domain::history::HistoryEntry::new(saved, 200, 1);
+    let legacy_id = legacy.id.clone();
+    let thread = service.store_thread();
+    thread
+        .run_blocking(move |store| rustman_core::store::HistoryStore::append_history(store, legacy))
+        .unwrap();
+    let missing = rustman_service::rpc::dispatch(
+        &service,
+        "history.compare",
+        serde_json::json!({"left": legacy_id, "right": format!("last:{}", request_ids[1])}),
+    )
+    .await
+    .unwrap();
+    assert!(missing["body_equal"].is_null());
+}
+
+#[tokio::test]
+async fn generated_tests_are_valid_scripts() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Generated", Origin::Mcp)
+        .await
+        .unwrap();
+    let body = r#"{"id":7,"data":{"access_token":"x"}}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (url, server) = serve_once(response.into_bytes());
+    let mut draft = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    service
+        .send_request(
+            &request.id,
+            SendRequestOptions::recording(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    server.join().unwrap();
+
+    let generated = rustman_service::rpc::dispatch(
+        &service,
+        "diagnostics.generate_tests",
+        serde_json::json!({"id": request.id}),
+    )
+    .await
+    .unwrap();
+    let script = generated["test_script"].as_str().unwrap();
+    assert!(script.contains("response.status == 200"), "{script}");
+    assert!(script.contains("response.json().id != null"), "{script}");
+    assert!(
+        !script.contains("undefined") && !script.contains("assert("),
+        "{script}"
+    );
+    assert_eq!(generated["validation"]["error"], serde_json::Value::Null);
+    assert_eq!(generated["validation"]["failed"], 0, "{generated}");
+}
+
+#[tokio::test]
+async fn collection_runs_are_serial_and_report_their_status() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Serial", Origin::Mcp)
+        .await
+        .unwrap();
+    let env = service
+        .create_environment(
+            "dev",
+            [("token".to_owned(), "initial".to_owned())]
+                .into_iter()
+                .collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&env.id), Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) = serve_many(2, 200);
+    let mut first = RequestDraft {
+        url: Some(url.clone()),
+        pre_request_script: Some("set_env(\"token\", \"from-a\")".into()),
+        ..RequestDraft::default()
+    };
+    first.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let first = service
+        .create_request(&collection.id, None, &first, Origin::Mcp)
+        .await
+        .unwrap();
+    let mut second = RequestDraft {
+        url: Some(url),
+        headers: Some(vec![rustman_core::domain::request::KeyValue {
+            id: "h".into(),
+            key: "X-Token".into(),
+            value: "{{token}}".into(),
+            enabled: true,
+        }]),
+        ..RequestDraft::default()
+    };
+    second.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let second = service
+        .create_request(&collection.id, None, &second, Origin::Mcp)
+        .await
+        .unwrap();
+    let run = service
+        .start_run(
+            "collection",
+            vec![first.id.clone(), second.id.clone()],
+            rustman_service::RunOptions {
+                concurrency: 8,
+                ..rustman_service::RunOptions::default()
+            },
+        )
+        .unwrap();
+    let state = wait_run(&service, &run).await;
+    assert_eq!(state.status, "completed", "{state:?}");
+    assert_eq!(state.concurrency, 1);
+    assert_eq!(
+        state
+            .results
+            .iter()
+            .map(|result| result.sequence)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let wires = server.join().unwrap();
+    assert!(
+        wires[1].to_ascii_lowercase().contains("x-token: from-a"),
+        "the second request saw the first request's env write: {wires:?}"
+    );
+
+    let cancelled =
+        rustman_service::rpc::dispatch(&service, "runs.cancel", serde_json::json!({"run_id": run}))
+            .await
+            .unwrap();
+    assert_eq!(cancelled["status"], "completed");
+    assert_eq!(cancelled["cancelled"], false);
+}
+
+#[tokio::test]
+async fn stop_on_error_has_its_own_status() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Stop", Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) = serve_many(1, 200);
+    let mut failing = RequestDraft {
+        url: Some(url.clone()),
+        test_script: Some("test(\"always fails\", false)".into()),
+        ..RequestDraft::default()
+    };
+    failing.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let failing = service
+        .create_request(&collection.id, None, &failing, Origin::Mcp)
+        .await
+        .unwrap();
+    let mut second = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    second.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let second = service
+        .create_request(&collection.id, None, &second, Origin::Mcp)
+        .await
+        .unwrap();
+    let run = service
+        .start_run(
+            "collection",
+            vec![failing.id, second.id],
+            rustman_service::RunOptions {
+                stop_on_error: true,
+                ..rustman_service::RunOptions::default()
+            },
+        )
+        .unwrap();
+    let state = wait_run(&service, &run).await;
+    assert_eq!(state.status, "stopped_on_error", "{state:?}");
+    assert_eq!(state.completed, 1);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn load_tests_need_full_access_and_confirmation() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Load", Origin::Mcp)
+        .await
+        .unwrap();
+    let draft = RequestDraft {
+        url: Some("http://127.0.0.1:9/never".into()),
+        ..RequestDraft::default()
+    };
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let denied = rustman_service::rpc::dispatch(
+        &service,
+        "diagnostics.load_test",
+        serde_json::json!({"id": request.id, "confirm": true}),
+    )
+    .await
+    .expect_err("read_write may not start a load test");
+    assert_eq!(denied.code(), "permission_denied");
+
+    service.set_settings(ServiceSettings {
+        permission: PermissionMode::FullAccess,
+        ..settings()
+    });
+    let unconfirmed = rustman_service::rpc::dispatch(
+        &service,
+        "diagnostics.load_test",
+        serde_json::json!({"id": request.id}),
+    )
+    .await
+    .expect_err("a load test needs confirm");
+    assert_eq!(unconfirmed.code(), "confirmation_required");
+}
+
+async fn wait_run(service: &Service, run_id: &str) -> rustman_service::RunState {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let state = service.run_state(run_id).unwrap();
+        if state.status != "running" {
+            return state;
+        }
+        assert!(Instant::now() < deadline, "run did not finish: {state:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn serve_many(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut wires = Vec::new();
+        for _ in 0..count {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buf).unwrap();
+                assert!(read > 0, "client closed before sending the request");
+                raw.extend_from_slice(&buf[..read]);
+                if raw.windows(4).any(|window| window == b"\r\n\r\n") && raw.len() < 65536 {
+                    break;
+                }
+            }
+            let body = b"{\"ok\":true}";
+            let head = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+            wires.push(String::from_utf8_lossy(&raw).into_owned());
+        }
+        wires
+    });
+    (url, server)
 }

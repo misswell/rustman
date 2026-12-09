@@ -26,7 +26,7 @@ GitHub Actions signing path has been explicitly approved.
 Run the script from the repository root:
 
 ```bash
-RUSTMAN_VERSION=0.5.0 ./scripts/release-macos.sh
+RUSTMAN_VERSION=0.5.1-fork.20261209 ./scripts/release-macos.sh
 ```
 
 It builds universal arm64/x86_64 binaries, creates `Rustman.app`, signs every

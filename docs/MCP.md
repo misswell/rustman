@@ -90,11 +90,12 @@ task.
 
 1. choose the active environment or the explicitly named one;
 2. run the global and request pre-request scripts;
-3. persist script-mutated environment values;
+3. persist script-mutated environment values (concurrent `run_requests` use
+   isolated copies instead of writing a shared whole-object snapshot);
 4. resolve `{{variables}}` and check the network policy;
 5. execute through `Runner` and `ReqwestTransport`;
 6. run the global and request test scripts, including when the transfer failed;
-7. append a history entry when requested;
+7. append a history entry when requested, with a bounded response snapshot;
 8. keep the response for `get_last_response`.
 
 The GUI, MCP, CLI and IPC all use this pipeline. A GUI send passes its draft and
@@ -102,6 +103,11 @@ active environment to `Service::send_draft`; the reducer keeps only loading,
 tab generations and presentation. Test parity is covered by service tests whose
 local HTTP server asserts wire bytes and whose scripts assert the same results
 the GUI displays.
+
+Runs report results in original request order via `sequence` and use distinct
+terminal states: `completed`, `failed`, `cancelled` and `stopped_on_error`.
+`cancel_run` leaves a finished run's state alone. Collection and Group runs are
+serial; concurrency is accepted only by `run_requests`.
 
 ## 5. Process model
 
@@ -188,11 +194,11 @@ connection counts.
 
 ### 7.1 Tools
 
-There are 53 tools, all discoverable through `tools/list`:
+There are 54 tools, all discoverable through `tools/list`:
 
 - requests: `list_requests`, `get_request`, `create_request`, `update_request`,
   `delete_request`, `duplicate_request`, `search_requests`, `send_request`,
-  `send_raw_request`, `get_last_response`;
+  `send_raw_request`, `get_last_response`, `capture_response_value`;
 - collections and folders: `list_collections`, `get_collection`,
   `create_collection`, `update_collection`, `delete_collection`, `list_groups`,
   `create_group`, `update_group`, `delete_group`, `move_request`;
@@ -248,8 +254,11 @@ relevant Rustman tools and the redaction boundary.
 - Default: STDIO. The process writes protocol frames to stdout and all logging
   to stderr.
 - `--http`: rmcp Streamable HTTP at `/mcp`. It binds loopback only; a non-loopback
-  `--host` is refused rather than exposing an unauthenticated workspace. Remote
-  use must go through a tunnel or an authenticated reverse proxy.
+  `--host` is refused. Every request needs `Authorization: Bearer <token>`; the
+  token comes from `--token` or the data directory's owner-only `ipc.token`.
+  `Host` and `Origin` are validated, and only `http://localhost:*`,
+  `http://127.0.0.1:*` and `http://[::1]:*` origins are accepted. Remote use
+  still belongs behind a tunnel or an authenticated reverse proxy.
 - `--print-config`: prints a client configuration containing the `rustman-mcp`
   path and, when supplied, `--data-dir`.
 
@@ -267,21 +276,28 @@ over IPC, so it cannot become another writer.
 |---|---|
 | `read_only` | reads only; no writes, sends or runs |
 | `read_write` | reads, writes, sends and runs; deletes require `confirm: true`; secrets remain masked |
-| `full_access` | everything, including confirmed deletes and explicit `include_secrets: true` reads |
+| `full_access` | everything, including confirmed deletes, explicit `include_secrets: true` reads, and confirmed benchmarks/load tests |
 
 Every secret-bearing read path checks `include_secrets` through
 `Service::allow_secrets`, including collection trees, request lists, search,
 environment lists/details, history detail, exports and environment comparison.
 Write methods return redacted objects so a created or updated credential is not
-echoed back.
+echoed back. `capture_response_value` extracts a JSON path into an environment
+and never returns the value, so a login token can be automated without giving
+the model raw credentials.
 
 ### 8.2 Redaction
 
 `rustman-service::redact` masks bearer tokens, Basic passwords, API-key values,
 JWT secrets, cookie values, credential headers and credential query parameters.
-URL userinfo and credential query values are redacted. Environment variables
-whose names look like credentials are masked. Placeholders such as
-`{{API_TOKEN}}` are preserved so an agent can still understand the template.
+It recurses through JSON bodies, GraphQL variables and form fields, and masks
+credential literals in pre-request and test scripts. Response JSON is masked by
+field name and credential-looking response headers are masked too. Any
+non-JSON response body is withheld from a non-full-access caller because there
+is no safe way to identify credentials inside arbitrary text. URL userinfo and
+credential query values are redacted. Environment variables whose names look
+like credentials are masked. Placeholders such as `{{API_TOKEN}}` are preserved
+so an agent can still understand the template.
 
 Default output omits secrets; `full_access` plus `include_secrets: true` is
 required to reveal them. cURL, Postman and OpenAPI exports default to the same
@@ -293,16 +309,22 @@ redacted view.
   to the configured default.
 - Decoded body cap: 10 MB in the transport; MCP views default to 256 KiB and cap
   explicit views at 10 MB.
-- Batch runs: at most 1000 requests and 32 concurrent requests.
-- Load tests: at most 1000 requests and 32 concurrent requests.
+- Batch runs: at most 1000 requests. Collection and Group runs are strictly
+  serial; only `run_requests` may use up to 32 concurrent requests, each with
+  an isolated environment copy.
+- Load tests: at most 1000 requests and 32 concurrent requests, with
+  `full_access` and `confirm: true`.
 - Benchmarks: at most 100 iterations.
 - Response previews and JSON summaries are bounded and cut on UTF-8 boundaries.
 - Cloud metadata endpoints are denied before the first request and on every
   redirect, including hostnames resolved to metadata addresses and IPv4-mapped
   IPv6 addresses.
 - `NetworkPolicy` can restrict private or public targets and has an explicit
-  denied-host list. Loopback and private targets are allowed by default because
-  Rustman is a local API client.
+  denied-host list. The same policy object travels with `SendOptions`, so
+  redirects are re-checked against the deny list and private/public switches
+  instead of only the metadata list. Loopback and private targets are allowed
+  by default because Rustman is a local API client; Settings → MCP exposes the
+  switches and the denied-host list.
 - Protocol schemes other than HTTP and HTTPS are refused.
 
 ### 8.4 Logging
@@ -319,6 +341,7 @@ Settings → MCP contains:
 - enable/disable the local MCP endpoint;
 - Read only / Read write / Full access;
 - Streamable HTTP enable and port;
+- private/public network access and the denied-host list;
 - runtime status and served-call count;
 - connected clients and per-client connection counts;
 - recent call method log;
@@ -326,7 +349,7 @@ Settings → MCP contains:
 
 MCP settings are stored in `AppSession` with serde defaults. Existing sessions
 and golden files remain readable; omitted fields mean MCP enabled, read-write
-permission and port 7799.
+permission, private/public access allowed and port 7799.
 
 The service settings are synchronized when global scripts, timeout, TLS or
 permission changes, so MCP calls observe the same live behavior as the GUI.
@@ -377,10 +400,16 @@ Automated suites cover:
 - open-owned and shared-store-thread behavior, plus refusal of a second writer
   process;
 - IPC round trip, wrong token, wrong protocol, oversized frame and closed peer;
-- 53-tool discovery, representative tool calls, resources, prompts and
+- 54-tool discovery, representative tool calls, resources, prompts and
   structured errors via an in-memory rmcp client;
-- secret checks on every read path, write-return redaction, metadata blocking
-  and permission modes;
+- secret checks on every read path, JSON/body/script/response redaction,
+  metadata blocking and permission modes;
+- response capture into an environment without returning the value;
+- history response snapshots and `body_equal: null` for legacy entries;
+- generated test scripts actually executed by `rustman-script`;
+- serial Collection/Group runs, ordered run results, terminal statuses and
+  load-test confirmation;
+- Streamable HTTP bearer authentication and Origin rejection;
 - cURL/Postman/OpenAPI round trips, schema check, response comparison,
   benchmark and bounded load test;
 - session golden compatibility with the new MCP fields;
@@ -394,8 +423,9 @@ cargo test --workspace --all-targets --no-default-features
 cargo clippy -p rustman-service -p rustman-ipc -p rustman-mcp -p rustman-cli --all-targets -- -D warnings
 ```
 
-The golden suite must pass untouched. MCP adds no on-disk format; new session
-fields are defaulted and omitted when equal to their defaults.
+The golden suite must pass untouched. This change adds a `response_json` column
+to history through a schema migration; the pre-migration `db_schema` and
+`db_rows` goldens were preserved under `tests/fixtures/golden/legacy/`.
 
 ## 12. Verification record (2026-12-09)
 
@@ -416,7 +446,7 @@ Automated evidence:
 
 | Acceptance item | Evidence |
 |---|---|
-| Tools and schemas | `all_tools_are_discoverable_with_schemas` checks all 53 names, input schemas, boolean `confirm` fields and destructive required lists |
+| Tools and schemas | `all_tools_are_discoverable_with_schemas` checks all 54 names, input schemas, boolean `confirm` fields and destructive required lists |
 | Resources and prompts | `resources_and_prompts_are_advertised` reads resources and gets a prompt |
 | GUI/MCP one workspace | `the_gui_and_mcp_share_one_writer_and_one_workspace` creates from each side and reads from the other |
 | GUI open: no second writer | `a_second_writer_is_refused` and the shared-writer test both refuse another owner |
@@ -425,8 +455,14 @@ Automated evidence:
 | cURL | `curl_round_trips_through_a_saved_request` |
 | Timeout | `a_request_times_out_at_the_configured_limit` sends to a non-answering local listener and checks the 1-second timeout result |
 | Cancellation | `cancellation_stops_the_request` and `a_run_can_be_cancelled` |
-| Secrets | `secret_flags_are_checked_on_every_rpc_read_path` and `diagnostics_compare_and_validate_without_leaking_secrets` |
-| Metadata and network controls | policy unit tests cover metadata IPs, host names, redirects and private/public switches |
+| Secrets | `secret_flags_are_checked_on_every_rpc_read_path`, `response_secrets_stay_out_of_read_write_results`, `plain_text_responses_need_full_access`, `json_bodies_and_variables_are_masked_recursively` and `capture_response_value` |
+| Environment selection | `a_raw_request_uses_the_environment_it_names` proves `send_raw_request` honors `environment_id` |
+| Metadata and network controls | policy and service tests cover metadata IPs, host names, redirects under denied/private rules and private/public switches |
+| Run semantics | `collection_runs_are_serial_and_report_their_status`, `stop_on_error_has_its_own_status` and the completed-run cancel assertion |
+| History diff | `history_keeps_response_snapshots_for_diffing` checks differing snapshots and `body_equal: null` when a side has no snapshot |
+| Generated tests | `generated_tests_are_valid_scripts` checks engine-valid syntax and a real zero-failure run |
+| Load-test permission | `load_tests_need_full_access_and_confirmation` |
+| HTTP security | `http_requires_a_bearer_token`, `http_rejects_a_cross_origin_request` and `http_allows_a_loopback_origin` |
 | macOS build and distribution | local universal build, Developer ID signature, notarization and stapling; release `v0.5.0-fork.20261209` |
 | Linux and Windows builds | GitHub Actions release run 48120781351: Linux x86_64/aarch64 and Windows x86_64/aarch64 passed |
 

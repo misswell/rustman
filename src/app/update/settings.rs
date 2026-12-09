@@ -61,6 +61,18 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.mcp_http_port_text = port;
             crate::app::ipc::sync_http(state);
         }
+        SettingsMsg::McpAllowPrivateToggled(allowed) => {
+            state.mcp_allow_private = allowed;
+            crate::app::ipc::sync_service_settings(state);
+        }
+        SettingsMsg::McpAllowPublicToggled(allowed) => {
+            state.mcp_allow_public = allowed;
+            crate::app::ipc::sync_service_settings(state);
+        }
+        SettingsMsg::McpDeniedHostsChanged(hosts) => {
+            state.mcp_denied_hosts_text = hosts;
+            crate::app::ipc::sync_service_settings(state);
+        }
         SettingsMsg::McpCopyConfig => {
             return iced::clipboard::write::<Message>(crate::app::ipc::client_config(state));
         }

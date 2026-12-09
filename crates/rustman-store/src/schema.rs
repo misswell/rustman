@@ -15,6 +15,7 @@ const MIGRATIONS: &[Migration] = &[
     request_placement,
     history_by_time,
     collection_source,
+    history_response,
 ];
 
 /// Opens (creating if needed) `rustman.db` in `data_dir` and brings its
@@ -129,6 +130,12 @@ fn history_by_time(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 /// Where a collection was imported from, as JSON; `NULL` for the rest.
 fn collection_source(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     add_column(tx, "collections", "source", "TEXT")
+}
+
+/// The response snapshot history keeps for diffing. `NULL` on older rows
+/// means the response wasn't recorded, not that it was empty.
+fn history_response(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    add_column(tx, "history", "response_json", "TEXT")
 }
 
 /// Adds a column unless it is already there, which it is in databases that

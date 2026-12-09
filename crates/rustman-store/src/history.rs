@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::history::{HistoryEntry, HistorySummary, OmittedPart};
+use rustman_core::domain::history::{HistoryEntry, HistoryResponse, HistorySummary, OmittedPart};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DbError, atomically};
@@ -11,7 +11,8 @@ use crate::rows::{decode, readable};
 /// History keeps this many entries, newest first.
 pub(crate) const KEEP: i64 = 100;
 
-const ENTRY_COLUMNS: &str = "id, timestamp, method, url, status, duration, request_json";
+const ENTRY_COLUMNS: &str =
+    "id, timestamp, method, url, status, duration, request_json, response_json";
 
 /// The newest entries, at most `limit`. Unreadable rows are skipped.
 pub(crate) fn recent(conn: &Connection, limit: i64) -> Result<Vec<HistoryEntry>, DbError> {
@@ -71,8 +72,16 @@ fn entry_row(r: &Row<'_>) -> rusqlite::Result<Option<HistoryEntry>> {
         status: r.get(4)?,
         duration_ms: r.get(5)?,
         request,
+        response: response(r.get_ref(7).ok().and_then(|value| value.as_str().ok())),
         omitted: omissions(json),
     }))
+}
+
+/// The response snapshot, when this row has a readable one. A snapshot that
+/// doesn't parse is treated as absent rather than making the whole entry
+/// unreadable.
+fn response(json: Option<&str>) -> Option<HistoryResponse> {
+    serde_json::from_str(json?).ok()
 }
 
 /// A history request as stored: the request, plus what was left out of it.
@@ -113,10 +122,16 @@ pub(crate) fn add(
         request: &entry.request,
         history_omitted: &entry.omitted,
     })?;
+    let response = entry
+        .response
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
     atomically(conn, || {
         conn.execute(
-            "INSERT OR REPLACE INTO history (id,timestamp,method,url,status,duration,request_json) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT OR REPLACE INTO history \
+             (id,timestamp,method,url,status,duration,request_json,response_json) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 entry.id,
                 entry.timestamp,
@@ -124,7 +139,8 @@ pub(crate) fn add(
                 entry.url,
                 entry.status,
                 entry.duration_ms,
-                request
+                request,
+                response
             ],
         )?;
         conn.execute(

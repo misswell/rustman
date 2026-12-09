@@ -3,6 +3,7 @@
 use std::net::IpAddr;
 
 use reqwest::Url;
+use rustman_core::run::UrlGuard;
 
 use crate::error::ServiceError;
 use crate::settings::{NetworkPolicy, PermissionMode};
@@ -58,6 +59,19 @@ pub(crate) fn authorize(
         return Err(ServiceError::PermissionDenied(
             "revealing secrets needs full_access mode".to_owned(),
         ));
+    }
+
+    if matches!(action, Action::LoadTest) {
+        if !matches!(mode, PermissionMode::FullAccess) {
+            return Err(ServiceError::PermissionDenied(
+                "load tests and benchmarks need full_access mode".to_owned(),
+            ));
+        }
+        if !confirmed {
+            return Err(ServiceError::ConfirmationRequired(
+                "load tests need confirm: true".to_owned(),
+            ));
+        }
     }
 
     if matches!(action, Action::Delete) && !confirmed {
@@ -147,42 +161,34 @@ pub(crate) async fn check_url(
     Ok(parsed)
 }
 
-/// The synchronous check used for every redirect target.
-pub(crate) fn redirect_guard(url: &str) -> Result<(), String> {
-    let parsed = Url::parse(url).map_err(|e| format!("invalid redirect URL: {e}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!("{} redirects aren't allowed", parsed.scheme()));
-    }
-    let Some(host) = parsed.host_str() else {
-        return Err("the redirect has no host".to_owned());
-    };
-    let host = host.trim_matches(['[', ']']);
-    if is_metadata_host(host) {
-        return Err(format!("{host} is a cloud metadata service"));
-    }
-    if let Ok(ip) = host.parse::<IpAddr>()
-        && is_metadata_ip(ip)
-    {
-        return Err(format!("{ip} is a cloud metadata service"));
-    }
-    // The first URL is resolved before the transport starts, but a redirect
-    // can name a different host. Resolve it here too; otherwise a DNS name
-    // pointing at the metadata address would bypass the literal checks.
-    if host.parse::<IpAddr>().is_err() {
-        use std::net::ToSocketAddrs;
-        let addresses = (host, 443)
-            .to_socket_addrs()
-            .map_err(|error| format!("cannot resolve redirect host {host}: {error}"))?;
-        for address in addresses {
-            if is_metadata_ip(address.ip()) {
-                return Err(format!(
-                    "{host} resolves to {}, a cloud metadata service",
-                    address.ip()
-                ));
+/// The guard the transport calls for every redirect target. It carries the
+/// same policy as the first URL, so a redirect can't get around a deny list
+/// or the private/public switch by pointing somewhere else.
+pub(crate) fn redirect_guard(policy: NetworkPolicy) -> UrlGuard {
+    std::sync::Arc::new(move |url| {
+        let parsed = Url::parse(url).map_err(|error| format!("invalid redirect URL: {error}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(format!("{} redirects aren't allowed", parsed.scheme()));
+        }
+        let Some(host) = parsed.host_str() else {
+            return Err("the redirect has no host".to_owned());
+        };
+        check_host(&policy, host).map_err(|error| error.to_string())?;
+        // A redirect can name a different host. Resolve it here too, or a
+        // DNS name pointing at an address the policy refuses would slip
+        // through. This runs on the transport thread and blocks briefly.
+        if host.parse::<IpAddr>().is_err() {
+            use std::net::ToSocketAddrs;
+            let port = parsed.port_or_known_default().unwrap_or(443);
+            let addresses = (host, port)
+                .to_socket_addrs()
+                .map_err(|error| format!("cannot resolve redirect host {host}: {error}"))?;
+            for address in addresses {
+                check_ip(&policy, address.ip()).map_err(|error| error.to_string())?;
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn check_host(policy: &NetworkPolicy, host: &str) -> Result<(), ServiceError> {
@@ -269,10 +275,26 @@ mod tests {
 
     #[test]
     fn redirects_to_metadata_are_refused() {
-        assert!(redirect_guard("http://169.254.169.254/").is_err());
-        assert!(redirect_guard("https://metadata.google.internal/").is_err());
-        assert!(redirect_guard("https://127.0.0.1/").is_ok());
-        assert!(redirect_guard("file:///etc/passwd").is_err());
+        let open = redirect_guard(NetworkPolicy::default());
+        assert!(open("http://169.254.169.254/").is_err());
+        assert!(open("https://metadata.google.internal/").is_err());
+        assert!(open("https://127.0.0.1/").is_ok());
+        assert!(open("file:///etc/passwd").is_err());
+    }
+
+    #[test]
+    fn a_redirect_obeys_the_same_private_and_denied_rules() {
+        let closed = redirect_guard(NetworkPolicy {
+            allow_private: false,
+            ..NetworkPolicy::default()
+        });
+        assert!(closed("http://127.0.0.1/").is_err());
+        assert!(closed("http://[::1]/").is_err());
+        let denied = redirect_guard(NetworkPolicy {
+            denied_hosts: vec!["internal.test".into()],
+            ..NetworkPolicy::default()
+        });
+        assert!(denied("https://internal.test/api").is_err());
     }
 
     #[test]
@@ -288,7 +310,18 @@ mod tests {
         assert!(authorize(PermissionMode::ReadWrite, Action::Delete, false).is_err());
         assert!(authorize(PermissionMode::ReadWrite, Action::Delete, true).is_ok());
         assert!(authorize(PermissionMode::ReadWrite, Action::Secrets, true).is_err());
+        assert!(
+            authorize(PermissionMode::ReadWrite, Action::LoadTest, true).is_err(),
+            "read_write can send once, not hammer a server"
+        );
         assert!(authorize(PermissionMode::FullAccess, Action::Secrets, false).is_ok());
+        assert_eq!(
+            authorize(PermissionMode::FullAccess, Action::LoadTest, false),
+            Err(ServiceError::ConfirmationRequired(
+                "load tests need confirm: true".to_owned()
+            ))
+        );
+        assert!(authorize(PermissionMode::FullAccess, Action::LoadTest, true).is_ok());
         assert_eq!(
             authorize(PermissionMode::FullAccess, Action::Delete, false),
             Err(ServiceError::ConfirmationRequired(

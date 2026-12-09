@@ -119,12 +119,27 @@ impl RequestDraft {
 }
 
 /// How a send should behave. `None` values use the service's settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SendRequestOptions {
     pub environment_id: Option<String>,
     pub timeout: Option<std::time::Duration>,
     pub body_limit: Option<usize>,
     pub record_history: bool,
+    /// Scripts that set variables write them back to the environment. A
+    /// concurrent batch turns this off so every task works on its own copy.
+    pub persist_environment: bool,
+}
+
+impl Default for SendRequestOptions {
+    fn default() -> Self {
+        Self {
+            environment_id: None,
+            timeout: None,
+            body_limit: None,
+            record_history: false,
+            persist_environment: true,
+        }
+    }
 }
 
 impl SendRequestOptions {

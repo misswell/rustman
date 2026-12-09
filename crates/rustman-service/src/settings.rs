@@ -142,6 +142,12 @@ pub(crate) struct StoredSession {
     pub tls_force_tls13: bool,
     #[serde(default)]
     pub mcp_permission_mode: Option<String>,
+    #[serde(default = "default_true")]
+    pub mcp_allow_private: bool,
+    #[serde(default = "default_true")]
+    pub mcp_allow_public: bool,
+    #[serde(default)]
+    pub mcp_denied_hosts: Vec<String>,
 }
 
 fn default_timeout_ms() -> u64 {
@@ -172,7 +178,16 @@ impl StoredSession {
                 pin,
             },
             permission,
+            network: NetworkPolicy {
+                allow_private: self.mcp_allow_private,
+                allow_public: self.mcp_allow_public,
+                denied_hosts: self.mcp_denied_hosts.clone(),
+            },
             ..ServiceSettings::default()
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }

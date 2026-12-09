@@ -22,6 +22,9 @@ pub struct RunOptions {
     /// Safety cap on requests sent, clamped to 1..=1000.
     pub max_requests: usize,
     pub stop_on_error: bool,
+    /// Concurrent requests get their own environment copy and don't write
+    /// it back. Otherwise two tasks would each write a whole stale object.
+    pub isolate_environment: bool,
 }
 
 impl Default for RunOptions {
@@ -32,6 +35,7 @@ impl Default for RunOptions {
             concurrency: 1,
             max_requests: 1000,
             stop_on_error: false,
+            isolate_environment: false,
         }
     }
 }
@@ -47,6 +51,9 @@ impl RunOptions {
 /// One request's outcome inside a run.
 #[derive(Debug, Clone, Serialize)]
 pub struct RunResult {
+    /// Position in the original request list, so concurrent completion
+    /// order never becomes the reporting order.
+    pub sequence: usize,
     pub request_id: String,
     pub name: String,
     pub status: Option<u16>,
@@ -70,7 +77,7 @@ impl RunResult {
 pub struct RunState {
     pub id: String,
     pub kind: String,
-    /// "running", "completed", "cancelled"
+    /// "running", "completed", "failed", "cancelled" or `stopped_on_error`
     pub status: String,
     pub started_at_ms: u64,
     pub finished_at_ms: Option<u64>,
@@ -149,7 +156,16 @@ impl Service {
                 "the run has no requests to send".to_owned(),
             ));
         }
-        let options = options.clamped();
+        let kind = kind.into();
+        let mut options = options.clamped();
+        // A collection is usually login → token → business request. Running
+        // its requests in parallel would race the shared environment, so the
+        // kind decides: Collection and Group are always serial; only a list
+        // of already-chosen requests may opt into parallelism.
+        if matches!(kind.as_str(), "collection" | "group") {
+            options.concurrency = 1;
+        }
+        options.isolate_environment = kind == "requests" && options.concurrency > 1;
         let ids: Vec<String> = ids.into_iter().take(options.max_requests).collect();
         // Every id must exist before a run is created, so a typo doesn't
         // turn into a half-finished run.
@@ -168,7 +184,7 @@ impl Service {
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let state = RunState {
             id: run_id.clone(),
-            kind: kind.into(),
+            kind,
             status: "running".to_owned(),
             started_at_ms: now_ms(),
             finished_at_ms: None,
@@ -211,6 +227,11 @@ impl Service {
 
     pub fn cancel_run(&self, id: &str) -> Result<RunState, ServiceError> {
         let state = self.run_state(id)?;
+        if state.status != "running" {
+            // Cancelling a finished run is a no-op, not a claim that it was
+            // cancelled.
+            return Ok(state);
+        }
         if let Some(cancel) = self
             .inner
             .run_cancels
@@ -230,22 +251,36 @@ impl Service {
         options: RunOptions,
         cancel: CancellationToken,
     ) {
+        let isolated_environment = options
+            .isolate_environment
+            .then(|| match options.environment_id.as_deref() {
+                Some(id) => self.get_environment(id).ok(),
+                None => self.active_environment(),
+            })
+            .flatten();
         let mut tasks = JoinSet::new();
         let mut next = 0;
-        let mut failed = false;
-        let mut stopped = false;
-        while (next < ids.len() && !(options.stop_on_error && failed)) || !tasks.is_empty() {
+        let mut saw_failure = false;
+        let mut cancel_seen = false;
+        let mut recorded = 0_usize;
+        while (next < ids.len() && !(options.stop_on_error && saw_failure)) || !tasks.is_empty() {
             while tasks.len() < options.concurrency
                 && next < ids.len()
-                && !(options.stop_on_error && failed)
+                && !(options.stop_on_error && saw_failure)
                 && !cancel.is_cancelled()
             {
                 let id = ids[next].clone();
+                let sequence = next;
                 next += 1;
                 let service = self.clone();
                 let token = cancel.child_token();
                 let options = options.clone();
-                tasks.spawn(async move { service.run_one(&id, &options, token).await });
+                let environment = isolated_environment.clone();
+                tasks.spawn(async move {
+                    service
+                        .run_one(&id, sequence, environment, &options, token)
+                        .await
+                });
             }
             if tasks.is_empty() {
                 break;
@@ -255,9 +290,10 @@ impl Service {
                     match joined {
                         Some(Ok(result)) => {
                             if !result.passed() {
-                                failed = true;
+                                saw_failure = true;
                             }
                             self.record_run_result(run_id, result);
+                            recorded += 1;
                         }
                         Some(Err(error)) => {
                             log::warn!("a run task ended abruptly: {error}");
@@ -266,16 +302,25 @@ impl Service {
                     }
                 }
                 () = cancel.cancelled() => {
-                    stopped = true;
+                    cancel_seen = true;
                     tasks.abort_all();
                     break;
                 }
             }
         }
-        if !stopped {
-            stopped = cancel.is_cancelled() || next < ids.len();
-        }
-        self.finish_run(run_id, stopped);
+        let cancelled = cancel_seen || (cancel.is_cancelled() && recorded < ids.len());
+        let stopped_on_error =
+            !cancelled && options.stop_on_error && saw_failure && recorded < ids.len();
+        let status = if cancelled {
+            "cancelled"
+        } else if stopped_on_error {
+            "stopped_on_error"
+        } else if saw_failure {
+            "failed"
+        } else {
+            "completed"
+        };
+        self.finish_run(run_id, status);
     }
 
     fn record_run_result(&self, run_id: &str, result: RunResult) {
@@ -288,10 +333,11 @@ impl Service {
         {
             state.completed += 1;
             state.results.push(result);
+            state.results.sort_by_key(|result| result.sequence);
         }
     }
 
-    fn finish_run(&self, run_id: &str, cancelled: bool) {
+    fn finish_run(&self, run_id: &str, status: &str) {
         self.inner
             .run_cancels
             .lock()
@@ -305,17 +351,15 @@ impl Service {
             .get_mut(run_id)
         {
             state.finished_at_ms = Some(now_ms());
-            state.status = if cancelled {
-                "cancelled".to_owned()
-            } else {
-                "completed".to_owned()
-            };
+            status.clone_into(&mut state.status);
         }
     }
 
     async fn run_one(
         &self,
         id: &str,
+        sequence: usize,
+        environment: Option<rustman_core::domain::environment::AppEnvironment>,
         options: &RunOptions,
         cancel: CancellationToken,
     ) -> RunResult {
@@ -323,24 +367,31 @@ impl Service {
             .get_request(id)
             .map_or_else(|_| id.to_owned(), |request| request.name);
         let started = Instant::now();
-        let outcome = self
-            .send_request(
-                id,
-                SendRequestOptions {
-                    environment_id: options.environment_id.clone(),
-                    timeout: options.timeout,
-                    body_limit: None,
-                    record_history: true,
-                },
-                cancel,
-                Origin::Mcp,
-            )
-            .await;
+        let send_options = SendRequestOptions {
+            environment_id: options.environment_id.clone(),
+            timeout: options.timeout,
+            body_limit: None,
+            record_history: true,
+            persist_environment: !options.isolate_environment,
+        };
+        let outcome = if options.isolate_environment {
+            match self.get_request(id) {
+                Ok(saved) => {
+                    self.send_draft(saved, environment, send_options, cancel, Origin::Mcp)
+                        .await
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            self.send_request(id, send_options, cancel, Origin::Mcp)
+                .await
+        };
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match outcome {
             Ok(outcome) => {
                 let tests_failed = outcome.tests.iter().filter(|test| !test.passed).count();
                 RunResult {
+                    sequence,
                     request_id: id.to_owned(),
                     name,
                     status: Some(outcome.response.status),
@@ -354,6 +405,7 @@ impl Service {
                 }
             }
             Err(error) => RunResult {
+                sequence,
                 request_id: id.to_owned(),
                 name,
                 status: None,

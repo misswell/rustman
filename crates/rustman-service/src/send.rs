@@ -80,7 +80,11 @@ impl Service {
         saved.api_key_name = raw.api_key_name;
         saved.api_key_value = raw.api_key_value;
         saved.api_key_location = raw.api_key_location;
-        self.send_saved(saved, self.active_environment(), options, cancel, origin)
+        let environment = match options.environment_id.as_deref() {
+            Some(id) => Some(self.get_environment(id)?),
+            None => self.active_environment(),
+        };
+        self.send_saved(saved, environment, options, cancel, origin)
             .await
     }
 
@@ -101,7 +105,7 @@ impl Service {
             &mut model,
             env.as_mut(),
         );
-        if prepared.env_changed {
+        if options.persist_environment && prepared.env_changed {
             self.persist_env(env.as_ref(), origin).await?;
         }
         let request_id = model.id.to_string();
@@ -140,7 +144,7 @@ impl Service {
                     TransportOptions {
                         timeout,
                         body_limit,
-                        guard: Some(redirect_guard),
+                        guard: Some(redirect_guard(settings.network.clone())),
                     },
                 );
                 let execution = tokio::select! {
@@ -157,7 +161,7 @@ impl Service {
             &response,
             env.as_mut(),
         );
-        if tests.env_changed {
+        if options.persist_environment && tests.env_changed {
             self.persist_env(env.as_ref(), origin).await?;
         }
 
@@ -168,6 +172,7 @@ impl Service {
                 i32::from(response.status),
                 i64::try_from(response.duration_ms).unwrap_or(i64::MAX),
             )
+            .with_response(&response)
         });
         if let Some(entry) = &history {
             self.append_history(entry.clone()).await?;

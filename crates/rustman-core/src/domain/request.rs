@@ -133,15 +133,18 @@ impl ApiKeyLocation {
 }
 
 impl FromStr for ApiKeyLocation {
-    type Err = ();
+    type Err = String;
 
-    /// Anything but `query` parses as [`ApiKeyLocation::Header`].
+    /// Only the two names the picker offers parse; a typo is an error
+    /// rather than silently sending the key somewhere unexpected.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(if s == "query" {
-            Self::Query
-        } else {
-            Self::Header
-        })
+        match s {
+            "header" => Ok(Self::Header),
+            "query" => Ok(Self::Query),
+            other => Err(format!(
+                "unknown API key location '{other}'; use header or query"
+            )),
+        }
     }
 }
 

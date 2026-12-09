@@ -148,6 +148,9 @@ pub struct SendRequestInput {
     /// Response body bytes in this result, default 262144.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_response_bytes: Option<usize>,
+    /// Full access only: return response bodies and values unmasked.
+    #[serde(default)]
+    pub include_secrets: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -184,11 +187,33 @@ pub struct SendRawRequestInput {
     pub body_limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_response_bytes: Option<usize>,
+    /// Full access only: return response bodies and values unmasked.
+    #[serde(default)]
+    pub include_secrets: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GetLastResponseInput {
     pub id: String,
+    /// Full access only: return the body and header values unmasked.
+    #[serde(default)]
+    pub include_secrets: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CaptureResponseValueInput {
+    /// The request whose kept last response is read.
+    pub request_id: String,
+    /// A JSON path such as `$.data.access_token` or `$.items[0].id`.
+    pub json_path: String,
+    /// Where to store it; defaults to the active environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_id: Option<String>,
+    pub variable_name: String,
+    /// Marks the value as a credential in the caller-facing result. The
+    /// value itself is never returned.
+    #[serde(default)]
+    pub secret: bool,
 }
 
 // -- Collections and folders ------------------------------------------------
@@ -334,7 +359,7 @@ pub struct RunCollectionInput {
     pub environment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
-    /// 1 to 32 parallel requests. Defaults to 1.
+    /// Collection runs are strictly serial; this is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<usize>,
     /// Safety cap on how many requests this run may send (1 to 1000).
@@ -352,6 +377,7 @@ pub struct RunGroupInput {
     pub environment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Group runs are strictly serial; this is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -367,6 +393,8 @@ pub struct RunRequestsInput {
     pub environment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// 1 to 32 parallel requests; each task gets an isolated environment
+    /// copy, so concurrent tasks don't share variable writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<usize>,
     #[serde(default)]
@@ -518,6 +546,9 @@ pub struct AnalyzeResponseInput {
     /// A history entry to analyze instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<String>,
+    /// Full access only: include a raw non-JSON body preview.
+    #[serde(default)]
+    pub include_secrets: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -531,6 +562,8 @@ pub struct BenchmarkRequestInput {
     /// Per-request timeout, 1000 to 120000 ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Full access and an explicit confirmation are required.
+    pub confirm: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -546,4 +579,6 @@ pub struct RunLoadTestInput {
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_id: Option<String>,
+    /// Full access and an explicit confirmation are required.
+    pub confirm: bool,
 }

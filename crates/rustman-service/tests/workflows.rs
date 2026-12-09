@@ -100,7 +100,7 @@ async fn a_run_reports_per_request_results() {
     let mut draft = rustman_service::RequestDraft {
         name: Some("ok".into()),
         url: Some(url),
-        test_script: Some("test(\"status\", () => assert(status === 200))".into()),
+        test_script: Some("test(\"status\", response.status == 200)".into()),
         ..rustman_service::RequestDraft::default()
     };
     draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
@@ -227,6 +227,9 @@ async fn schema_checks_need_a_matching_body() {
 async fn a_small_load_test_is_bounded_and_counts_statuses() {
     let dir = TempDir::new("service-load");
     let service = Service::open_owned(dir.path()).await.unwrap();
+    let mut settings = service.settings();
+    settings.permission = rustman_service::PermissionMode::FullAccess;
+    service.set_settings(settings);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -249,7 +252,7 @@ async fn a_small_load_test_is_bounded_and_counts_statuses() {
         .await
         .unwrap();
     let report = service
-        .run_load_test(&request.id, 4, 2, Some(5_000), None)
+        .run_load_test(&request.id, 4, 2, Some(5_000), None, true)
         .await
         .unwrap();
     assert_eq!(report["requests"], 4);

@@ -105,6 +105,9 @@ pub struct AppState {
     pub mcp_permission_mode: String,
     pub mcp_http_enabled: bool,
     pub mcp_http_port_text: String,
+    pub mcp_allow_private: bool,
+    pub mcp_allow_public: bool,
+    pub mcp_denied_hosts_text: String,
     /// Keeps other Rustman processes from writing `data_dir` while this one
     /// runs.
     pub _data_lock: Option<crate::services::storage::DataDirLock>,

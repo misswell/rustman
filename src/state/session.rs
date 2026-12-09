@@ -96,6 +96,16 @@ pub struct AppSession {
         skip_serializing_if = "is_default_mcp_port"
     )]
     pub mcp_http_port: u16,
+    /// Let MCP requests reach loopback, RFC 1918 and IPv6 unique-local
+    /// addresses. On by default: a local API client must reach localhost.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub mcp_allow_private: bool,
+    /// Let MCP requests reach public addresses.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub mcp_allow_public: bool,
+    /// Host names or IPs MCP may never contact, one per entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_denied_hosts: Vec<String>,
 }
 
 impl Default for AppSession {

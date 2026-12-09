@@ -1,8 +1,10 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::collection::SavedRequest;
+use super::response::HttpResponse;
 use crate::time::now_millis;
 
 /// Request bodies and form files larger than this many bytes are left out of
@@ -19,9 +21,24 @@ pub struct HistoryEntry {
     pub status: i32,
     pub duration_ms: i64,
     pub request: SavedRequest,
+    /// A bounded snapshot of what came back, when this build recorded one.
+    /// Older entries have none; `None` means "not comparable", not "empty".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<HistoryResponse>,
     /// What was left out of `request` for its size.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted: Vec<OmittedPart>,
+}
+
+/// The part of a response history keeps for diffing and inspection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryResponse {
+    pub headers: HashMap<String, String>,
+    pub body: String,
+    pub body_size: usize,
+    /// The body was cut at [`HISTORY_BODY_LIMIT`].
+    pub body_stored: bool,
+    pub is_binary: bool,
 }
 
 /// Request content left out of a history entry, and how large it was.
@@ -50,8 +67,33 @@ impl HistoryEntry {
             status,
             duration_ms,
             request,
+            response: None,
             omitted: Vec::new(),
         }
+    }
+
+    /// Attaches a bounded response snapshot. The body is cut at
+    /// [`HISTORY_BODY_LIMIT`], the same cap the request body uses, so one
+    /// huge response can't grow the database without limit.
+    pub fn with_response(mut self, response: &HttpResponse) -> Self {
+        let mut body = response.body.clone();
+        let mut body_stored = response.body_stored;
+        if body.len() > HISTORY_BODY_LIMIT {
+            let mut cut = HISTORY_BODY_LIMIT;
+            while cut > 0 && !body.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            body.truncate(cut);
+            body_stored = true;
+        }
+        self.response = Some(HistoryResponse {
+            headers: response.headers.clone(),
+            body,
+            body_size: response.body_size,
+            body_stored,
+            is_binary: response.is_binary,
+        });
+        self
     }
 
     /// Whether the request carries a body or form file larger than `limit`

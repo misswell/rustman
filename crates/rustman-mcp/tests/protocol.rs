@@ -18,6 +18,7 @@ const TOOL_NAMES: &[&str] = &[
     "send_request",
     "send_raw_request",
     "get_last_response",
+    "capture_response_value",
     "list_collections",
     "get_collection",
     "create_collection",
@@ -101,6 +102,8 @@ async fn all_tools_are_discoverable_with_schemas() {
         "delete_environment",
         "delete_environment_variable",
         "clear_history",
+        "benchmark_request",
+        "run_load_test",
     ] {
         let schema = &tools
             .tools

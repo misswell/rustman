@@ -167,7 +167,7 @@ Each release ships the CLI and MCP server as separate archives beside the app.
 
 - **Transports.** STDIO is the default. `--http` serves Streamable HTTP at `/mcp` on loopback only; non-loopback binds are refused.
 - **Shared data.** When Rustman is open, the MCP server connects to its local Unix socket or Windows named pipe. The GUI keeps the data-directory lock and refreshes itself after agent writes. When Rustman is closed, `--headless` opens SQLite through the same single-writer lock; it never starts a second writer.
-- **Surface.** 53 tools cover requests, collections and folders, environments, scripts, runs, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
+- **Surface.** 54 tools cover requests, collections and folders, environments, scripts, runs, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
 - **Permissions.** Settings → MCP offers Read only, Read write and Full access. Secrets are masked by default and are only revealed in Full access with `include_secrets: true`. Every delete requires `confirm: true`, including in Full access.
 - **Safety.** Cloud metadata addresses are blocked before sends and on redirects. Response previews, batch runs, load tests and timeouts have hard caps. STDIO logs go to stderr, never stdout.
 

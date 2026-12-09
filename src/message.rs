@@ -762,6 +762,9 @@ pub enum SettingsMsg {
     McpPermissionChanged(String),
     McpHttpToggled(bool),
     McpHttpPortChanged(String),
+    McpAllowPrivateToggled(bool),
+    McpAllowPublicToggled(bool),
+    McpDeniedHostsChanged(String),
     McpCopyConfig,
     /// Three taps on the About footer reveal the creator card.
     CreatorTapped,

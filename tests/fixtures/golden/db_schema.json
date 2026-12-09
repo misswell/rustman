@@ -145,6 +145,13 @@
       "not_null": true,
       "default": "'{}'",
       "primary_key": false
+    },
+    {
+      "name": "response_json",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": false
     }
   ],
   "requests": [

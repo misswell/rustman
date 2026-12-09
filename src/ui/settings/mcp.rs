@@ -19,6 +19,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .padding([SPACE_XS + 1.0, SPACE_MD])
         .width(PORT_FIELD)
         .style(move |_, status| field::field_on(t, status, Surface::Raised));
+    let denied = text_input("internal.corp, 10.0.0.8", &state.mcp_denied_hosts_text)
+        .on_input(|value| Message::Settings(SettingsMsg::McpDeniedHostsChanged(value)))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 1.0, SPACE_MD])
+        .width(Length::Fill)
+        .style(move |_, status| field::field_on(t, status, Surface::Raised));
     let permission = row![
         permission_button(state, "Read only", "read_only"),
         permission_button(state, "Read write", "read_write"),
@@ -70,7 +76,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 setting_row(
                     t,
                     "Enable MCP",
-                    "Let Codex, Claude Code, Cursor and other MCP hosts drive this workspace over the local socket. STDIO tools launched by a host work even when this is off.",
+                    "Let Codex, Claude Code, Cursor and other MCP hosts drive this workspace over the local socket. Off stops the bridge: a STDIO server can't reach a running window, so it only works headless while the GUI is closed.",
                     switch(t, state.mcp_enabled, Message::Settings(SettingsMsg::McpEnabledToggled(!state.mcp_enabled))),
                 ),
                 setting_row(
@@ -89,6 +95,23 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     ]
                     .spacing(SPACE_MD)
                     .align_y(iced::Alignment::Center),
+                ),
+                setting_row(
+                    t,
+                    "Network access",
+                    "Private covers loopback and LAN addresses; public covers everything else. Hosts listed here are always refused, and redirects are checked too.",
+                    column![
+                        row![
+                            switch(t, state.mcp_allow_private, Message::Settings(SettingsMsg::McpAllowPrivateToggled(!state.mcp_allow_private))),
+                            text("Allow private").size(TEXT_SM),
+                            switch(t, state.mcp_allow_public, Message::Settings(SettingsMsg::McpAllowPublicToggled(!state.mcp_allow_public))),
+                            text("Allow public").size(TEXT_SM),
+                        ]
+                        .spacing(SPACE_MD)
+                        .align_y(iced::Alignment::Center),
+                        denied,
+                    ]
+                    .spacing(SPACE_XS),
                 ),
             ],
         ),

@@ -281,6 +281,15 @@ pub(crate) fn sync_service_settings(state: &crate::app::AppState) {
     if let Ok(permission) = state.mcp_permission_mode.parse() {
         settings.permission = permission;
     }
+    settings.network.allow_private = state.mcp_allow_private;
+    settings.network.allow_public = state.mcp_allow_public;
+    settings.network.denied_hosts = state
+        .mcp_denied_hosts_text
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
     service.set_settings(settings);
 }
 

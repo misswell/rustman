@@ -76,6 +76,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         mcp_permission_mode: state.mcp_permission_mode.clone(),
         mcp_http_enabled: state.mcp_http_enabled,
         mcp_http_port: state.mcp_http_port_text.parse().unwrap_or(7799),
+        mcp_allow_private: state.mcp_allow_private,
+        mcp_allow_public: state.mcp_allow_public,
+        mcp_denied_hosts: denied_hosts(&state.mcp_denied_hosts_text),
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
@@ -150,10 +153,21 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     } else {
         sess.mcp_http_port.to_string()
     };
+    state.mcp_allow_private = sess.mcp_allow_private;
+    state.mcp_allow_public = sess.mcp_allow_public;
+    state.mcp_denied_hosts_text = sess.mcp_denied_hosts.join(", ");
     #[cfg(feature = "self-update")]
     {
         state.auto_check_updates = sess.auto_check_updates;
     }
+}
+
+fn denied_hosts(text: &str) -> Vec<String> {
+    text.split([',', '\n'])
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
 }
 
 fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {

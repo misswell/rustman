@@ -2,7 +2,11 @@
 
 use rustman_core::domain::collection::SavedRequest;
 use rustman_core::domain::environment::AppEnvironment;
+use rustman_core::domain::request::BodyType;
+use rustman_core::domain::response::HttpResponse;
 use rustman_core::secrets::{is_credential_name, is_secret_value, redact_url};
+use serde::Serialize;
+use serde_json::Value;
 
 /// Replaces a credential a caller isn't allowed to see.
 const MASK: &str = "***";
@@ -11,6 +15,143 @@ fn mask(value: &mut String) {
     if is_secret_value(value) {
         MASK.clone_into(value);
     }
+}
+
+/// Whether a JSON key names a credential. [`is_credential_name`] covers
+/// `access_token`, `refresh_token`, `client_secret`, `api_key`, `password`
+/// and the like; these extra spellings are common in response bodies.
+fn is_sensitive_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    is_credential_name(name)
+        || matches!(
+            lower.as_str(),
+            "pwd" | "pass" | "credential" | "credentials" | "private-key"
+        )
+}
+
+/// Recursively masks a JSON value. A sensitive key masks its whole subtree,
+/// so `"tokens": ["a", "b"]` and `"auth": {"value": "x"}` don't leak.
+fn mask_json(value: &mut Value, sensitive: bool, masked: &mut bool) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let child_sensitive = sensitive || is_sensitive_name(key);
+                if child_sensitive {
+                    mask_json(child, true, masked);
+                } else if matches!(child, Value::Object(_) | Value::Array(_)) {
+                    mask_json(child, false, masked);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                mask_json(item, sensitive, masked);
+            }
+        }
+        Value::String(text) if sensitive && is_secret_value(text) => {
+            MASK.clone_into(text);
+            *masked = true;
+        }
+        _ => {}
+    }
+}
+
+/// Masks the credential-looking fields of a JSON document. `None` means the
+/// text isn't JSON, which the caller may need to treat as opaque.
+pub(crate) fn redact_json_text(text: &str) -> Option<(String, bool)> {
+    let mut value: Value = serde_json::from_str(text).ok()?;
+    let mut masked = false;
+    mask_json(&mut value, false, &mut masked);
+    let redacted = serde_json::to_string(&value).ok()?;
+    Some((redacted, masked))
+}
+
+/// Script literals assigned to credential names. The script engine has no
+/// regular expressions, so this walks quoted spans rather than trying to
+/// parse the language.
+fn redact_script(script: &str) -> (String, bool) {
+    let mut out = String::with_capacity(script.len());
+    let mut masked = false;
+    for line in script.split_inclusive('\n') {
+        let (redacted, changed) = redact_script_line(line);
+        out.push_str(&redacted);
+        masked |= changed;
+    }
+    (out, masked)
+}
+
+fn redact_script_line(line: &str) -> (String, bool) {
+    let spans = quoted_spans(line);
+    if spans.is_empty() {
+        return (line.to_owned(), false);
+    }
+    let mut targets = Vec::new();
+    // `set_env("token", "…")` and `set_header("Authorization", "…")` keep
+    // the first argument and mask the second when the name is a credential.
+    if (line.contains("set_env(") || line.contains("set_header("))
+        && spans.len() >= 2
+        && is_sensitive_name(&spans[0].2)
+    {
+        targets.push(spans[1].clone());
+    }
+    // `let token = "…"` (and `let access_token = "…"`).
+    if let Some(eq) = line.find('=') {
+        let lhs = line[..eq]
+            .trim()
+            .strip_prefix("let ")
+            .unwrap_or_default()
+            .trim();
+        if is_sensitive_name(lhs) && !lhs.is_empty() && !spans.is_empty() && spans[0].0 >= eq {
+            targets.extend(spans.iter().cloned());
+        }
+    }
+    if targets.is_empty() {
+        return (line.to_owned(), false);
+    }
+    // Replace from the end so earlier byte offsets stay valid.
+    targets.sort_by_key(|span| std::cmp::Reverse(span.0));
+    let mut out = line.to_owned();
+    let mut masked = false;
+    for span in &targets {
+        mask_span(&mut out, span, &mut masked);
+    }
+    (out, masked)
+}
+
+/// `(start, end, contents)` for each double-quoted literal on a line.
+fn quoted_spans(line: &str) -> Vec<(usize, usize, String)> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    let mut escaped = false;
+    for (index, ch) in line.char_indices() {
+        match start {
+            None => {
+                if ch == '"' {
+                    start = Some(index);
+                    escaped = false;
+                }
+            }
+            Some(open) => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    spans.push((open, index + 1, line[open + 1..index].to_owned()));
+                    start = None;
+                }
+            }
+        }
+    }
+    spans
+}
+
+fn mask_span(out: &mut String, span: &(usize, usize, String), masked: &mut bool) {
+    if !is_secret_value(&span.2) {
+        return;
+    }
+    out.replace_range(span.0..span.1, &format!("\"{MASK}\""));
+    *masked = true;
 }
 
 /// `request` as a tool may show it. With `include_secrets`, it is returned
@@ -43,8 +184,93 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
             mask(&mut param.value);
         }
     }
+    if !matches!(out.body_type, BodyType::None | BodyType::FormData)
+        && let Some((body, _)) = redact_json_text(&out.body)
+    {
+        out.body = body;
+    }
+    if let Some((variables, _)) = redact_json_text(&out.graphql_variables) {
+        out.graphql_variables = variables;
+    }
+    for field in &mut out.form_data_fields {
+        if is_sensitive_name(&field.key) {
+            mask(&mut field.value);
+        }
+    }
+    let (script, _) = redact_script(&out.pre_request_script);
+    out.pre_request_script = script;
+    let (script, _) = redact_script(&out.test_script);
+    out.test_script = script;
     out.url = redact_url(&out.url);
     out
+}
+
+/// What masking did to a response, so a caller can say the raw body was
+/// withheld rather than silently making it look empty.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub(crate) struct ResponseMasking {
+    pub secrets_masked: bool,
+    /// The body wasn't JSON, so it was withheld from a non-full-access
+    /// reader.
+    pub body_redacted: bool,
+}
+
+/// Masks a response in place. JSON bodies keep their shape with credential
+/// fields masked; every other non-empty body is withheld unless the caller
+/// is in full-access mode and explicitly asked for raw content.
+pub(crate) fn response_for_output(
+    response: &mut HttpResponse,
+    include_secrets: bool,
+) -> ResponseMasking {
+    if include_secrets {
+        return ResponseMasking::default();
+    }
+    let mut masking = ResponseMasking::default();
+    for (name, value) in &mut response.headers {
+        if is_sensitive_name(name) {
+            mask(value);
+            masking.secrets_masked |= value == MASK;
+        }
+    }
+    for redirect in &mut response.redirects {
+        redirect.to = redact_url(&redirect.to);
+    }
+    if response.body.is_empty() {
+        return masking;
+    }
+    match redact_json_text(&response.body) {
+        Some((body, masked)) => {
+            response.body = body;
+            masking.secrets_masked |= masked;
+        }
+        None => {
+            response.body.clear();
+            masking.body_redacted = true;
+        }
+    }
+    masking
+}
+
+/// A redacted response snapshot as an `HttpResponse`, for history reads.
+pub(crate) fn history_response_for_output(
+    response: &rustman_core::domain::history::HistoryResponse,
+    include_secrets: bool,
+) -> (HttpResponse, ResponseMasking) {
+    let mut response = HttpResponse {
+        status_text: String::new(),
+        headers: response
+            .headers
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        body: response.body.clone(),
+        body_size: response.body_size,
+        body_stored: response.body_stored,
+        is_binary: response.is_binary,
+        ..HttpResponse::default()
+    };
+    let masking = response_for_output(&mut response, include_secrets);
+    (response, masking)
 }
 
 /// `environment` as a tool may show it. Variables whose name looks like a
@@ -148,5 +374,58 @@ mod tests {
         let shown = environment_for_output(&env, false);
         assert_eq!(shown.variables["API_TOKEN"], MASK);
         assert_eq!(shown.variables["BASE_URL"], "https://api.test");
+    }
+
+    #[test]
+    fn json_bodies_and_variables_are_masked_recursively() {
+        let mut request = request();
+        request.body =
+            r#"{"user":"a","access_token":"real","nested":{"refresh_token":"r","id":1}}"#.into();
+        request.body_type = BodyType::Json;
+        request.graphql_variables = r#"{"password":"hunter2","id":1}"#.into();
+        let shown = request_for_output(&request, false);
+        assert!(!shown.body.contains("real"));
+        assert!(!shown.body.contains("\"r\""));
+        assert!(shown.body.contains("\"user\":\"a\""));
+        assert!(!shown.graphql_variables.contains("hunter2"));
+    }
+
+    #[test]
+    fn script_literals_for_credentials_are_masked() {
+        let mut request = request();
+        request.pre_request_script =
+            "let token = \"real-token\"\nset_env(\"API_TOKEN\", \"abc\")\nprint(\"token\")".into();
+        let shown = request_for_output(&request, false);
+        assert!(!shown.pre_request_script.contains("real-token"));
+        assert!(!shown.pre_request_script.contains("\"abc\""));
+        assert!(shown.pre_request_script.contains("print(\"token\")"));
+    }
+
+    #[test]
+    fn response_json_and_headers_are_masked_but_plain_text_is_withheld() {
+        let mut response = HttpResponse {
+            headers: HashMap::from([
+                ("Set-Cookie".into(), "sid=abc".into()),
+                ("Content-Type".into(), "application/json".into()),
+            ]),
+            body: r#"{"access_token":"real","user":{"id":1}}"#.into(),
+            ..HttpResponse::default()
+        };
+        let masking = response_for_output(&mut response, false);
+        assert!(masking.secrets_masked && !masking.body_redacted);
+        assert!(!response.body.contains("real"));
+        assert_eq!(response.headers["Set-Cookie"], MASK);
+
+        let text = HttpResponse {
+            body: "a plain token".into(),
+            ..HttpResponse::default()
+        };
+        let mut withheld = text.clone();
+        let masking = response_for_output(&mut withheld, false);
+        assert!(masking.body_redacted);
+        assert!(withheld.body.is_empty());
+        let mut shown = text;
+        assert!(!response_for_output(&mut shown, true).body_redacted);
+        assert_eq!(shown.body, "a plain token");
     }
 }

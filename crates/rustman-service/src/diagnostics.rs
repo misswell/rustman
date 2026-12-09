@@ -5,7 +5,9 @@ use std::time::Instant;
 
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::response::HttpResponse;
+use rustman_core::script::{ScriptHost, ScriptInput, ScriptResponse};
 use rustman_core::store::Change;
+use rustman_script::Engine;
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -43,27 +45,38 @@ impl Service {
                         id: request_id.to_owned(),
                     })?;
             let request = self.get_request(request_id)?;
+            let body = crate::redact::redact_json_text(&response.body).map(|(body, _)| body);
             return Ok(Comparable {
                 label: reference.to_owned(),
                 method: request.method.to_string(),
                 url: request.url,
                 status: Some(response.status),
                 duration_ms: response.duration_ms,
-                headers: response.headers,
-                body: cut(&response.body, max_body),
-                body_available: true,
+                headers: safe_headers(&response.headers),
+                body: body
+                    .as_deref()
+                    .map_or_else(String::new, |body| cut(body, max_body)),
+                body_available: body.is_some(),
             });
         }
         let entry = self.history_detail(reference).await?;
+        let snapshot = entry.response.as_ref();
+        let body = snapshot
+            .and_then(|snapshot| crate::redact::redact_json_text(&snapshot.body))
+            .map(|(body, _)| body);
         Ok(Comparable {
             label: reference.to_owned(),
             method: entry.method,
             url: entry.url,
             status: u16::try_from(entry.status).ok(),
             duration_ms: u64::try_from(entry.duration_ms).unwrap_or(0),
-            headers: HashMap::new(),
-            body: String::new(),
-            body_available: false,
+            headers: snapshot
+                .map(|snapshot| safe_headers(&snapshot.headers))
+                .unwrap_or_default(),
+            body: body
+                .as_deref()
+                .map_or_else(String::new, |body| cut(body, max_body)),
+            body_available: body.is_some(),
         })
     }
 
@@ -77,11 +90,12 @@ impl Service {
         let cap = max_body.unwrap_or(256 * 1024).clamp(1, MAX_DIFF_BYTES);
         let left = self.comparable(left, cap).await?;
         let right = self.comparable(right, cap).await?;
-        let body_equal = left.body == right.body;
-        let (first_difference, diff) = if body_equal {
-            (None, Vec::new())
-        } else {
+        let body_equal =
+            (left.body_available && right.body_available).then(|| left.body == right.body);
+        let (first_difference, diff) = if body_equal == Some(false) {
             diff_lines(&left.body, &right.body)
+        } else {
+            (None, Vec::new())
         };
         Ok(json!({
             "left": {"label": left.label, "method": left.method,
@@ -213,10 +227,9 @@ impl Service {
         let mut lines = Vec::new();
         if let Some(response) = &response {
             lines.push(format!(
-                "assert({} == {}, \"status is {}\");",
-                response.status, response.status, response.status
+                "test(\"status is {}\", response.status == {})",
+                response.status, response.status
             ));
-            lines.push("assert(responseTime < 2000, \"responds within 2 s\");".to_owned());
             if let Some(content_type) = response
                 .headers
                 .iter()
@@ -224,22 +237,68 @@ impl Service {
                 .map(|(_, value)| value.as_str())
             {
                 lines.push(format!(
-                    "assert(responseHeaders[\"content-type\"].contains({}), \"content type\");",
+                    "test(\"content type is {}\", contains(header(\"content-type\"), {}))",
+                    content_type.replace('"', ""),
                     json!(content_type)
                 ));
             }
             if let Ok(json) = serde_json::from_str::<Value>(&response.body) {
-                collect_assertions("json", &json, &mut lines);
+                collect_assertions("response.json()", &json, &mut lines);
             }
         } else {
-            lines.push("assert(status >= 200 && status < 400, \"successful status\");".to_owned());
-            lines.push("assert(responseTime < 2000, \"responds within 2 s\");".to_owned());
+            lines.push(
+                "test(\"successful status\", response.status >= 200 && response.status < 400)"
+                    .to_owned(),
+            );
         }
+        let script = lines.join("\n");
+        let input = response.as_ref().map_or_else(
+            || ScriptInput {
+                response: Some(ScriptResponse {
+                    status: 200,
+                    body: String::new(),
+                }),
+                ..ScriptInput::default()
+            },
+            |response| ScriptInput {
+                headers: response
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+                response: Some(ScriptResponse {
+                    status: response.status,
+                    body: response.body.clone(),
+                }),
+                ..ScriptInput::default()
+            },
+        );
+        let validation = Engine.run(&script, input).map_or_else(
+            |error| json!({"ran": true, "error": error.to_string(), "tests": [], "failed": 0}),
+            |effects| {
+                let tests: Vec<_> = effects
+                    .into_iter()
+                    .filter_map(|effect| match effect {
+                        rustman_core::script::Effect::Test { name, passed } => {
+                            Some(json!({"name": name, "passed": passed}))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let failed = tests
+                    .iter()
+                    .filter(|test| test.get("passed").and_then(Value::as_bool) != Some(true))
+                    .count();
+                json!({"ran": true, "error": null, "tests": tests, "failed": failed})
+            },
+        );
         Ok(json!({
             "request_id": request.id,
             "request_name": request.name,
             "based_on_last_response": response.is_some(),
             "tests": lines,
+            "test_script": script,
+            "validation": validation,
             "current_test_script": request.test_script,
         }))
     }
@@ -248,6 +307,7 @@ impl Service {
         &self,
         request_id: Option<&str>,
         history_id: Option<&str>,
+        include_secrets: bool,
     ) -> Result<Value, ServiceError> {
         self.authorize(Action::Read, false)?;
         if let Some(id) = request_id {
@@ -268,18 +328,28 @@ impl Service {
             return Ok(json!({
                 "request": {"id": id, "name": request.name, "method": request.method.to_string(),
                             "url": rustman_core::secrets::redact_url(&request.url)},
-                "response": summarize_response(&response),
+                "response": summarize_response(&response, include_secrets),
             }));
         }
         if let Some(id) = history_id {
             let entry = self.history_detail(id).await?;
+            let response = entry.response.as_ref().map(|snapshot| {
+                let (response, masking) =
+                    crate::redact::history_response_for_output(snapshot, include_secrets);
+                (summarize_response(&response, include_secrets), masking)
+            });
             return Ok(json!({
                 "history": {"id": entry.id, "method": entry.method,
                             "url": rustman_core::secrets::redact_url(&entry.url),
                             "status": entry.status, "duration_ms": entry.duration_ms,
                             "request_name": entry.request.name},
-                "response": Value::Null,
-                "note": "History keeps the request and status; the response body is only available for a request sent in this session (use get_last_response)."
+                "response": response.as_ref().map(|(summary, _)| summary.clone()),
+                "response_redacted": response.as_ref().map(|(_, masking)| *masking),
+                "note": if response.is_none() {
+                    Some("This history entry predates response snapshots. Send the request again or use get_last_response.")
+                } else {
+                    None
+                },
             }));
         }
         Err(ServiceError::Invalid(
@@ -293,8 +363,9 @@ impl Service {
         iterations: usize,
         environment_id: Option<&str>,
         timeout_ms: Option<u64>,
+        confirm: bool,
     ) -> Result<Value, ServiceError> {
-        self.authorize(Action::LoadTest, false)?;
+        self.authorize(Action::LoadTest, confirm)?;
         let iterations = iterations.clamp(1, 100);
         let mut durations = Vec::with_capacity(iterations);
         let mut status_counts: HashMap<String, usize> = HashMap::new();
@@ -349,8 +420,9 @@ impl Service {
         concurrency: usize,
         timeout_ms: Option<u64>,
         environment_id: Option<&str>,
+        confirm: bool,
     ) -> Result<Value, ServiceError> {
-        self.authorize(Action::LoadTest, false)?;
+        self.authorize(Action::LoadTest, confirm)?;
         let total = requests.clamp(1, 1000);
         let concurrency = concurrency.clamp(1, 32);
         self.get_request(id)?;
@@ -485,7 +557,7 @@ pub fn validate_openapi(document: &str) -> Value {
     })
 }
 
-fn summarize_response(response: &HttpResponse) -> Value {
+fn summarize_response(response: &HttpResponse, include_secrets: bool) -> Value {
     let mut headers = Vec::new();
     let mut header_names: Vec<&String> = response.headers.keys().collect();
     header_names.sort();
@@ -510,7 +582,8 @@ fn summarize_response(response: &HttpResponse) -> Value {
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map(|(_, value)| value.clone()),
         "json": json_body.as_ref().map(shape),
-        "body_preview": json_body.is_none().then(|| cut(&response.body, 512)),
+        "body_preview": (json_body.is_none() && include_secrets)
+            .then(|| cut(&response.body, 512)),
     })
 }
 
@@ -536,27 +609,53 @@ fn shape(value: &Value) -> Value {
 fn collect_assertions(path: &str, value: &Value, lines: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
-            for key in map.keys() {
-                lines.push(format!(
-                    "assert({path}.{} != undefined, \"{} exists\");",
-                    json!(key),
-                    key
-                ));
-            }
             for (key, child) in map {
-                collect_assertions(&format!("{path}.{}", json!(key)), child, lines);
+                if let Some(child_path) = field_path(path, key) {
+                    lines.push(format!(
+                        "test({}, {} != null)",
+                        json!(format!("{key} exists")),
+                        child_path
+                    ));
+                    collect_assertions(&child_path, child, lines);
+                } else {
+                    lines.push(format!(
+                        "test({}, contains({}, {}))",
+                        json!(format!("{key} exists")),
+                        path,
+                        json!(key)
+                    ));
+                }
             }
         }
-        Value::Array(items) => {
+        Value::Array(_) => {
             lines.push(format!(
-                "assert(Array.isArray({path}), \"{path} is an array\");"
+                "test({}, {} != null)",
+                json!(format!("{path} is present")),
+                path
             ));
-            if let Some(first) = items.first() {
-                collect_assertions(&format!("{path}[0]"), first, lines);
-            }
+            // The script engine has no indexing, so only the array's
+            // presence is checkable; its items are covered by the response
+            // shape instead.
         }
         _ => {}
     }
+}
+
+/// A `.field` path the script parser accepts, or `None` for names that need
+/// bracket notation the interpreter doesn't support.
+fn field_path(parent: &str, key: &str) -> Option<String> {
+    let mut chars = key.chars();
+    let first = chars.next()?;
+    if !(first.is_alphabetic() || first == '_') {
+        return None;
+    }
+    if !chars.all(|ch| ch.is_alphanumeric() || ch == '_') {
+        return None;
+    }
+    if matches!(key, "let" | "if" | "else" | "true" | "false" | "null") {
+        return None;
+    }
+    Some(format!("{parent}.{key}"))
 }
 
 fn validate_schema(value: &Value, schema: &Value, path: &str, errors: &mut Vec<Value>) {
@@ -680,6 +779,24 @@ fn cut(text: &str, cap: usize) -> String {
         end -= 1;
     }
     text[..end].to_owned()
+}
+
+/// Header values for a diff: credential-looking names keep their name but
+/// not their value.
+fn safe_headers(headers: &HashMap<String, String>) -> HashMap<String, String> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.clone(),
+                if rustman_core::secrets::is_credential_name(name) {
+                    "***".to_owned()
+                } else {
+                    value.clone()
+                },
+            )
+        })
+        .collect()
 }
 
 /// Formats a variable row for the environment comparison output.

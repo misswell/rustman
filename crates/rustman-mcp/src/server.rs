@@ -146,7 +146,7 @@ impl RustmanServer {
 
     #[tool(
         name = "send_request",
-        description = "Send a saved request: environment substitution, the global and request pre-request scripts, the HTTP call and test scripts all run as in the GUI. History is recorded by default."
+        description = "Send a saved request: environment substitution, the global and request pre-request scripts, the HTTP call and test scripts all run as in the GUI. History is recorded by default. Response secrets stay masked unless include_secrets is true in full_access mode."
     )]
     async fn send_request(
         &self,
@@ -175,6 +175,18 @@ impl RustmanServer {
         Parameters(input): Parameters<GetLastResponseInput>,
     ) -> CallToolResult {
         self.dispatch("requests.last_response", &input).await
+    }
+
+    #[tool(
+        name = "capture_response_value",
+        description = "Extract a JSON path from a request's last response and save it as an environment variable without returning the value. Use this to keep a login token while Read Write permission still masks secrets."
+    )]
+    async fn capture_response_value(
+        &self,
+        Parameters(input): Parameters<CaptureResponseValueInput>,
+    ) -> CallToolResult {
+        self.dispatch("requests.capture_response_value", &input)
+            .await
     }
 
     // -- Collections and folders -------------------------------------------
@@ -448,7 +460,7 @@ impl RustmanServer {
 
     #[tool(
         name = "get_history_detail",
-        description = "The full request and response of one history entry."
+        description = "The request and recorded response snapshot of one history entry. Secrets stay masked unless include_secrets is true in full_access mode."
     )]
     async fn get_history_detail(
         &self,
@@ -601,7 +613,7 @@ impl RustmanServer {
 
     #[tool(
         name = "benchmark_request",
-        description = "Send a request N times sequentially and report timing statistics."
+        description = "Send a request N times sequentially and report timing statistics. Needs full_access and confirm: true."
     )]
     async fn benchmark_request(
         &self,
@@ -612,7 +624,7 @@ impl RustmanServer {
 
     #[tool(
         name = "run_load_test",
-        description = "Send a bounded concurrent load test (at most 1000 requests, 32 at a time) and report throughput and status counts."
+        description = "Send a bounded concurrent load test (at most 1000 requests, 32 at a time) and report throughput and status counts. Needs full_access and confirm: true."
     )]
     async fn run_load_test(
         &self,

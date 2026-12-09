@@ -5065,7 +5065,7 @@ dependencies = [
 
 [[package]]
 name = "rustman"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "base64 0.23.0",
@@ -5105,7 +5105,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dirs",
  "log",
@@ -5122,7 +5122,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.0",
  "hmac",
@@ -5145,7 +5145,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-formats"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.0",
  "log",
@@ -5159,7 +5159,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-git"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "git2",
  "log",
@@ -5172,7 +5172,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-http"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-compression",
  "base64 0.23.0",
@@ -5190,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-ipc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "log",
@@ -5205,7 +5205,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-mcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "axum",
  "dirs",
@@ -5220,11 +5220,12 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "tower",
 ]
 
 [[package]]
 name = "rustman-script"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rustman-core",
  "rustman-engine",
@@ -5232,7 +5233,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-service"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "log",
  "reqwest",
@@ -5254,7 +5255,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-store"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "log",
  "rusqlite",
@@ -5268,7 +5269,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-testkit"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rustman-core",
  "serde",
@@ -5278,7 +5279,7 @@ dependencies = [
 
 [[package]]
 name = "rustman-update"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "flate2",
  "log",

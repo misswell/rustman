@@ -520,6 +520,7 @@ pub fn history_entry() -> HistoryEntry {
         status: 201,
         duration_ms: 87,
         request,
+        response: None,
         omitted: Vec::new(),
     }
 }
