@@ -5,6 +5,7 @@ pub(crate) enum UpdateError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[cfg(not(target_os = "macos"))]
     #[error("{0}")]
     Unsupported(String),
     #[error("release {release} has no '{target}*{extension}' asset")]

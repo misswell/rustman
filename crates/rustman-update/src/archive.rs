@@ -175,7 +175,9 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            Self(std::env::temp_dir().join(format!("rustmanx-update-{name}-{}", std::process::id())))
+            Self(
+                std::env::temp_dir().join(format!("rustmanx-update-{name}-{}", std::process::id())),
+            )
         }
     }
 

@@ -16,7 +16,7 @@ const LOCK_FILE: &str = "rustman.lock";
 /// for a banner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadOnly {
-    /// Another app holds the data directory — Rustman or RustmanX, they
+    /// Another app holds the data directory — Rustman or `RustmanX`, they
     /// share it.
     InUse,
     /// The database was last written by a newer build, whose data this one

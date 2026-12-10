@@ -75,7 +75,10 @@ fn repo() -> String {
 fn repo_from(overridden: Option<String>) -> String {
     overridden
         .map(|slug| slug.trim().to_owned())
-        .filter(|slug| slug.split_once('/').is_some_and(|(owner, repo)| !owner.is_empty() && !repo.is_empty()))
+        .filter(|slug| {
+            slug.split_once('/')
+                .is_some_and(|(owner, repo)| !owner.is_empty() && !repo.is_empty())
+        })
         .unwrap_or_else(|| DEFAULT_REPO.to_owned())
 }
 
@@ -333,8 +336,14 @@ fn build_rank(suffix: &str) -> i64 {
         return if suffix.is_empty() { 0 } else { -1 };
     };
     let mut parts = rest.split('.');
-    let day = parts.next().and_then(|d| d.parse::<i64>().ok()).unwrap_or(0);
-    let nth = parts.next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+    let day = parts
+        .next()
+        .and_then(|d| d.parse::<i64>().ok())
+        .unwrap_or(0);
+    let nth = parts
+        .next()
+        .and_then(|n| n.parse::<i64>().ok())
+        .unwrap_or(0);
     day.saturating_mul(1_000).saturating_add(nth)
 }
 
@@ -361,8 +370,14 @@ mod tests {
         assert!(version_gt("0.4.1-fork.20261210", "0.4.1-fork.20261209"));
         assert!(version_gt("0.4.1-fork.20261209.2", "0.4.1-fork.20261209"));
         assert!(!version_gt("0.4.1-fork.20261209", "0.4.1-fork.20261209"));
-        assert!(!version_gt("0.4.1", "0.4.1-fork.20261209"), "a plain release is not newer than its fork build");
-        assert!(version_gt("0.4.2", "0.4.1-fork.20261210"), "a newer core version beats any earlier fork build");
+        assert!(
+            !version_gt("0.4.1", "0.4.1-fork.20261209"),
+            "a plain release is not newer than its fork build"
+        );
+        assert!(
+            version_gt("0.4.2", "0.4.1-fork.20261210"),
+            "a newer core version beats any earlier fork build"
+        );
     }
 
     /// The channel is this fork's, never upstream's: their archives name a
@@ -370,7 +385,11 @@ mod tests {
     #[test]
     fn the_channel_is_this_forks_repository() {
         assert_eq!(DEFAULT_REPO, "misswell/rustman");
-        assert!(!latest_release_api().contains("rust-man-org"), "{}", latest_release_api());
+        assert!(
+            !latest_release_api().contains("rust-man-org"),
+            "{}",
+            latest_release_api()
+        );
         assert!(
             latest_release_api().ends_with("/repos/misswell/rustman/releases/latest"),
             "{}",
@@ -380,13 +399,26 @@ mod tests {
 
     #[test]
     fn the_update_repository_can_be_overridden() {
-        assert_eq!(repo_from(Some("staging/rustmanx".to_owned())), "staging/rustmanx");
-        assert_eq!(repo_from(Some("  staging/rustmanx  ".to_owned())), "staging/rustmanx");
+        assert_eq!(
+            repo_from(Some("staging/rustmanx".to_owned())),
+            "staging/rustmanx"
+        );
+        assert_eq!(
+            repo_from(Some("  staging/rustmanx  ".to_owned())),
+            "staging/rustmanx"
+        );
         for malformed in ["not-a-slug", "/repo", "owner/", "", "   "] {
-            assert_eq!(repo_from(Some(malformed.to_owned())), DEFAULT_REPO, "{malformed:?} is ignored");
+            assert_eq!(
+                repo_from(Some(malformed.to_owned())),
+                DEFAULT_REPO,
+                "{malformed:?} is ignored"
+            );
         }
         assert_eq!(repo_from(None), DEFAULT_REPO);
-        assert_eq!(latest_release_api_for("owner/repo"), "https://api.github.com/repos/owner/repo/releases/latest");
+        assert_eq!(
+            latest_release_api_for("owner/repo"),
+            "https://api.github.com/repos/owner/repo/releases/latest"
+        );
     }
 
     fn asset(name: &str) -> GhAsset {
