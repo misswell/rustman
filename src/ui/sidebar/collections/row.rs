@@ -2,8 +2,8 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, container, hover, row, stack, text, text_input};
-use iced::{Alignment, Background, Color, Element, Length, Padding};
+use iced::widget::{Space, container, hover, row, stack, text, text_editor};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::tree::{DropZones, NodeKind, drop_zones};
 use crate::domain::request::HttpMethod;
@@ -12,11 +12,11 @@ use crate::state::sidebar::{Rename, TreeDrag, rename_input_id};
 use crate::ui::components::click_outside::click_outside;
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align};
-use crate::ui::components::{button, field, tooltip};
+use crate::ui::components::{Surface, button, field, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_LG, ICON_SM, MONO, ROW_HEIGHT, SPACE_MD, SPACE_XS, TAB_INDICATOR,
-    TEXT_CAPTION, TEXT_MD, Tokens,
+    CONTROL_SM, ICON_LG, ICON_SM, LINE_MD, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS,
+    TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, Tokens, line,
 };
 use crate::ui::tree_label::{Face, Measured};
 
@@ -31,14 +31,15 @@ const DISCLOSURE: f32 = ICON_LG;
 const INDENT: f32 = DISCLOSURE + SPACE_XS;
 /// Room kept free at the right for the "…" button.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
+const RENAME_PADDING: f32 = SPACE_XS + 2.0;
+const RENAME_LONG_HEIGHT: f32 = 3.0 * LINE_MD + 8.0;
 
 /// Gap between the method column and the name after it.
 pub const METHOD_GAP: f32 = SPACE_MD;
 
 /// Width of the method column alone: the widest method label, on the spacing
-/// grid. Labels are right-aligned inside it, so the gap to the name is
-/// [`METHOD_GAP`] for every method instead of growing as the label shortens
-/// (a "PUT" in a left-aligned column left a hole before the name).
+/// grid. The tree uses this width to align request names while keeping
+/// method labels at the start of their nesting level.
 pub static METHOD_LABEL: LazyLock<f32> = LazyLock::new(|| {
     let widest = HttpMethod::all()
         .iter()
@@ -51,8 +52,8 @@ pub static METHOD_LABEL: LazyLock<f32> = LazyLock::new(|| {
 /// before the name starts.
 pub static METHOD_COLUMN: LazyLock<f32> = LazyLock::new(|| *METHOD_LABEL + METHOD_GAP);
 
-/// The method of a row: right-aligned in [`METHOD_LABEL`], for the tree,
-/// the history list and the open-tabs menu. Callers put [`METHOD_GAP`]
+/// The method of a row: right-aligned in [`METHOD_LABEL`], for the history
+/// list and the open-tabs menu. Callers put [`METHOD_GAP`]
 /// between this and the name.
 pub fn method_label<'a, M: 'a>(method: &str, size: f32, color: Color) -> Element<'a, M> {
     text(method.to_owned())
@@ -70,6 +71,7 @@ pub struct Context<'a> {
     pub t: &'static Tokens,
     pub selected: Option<&'a str>,
     pub renaming: Option<&'a Rename>,
+    pub rename_height: f32,
     pub menu: Option<&'a str>,
     pub drag: Option<Drag<'a>>,
 }
@@ -103,13 +105,15 @@ impl<'a> Drag<'a> {
 }
 
 /// The row element for `line`, the `index`th visible row.
-pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Message> {
+pub fn view<'a>(cx: &Context<'a>, index: usize, line: &Line) -> Element<'a, Message> {
     let row = &line.row;
     if let RowKind::Empty { parent_is_collection } = row.kind {
         return empty_row(cx.t, row.id.clone(), row.depth, parent_is_collection);
     }
-    if cx.renaming.is_some_and(|r| r.target.id() == row.id) {
-        return rename_row(cx, row);
+    if let Some(rename) = cx.renaming.filter(|rename| rename.target.id() == row.id)
+        && let Some(editor) = &rename.editor
+    {
+        return rename_row(cx.t, row, editor, cx.rename_height);
     }
     let menu_open = cx.menu == Some(row.id.as_str());
     let panel = menu_open.then(|| row_menu(cx.t, row));
@@ -235,7 +239,13 @@ fn lead_width(row: &Row) -> f32 {
 fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
     let (lead, gap): (Element<'static, Message>, f32) = match &line.row.kind {
         RowKind::Request { method, .. } => (
-            method_label(method.as_str(), TEXT_CAPTION, t.method_color(method.as_str())),
+            text(method.as_str().to_owned())
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(t.method_color(method.as_str()))
+                .width(*METHOD_LABEL)
+                .wrapping(Wrapping::None)
+                .into(),
             METHOD_GAP,
         ),
         RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
@@ -263,7 +273,7 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
     let mut buttons = row![].align_y(Alignment::Center);
     if let RowKind::Collection { refreshable: true, .. } = item.kind {
         let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(refresh_message(item.id.clone()));
-        buttons = buttons.push(tooltip(t, refresh, "Refresh from source", None));
+        buttons = buttons.push(tooltip(t, refresh, t.tr("Refresh from source", "从来源刷新"), None));
     }
     container(buttons.push(more))
         .width(Length::Fill)
@@ -277,26 +287,58 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
         .into()
 }
 
-fn rename_row(cx: &Context<'_>, row: &Row) -> Element<'static, Message> {
-    let t = cx.t;
-    let indent = SPACE_MD + row.depth as f32 * INDENT;
+pub fn rename_height(line: &Line, width: f32) -> f32 {
+    let inner_width = width - rename_indent(&line.row) - SPACE_MD - 2.0 * RENAME_PADDING;
+    if line.label.width() + 2.0 > inner_width || line.row.name.contains(['\r', '\n']) {
+        RENAME_LONG_HEIGHT
+    } else {
+        ROW_HEIGHT
+    }
+}
+
+fn rename_indent(row: &Row) -> f32 {
+    SPACE_MD + row.depth as f32 * INDENT
+}
+
+fn rename_row<'a>(t: &'static Tokens, row: &Row, editor: &'a text_editor::Content, height: f32) -> Element<'a, Message> {
+    use text_editor::{Binding, Status};
+
     let input = click_outside(
-        text_input("Name", &row.name)
+        text_editor(editor)
             .id(rename_input_id())
-            .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
-            .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
+            .placeholder(t.tr("Name", "名称"))
+            .on_action(|action| Message::Sidebar(SidebarMsg::RenameEditorAction(action)))
+            .key_binding(|key| match Binding::from_key_press(key) {
+                Some(Binding::Enter) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::RenameFinished))),
+                Some(Binding::Unfocus) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::CancelRename))),
+                binding => binding,
+            })
+            .font(face(row).font())
             .size(TEXT_MD)
-            .padding([2.0, SPACE_XS + 2.0])
-            .style(move |_, status| field::field(t, status)),
+            .line_height(line(LINE_MD))
+            .height(height - 4.0)
+            .padding([2.0, RENAME_PADDING])
+            .wrapping(Wrapping::WordOrGlyph)
+            .style(move |_, status| text_editor::Style {
+                background: Background::Color(t.surface),
+                border: Border {
+                    color: field::field_border(t, Surface::Canvas, matches!(status, Status::Hovered | Status::Focused { .. })),
+                    width: 1.0,
+                    radius: RADIUS_SM.into(),
+                },
+                placeholder: t.text_subtle,
+                value: t.text,
+                selection: field::selection(t),
+            }),
         Message::Sidebar(SidebarMsg::RenameFinished),
     );
     container(input)
         .padding(Padding {
-            left: indent,
+            left: rename_indent(row),
             right: SPACE_MD,
             ..Padding::ZERO
         })
-        .height(ROW_HEIGHT)
+        .height(height)
         .align_y(Alignment::Center)
         .width(Length::Fill)
         .into()
@@ -312,7 +354,7 @@ fn empty_row(
 ) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_SM),
-        text("Add a request").size(TEXT_MD),
+        text(t.tr("Add a request", "添加请求")).size(TEXT_MD),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);

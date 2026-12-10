@@ -13,4 +13,4 @@ pub use client::{Client, IpcError, token_from};
 pub use endpoint::Endpoint;
 pub use framing::{FrameError, MAX_FRAME};
 pub use protocol::{Frame, Hello, PROTOCOL_VERSION, Request, Response, RpcError, Welcome, methods};
-pub use server::{Handler, serve};
+pub use server::{Handler, serve, serve_when_ready};

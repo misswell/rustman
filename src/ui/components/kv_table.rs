@@ -166,7 +166,7 @@ fn cell<'a, M: Clone + 'a>(
         .into()
 }
 
-fn checkbox_style(t: &Tokens, status: iced::widget::checkbox::Status) -> iced::widget::checkbox::Style {
+pub(crate) fn checkbox_style(t: &Tokens, status: iced::widget::checkbox::Status) -> iced::widget::checkbox::Style {
     use iced::widget::checkbox::Status;
     let checked = matches!(
         status,

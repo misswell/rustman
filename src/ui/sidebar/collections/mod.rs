@@ -41,7 +41,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let open = state.chrome.open_menu == Some(MenuId::SidebarNew);
     let label = hrow![
-        text("New").size(TEXT_SM).font(UI_FONT_MEDIUM),
+        text(t.tr("New", "新建")).size(TEXT_SM).font(UI_FONT_MEDIUM),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
     ]
     .spacing(SPACE_XS)
@@ -62,7 +62,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let new = menus::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed));
     container(
         hrow![
-            text("Collections").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Collections", "集合")).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             new,
         ]
@@ -86,30 +86,34 @@ const BLOCK: usize = 16;
 const OVERSCAN: f32 = 8.0;
 
 fn tree<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    responsive(move |size| blocks(state, t, size.height)).into()
+    responsive(move |size| blocks(state, t, size)).into()
 }
 
-fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element<'a, Message> {
+fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: iced::Size) -> Element<'a, Message> {
     let mut cache = state.sidebar.tree_cache.borrow_mut();
     let lines = cache.sync(state);
+    let renaming = state.sidebar.renaming.as_ref().filter(|rename| rename.editor.is_some());
+    let rename_index = renaming.and_then(|rename| lines.iter().position(|line| line.row.id == rename.target.id()));
+    let rename_height = rename_index.map_or(ROW_HEIGHT, |i| row::rename_height(&lines[i], viewport.width));
     let cx = Context {
         t,
         selected: selected_request(state),
-        renaming: state.sidebar.renaming.as_ref(),
+        renaming,
+        rename_height,
         menu: state.sidebar.context_menu.as_deref(),
         drag: state.sidebar.drag.as_ref().and_then(|d| Drag::find(d, lines)),
     };
     // A row being renamed, showing its menu or pressed keeps its widgets
     // even scrolled away: they hold the focused field and the gesture.
     let keep = |id: &str| {
-        cx.renaming.is_some_and(|r| r.target.id() == id)
-            || cx.menu == Some(id)
-            || state.sidebar.drag.as_ref().is_some_and(|d| d.item == id)
+        cx.menu == Some(id) || state.sidebar.drag.as_ref().is_some_and(|d| d.item == id)
     };
     let kept: Vec<usize> = (0..lines.len()).filter(|&i| keep(&lines[i].row.id)).map(|i| i / BLOCK).collect();
-    let near = blocks_near(state.sidebar.tree_scroll, viewport, lines.len());
+    let rename_block = rename_index.map(|i| i / BLOCK);
+    let expanded = rename_index.map(|i| (i, rename_height - ROW_HEIGHT));
+    let near = blocks_near(state.sidebar.tree_scroll, viewport.height, lines.len(), expanded);
     let built = lines.chunks(BLOCK).enumerate().map(|(b, chunk)| -> Element<'a, Message> {
-        if near.contains(&b) || kept.contains(&b) {
+        if near.contains(&b) || rename_block == Some(b) || kept.contains(&b) {
             column((b * BLOCK..).zip(chunk).map(|(i, line)| row::view(&cx, i, line))).into()
         } else {
             Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
@@ -123,11 +127,17 @@ fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element
 
 /// The blocks of a `rows`-row tree scrolled to `scroll` in a `viewport`-tall
 /// area that are on screen or within [`OVERSCAN`] rows of it.
-fn blocks_near(scroll: f32, viewport: f32, rows: usize) -> Range<usize> {
-    let content = rows as f32 * ROW_HEIGHT + 2.0 * SPACE_XS;
+fn blocks_near(scroll: f32, viewport: f32, rows: usize, expanded: Option<(usize, f32)>) -> Range<usize> {
+    let extra = expanded.map_or(0.0, |(_, extra)| extra);
+    let content = rows as f32 * ROW_HEIGHT + 2.0 * SPACE_XS + extra;
     let top = scroll.min(content - viewport).max(0.0) - SPACE_XS;
-    let first = (top / ROW_HEIGHT - OVERSCAN).max(0.0) as usize;
-    let last = (((top + viewport) / ROW_HEIGHT).ceil() + OVERSCAN).max(0.0) as usize;
+    // Collapse the extra editor height before mapping positions to fixed-size blocks.
+    let collapse = |y: f32| match expanded {
+        Some((index, extra)) => y - (y - (index + 1) as f32 * ROW_HEIGHT).clamp(0.0, extra),
+        None => y,
+    };
+    let first = (collapse(top) / ROW_HEIGHT - OVERSCAN).max(0.0) as usize;
+    let last = ((collapse(top + viewport) / ROW_HEIGHT).ceil() + OVERSCAN).max(0.0) as usize;
     first / BLOCK..last.min(rows).div_ceil(BLOCK)
 }
 
@@ -140,17 +150,17 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     let create = button_with_icon(
         t,
         icons::folder_plus(),
-        "Create a collection",
+        t.tr("Create a collection", "创建集合"),
         Variant::Secondary,
         Size::Regular,
     )
     .on_press(Message::Sidebar(SidebarMsg::NewCollection));
-    let import = button_with_icon(t, icons::import(), "Import", Variant::Ghost, Size::Regular)
+    let import = button_with_icon(t, icons::import(), t.tr("Import", "导入"), Variant::Ghost, Size::Regular)
         .on_press(Message::Import(ImportMsg::ImportCollectionFile));
     container(
         column![
-            text("No collections yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Collections group related requests. Save a request into one, or import from Postman or OpenAPI.")
+            text(t.tr("No collections yet", "还没有集合")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Collections group related requests. Save a request into one, or import from Postman or OpenAPI.", "集合用于组织相关请求。将请求保存到集合，或从 Postman 或 OpenAPI 导入。"))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),
@@ -177,12 +187,12 @@ mod tests {
 
     const REQUESTS: usize = 2_000;
 
-    /// What a frame of the window holds: every text, the text inputs' ids,
+    /// What a frame of the window holds: every text, the focusable widgets' ids,
     /// and the content height of each scrollable.
     #[derive(Default)]
     struct Frame {
         texts: Vec<String>,
-        inputs: Vec<(Option<Id>, Rectangle)>,
+        focusable: Vec<(Option<Id>, Rectangle)>,
         extents: Vec<f32>,
     }
 
@@ -195,8 +205,8 @@ mod tests {
             self.texts.push(text.to_owned());
         }
 
-        fn text_input(&mut self, id: Option<&Id>, bounds: Rectangle, _state: &mut dyn operation::TextInput) {
-            self.inputs.push((id.cloned(), bounds));
+        fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _state: &mut dyn operation::Focusable) {
+            self.focusable.push((id.cloned(), bounds));
         }
 
         fn scrollable(
@@ -262,11 +272,11 @@ mod tests {
         let dir = TempDir::new("tree-rename");
         let mut state = big_tree(&dir);
         let last = state.requests["c"][REQUESTS - 1].id.clone();
-        state.sidebar.renaming = Some(Rename {
-            target: RenameTarget::Request { id: last, collection_id: "c".into() },
-            original: format!("Request {}", REQUESTS - 1),
-        });
-        let ids: Vec<Option<Id>> = frame(&state).inputs.into_iter().map(|(id, _)| id).collect();
+        state.sidebar.renaming = Some(Rename::new(
+            RenameTarget::Request { id: last, collection_id: "c".into() },
+            format!("Request {}", REQUESTS - 1),
+        ));
+        let ids: Vec<Option<Id>> = frame(&state).focusable.into_iter().map(|(id, _)| id).collect();
         assert!(ids.contains(&Some(rename_input_id())));
     }
 
@@ -274,7 +284,7 @@ mod tests {
     fn rename_field(state: &AppState) -> Rectangle {
         let frame = frame(state);
         let (_, bounds) = frame
-            .inputs
+            .focusable
             .iter()
             .find(|(id, _)| id.as_ref() == Some(&rename_input_id()))
             .expect("the rename field is on screen");
@@ -310,10 +320,10 @@ mod tests {
         let dir = TempDir::new("tree-rename-outside");
         let mut state = big_tree(&dir);
         let id = state.requests["c"][0].id.clone();
-        state.sidebar.renaming = Some(Rename {
-            target: RenameTarget::Request { id, collection_id: "c".into() },
-            original: "Request 0".into(),
-        });
+        state.sidebar.renaming = Some(Rename::new(
+            RenameTarget::Request { id, collection_id: "c".into() },
+            "Request 0".into(),
+        ));
         let field = rename_field(&state);
         let inside = Point::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
         assert!(!commits(&press_at(&state, inside)), "a press in the field is editing, not committing");
@@ -327,12 +337,31 @@ mod tests {
     }
 
     #[test]
+    fn renaming_a_long_name_expands_the_editor_and_scroll_extent() {
+        let dir = TempDir::new("tree-long-rename");
+        let mut state = big_tree(&dir);
+        let request = &mut state.requests.get_mut("c").expect("test collection")[0];
+        let target = RenameTarget::Request { id: request.id.clone(), collection_id: "c".into() };
+        state.sidebar.renaming = Some(Rename::new(target.clone(), request.name.clone()));
+        let short = rename_field(&state);
+
+        let name = format!("https://example.test/{}", "long-path/".repeat(20));
+        state.requests.get_mut("c").expect("test collection")[0].name.clone_from(&name);
+        state.sidebar.renaming = Some(Rename::new(target, name));
+        let long = rename_field(&state);
+        assert!(long.height >= 2.0 * short.height, "{short:?} -> {long:?}");
+        let expected = (REQUESTS + 1) as f32 * ROW_HEIGHT + 2.0 * SPACE_XS + long.height - short.height;
+        assert!(frame(&state).extents.contains(&expected));
+    }
+
+    #[test]
     fn the_built_blocks_follow_the_scroll() {
         let viewport = 20.0 * ROW_HEIGHT;
-        assert_eq!(blocks_near(0.0, viewport, 5), 0..1);
-        assert_eq!(blocks_near(0.0, viewport, 2_000), 0..2);
-        assert_eq!(blocks_near(1_000.0 * ROW_HEIGHT, viewport, 2_000), 61..65);
-        assert_eq!(blocks_near(1.0e9, viewport, 2_000), 123..125, "an offset past the end shows the end");
-        assert_eq!(blocks_near(0.0, f32::INFINITY, 2_000), 0..125);
+        assert_eq!(blocks_near(0.0, viewport, 5, None), 0..1);
+        assert_eq!(blocks_near(0.0, viewport, 2_000, None), 0..2);
+        assert_eq!(blocks_near(1_000.0 * ROW_HEIGHT, viewport, 2_000, None), 61..65);
+        assert_eq!(blocks_near(1.0e9, viewport, 2_000, None), 123..125, "an offset past the end shows the end");
+        assert_eq!(blocks_near(0.0, f32::INFINITY, 2_000, None), 0..125);
+        assert_eq!(blocks_near(1_000.0 * ROW_HEIGHT + 40.0, viewport, 2_000, Some((5, 40.0))), 61..65);
     }
 }

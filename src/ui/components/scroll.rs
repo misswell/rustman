@@ -21,6 +21,10 @@ pub fn vertical<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) ->
     styled(t, content, Direction::Vertical(bar()))
 }
 
+pub fn horizontal<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
+    styled(t, content, Direction::Horizontal(bar()))
+}
+
 /// Scrolls with the wheel and trackpad but never draws a bar, not even on
 /// hover, and reserves no gutter.
 pub fn hidden<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {

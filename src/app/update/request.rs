@@ -263,16 +263,22 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     tab.url_editor
                         .perform(UrlAction::Edit(UrlEdit::Paste(Arc::new(clean))));
                     let new_url = tab.url_editor.text();
-                    return handle(state, RequestMsg::UrlChanged(new_url));
+                    let reveal = crate::ui::request::url_bar::reveal_cursor(tab, &new_url);
+                    return Task::batch([handle(state, RequestMsg::UrlChanged(new_url)), reveal]);
                 }
                 action => {
                     let edits = url_action_edits_content(&action);
+                    let reveal_cursor = matches!(action, UrlAction::Move(_) | UrlAction::Select(_));
                     tab.url_editor.perform(action);
                     // Only content edits flow on to params, undo and dirty;
                     // navigation and selection mark nothing.
                     if edits {
                         let new_url = tab.url_editor.text();
-                        return handle(state, RequestMsg::UrlChanged(new_url));
+                        let reveal = crate::ui::request::url_bar::reveal_cursor(tab, &new_url);
+                        return Task::batch([handle(state, RequestMsg::UrlChanged(new_url)), reveal]);
+                    }
+                    if reveal_cursor {
+                        return crate::ui::request::url_bar::reveal_cursor(tab, &tab.url);
                     }
                     return Task::none();
                 }
@@ -744,6 +750,12 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             });
             tab.modified = true;
         }
+        RequestMsg::FormFieldToggled(id) => {
+            if let Some(field) = tab.form_fields.iter_mut().find(|field| field.id == id) {
+                field.enabled = !field.enabled;
+                tab.modified = true;
+            }
+        }
         RequestMsg::FormFieldRemoved(id) => {
             if let Some(i) = tab.form_fields.iter().position(|f| f.id == id) {
                 tab.drop_form_expand(&id);
@@ -965,7 +977,7 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
             EditClass::BodyText
         }
         M::FormFieldAdded => Discrete(Keeps::Form),
-        M::FormFieldRemoved(id) | M::FormFieldTypeToggled(id) => picked(form(id).is_some(), Keeps::Form),
+        M::FormFieldRemoved(id) | M::FormFieldTypeToggled(id) | M::FormFieldToggled(id) => picked(form(id).is_some(), Keeps::Form),
         M::FormFieldKeyChanged(id, v) => form(id).map_or(Skip, |f| typed(&f.key, v, K::FormKey(id.clone()), Keeps::Form)),
         M::FormFieldValueChanged(id, v) => form(id).map_or(Skip, |f| typed(&f.value, v, K::FormValue(id.clone()), Keeps::Form)),
         M::FormValueEdited(id, iced_code_editor::Message::Paste(_)) => picked(form(id).is_some(), Keeps::Form),
@@ -1436,6 +1448,17 @@ mod command_import_tests {
         let mut tab = RequestTabState::new();
         let notes = import(&mut tab, "curl -d @body.json https://x.io");
         assert!(import_status(&notes).contains("body.json"));
+    }
+
+    #[test]
+    fn import_named_urlencoded_data_as_editable_fields() {
+        let mut tab = RequestTabState::new();
+        import(&mut tab, "curl https://x.io --data-urlencode 'name=A B' --data-urlencode 'scope=a=b' --data-urlencode 'empty='");
+        assert_eq!(tab.body_type, BodyType::UrlEncoded);
+        assert_eq!(tab.form_fields.iter().map(|f| (f.key.as_str(), f.value.as_str())).collect::<Vec<_>>(), [("name", "A B"), ("scope", "a=b"), ("empty", "")]);
+        import(&mut tab, "curl https://x.io --data-urlencode 'name=A B' -d raw=yes");
+        assert_eq!(tab.body_type, BodyType::Text);
+        assert_eq!(tab.body_editor.content(), "name=A%20B&raw=yes");
     }
 
     #[test]
@@ -2263,6 +2286,7 @@ fn apply_parsed_command(
         body,
         cookies,
         form,
+        urlencoded_fields,
         mut notes,
     } = parsed;
 
@@ -2313,7 +2337,7 @@ fn apply_parsed_command(
     }
 
     let has_body = body.is_some();
-    if let Some(body) = body {
+    if let Some(body) = body.filter(|_| urlencoded_fields.is_empty()) {
         let is_json = content_type.as_deref().is_some_and(|ct| ct.contains("json"))
             || rustman_core::text::is_json_document(&body);
         let (body_type, syntax) = if is_json { (BodyType::Json, "json") } else { (BodyType::Text, "txt") };
@@ -2322,8 +2346,9 @@ fn apply_parsed_command(
     }
 
     let mut uploads = Vec::new();
-    if !form.is_empty() {
-        tab.body_type = BodyType::FormData;
+    if !urlencoded_fields.is_empty() || !form.is_empty() {
+        let (kind, form) = if urlencoded_fields.is_empty() { (BodyType::FormData, form) } else { (BodyType::UrlEncoded, urlencoded_fields) };
+        tab.body_type = kind;
         // Fresh rows, fresh ids: any expanded viewers point at dead rows.
         tab.form_viewers.clear();
         tab.form_fields = form

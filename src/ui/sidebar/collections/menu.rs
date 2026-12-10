@@ -18,7 +18,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     let id = row.id.clone();
     let mut entries: Vec<Entry<'static, Message>> = Vec::new();
     let delete = |msg: SidebarMsg| -> Entry<'static, Message> {
-        Item::new("Delete", side(msg))
+        Item::new(t.tr("Delete", "删除"), side(msg))
             .icon(icons::trash())
             .styled(t.on_raised.status.error, UI_FONT)
             .into()
@@ -26,21 +26,21 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     match &row.kind {
         RowKind::Collection { .. } | RowKind::Folder { .. } => {
             let parent_is_collection = matches!(row.kind, RowKind::Collection { .. });
-            entries.push(new_request(id.clone(), parent_is_collection));
-            entries.push(new_folder(id.clone(), parent_is_collection));
+            entries.push(new_request(t, id.clone(), parent_is_collection));
+            entries.push(new_folder(t, id.clone(), parent_is_collection));
             entries.push(Entry::Separator);
             let target = if parent_is_collection {
                 RenameTarget::Collection { id: id.clone() }
             } else {
                 RenameTarget::Group { id: id.clone() }
             };
-            entries.push(rename(target));
+            entries.push(rename(t, target));
             if let RowKind::Collection { refreshable: true, .. } = row.kind {
-                entries.push(refresh(id.clone()));
+                entries.push(refresh(t, id.clone()));
             }
             if parent_is_collection {
                 entries.push(
-                    Item::new("Export…", Message::Import(ImportMsg::OpenExportDialog(id.clone())))
+                    Item::new(t.tr("Export…", "导出…"), Message::Import(ImportMsg::OpenExportDialog(id.clone())))
                         .icon(icons::export())
                         .into(),
                 );
@@ -55,7 +55,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::Request { collection_id, .. } => {
             entries.push(
                 Item::new(
-                    "Duplicate",
+                    t.tr("Duplicate", "复制"),
                     side(SidebarMsg::CloneRequest {
                         id: id.clone(),
                         collection_id: collection_id.clone(),
@@ -64,7 +64,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 .icon(icons::copy())
                 .into(),
             );
-            entries.push(rename(RenameTarget::Request {
+            entries.push(rename(t, RenameTarget::Request {
                 id: id.clone(),
                 collection_id: collection_id.clone(),
             }));
@@ -82,34 +82,34 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
 pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
     let entries = vec![
-        Item::new("New request", Message::Request(RequestMsg::NewTab))
+        Item::new(t.tr("New request", "新建请求"), Message::Request(RequestMsg::NewTab))
             .icon(icons::file_plus())
             .shortcut(shortcut("T"))
             .into(),
-        Item::new("New collection", Message::Sidebar(SidebarMsg::NewCollection))
+        Item::new(t.tr("New collection", "新建集合"), Message::Sidebar(SidebarMsg::NewCollection))
             .icon(icons::folder_plus())
             .into(),
-        Item::new("New folder", Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
+        Item::new(t.tr("New folder", "新建文件夹"), Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
             .icon(icons::folder())
             .into(),
         Entry::Separator,
         Item::new(
-            "Import cURL / Postman / OpenAPI…",
+            t.tr("Import cURL / Postman / OpenAPI…", "导入 cURL / Postman / OpenAPI…"),
             Message::Request(RequestMsg::OpenImportDialog),
         )
         .icon(icons::import())
         .shortcut(shortcut("I"))
         .into(),
-        Item::new("Export…", Message::Import(ImportMsg::ExportAllCollections))
+        Item::new(t.tr("Export…", "导出…"), Message::Import(ImportMsg::ExportAllCollections))
             .icon(icons::export())
             .into(),
     ];
     menu::panel(t, entries, NEW_MENU_WIDTH)
 }
 
-fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
+fn new_request(t: &'static Tokens, parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
     Item::new(
-        "New request",
+        t.tr("New request", "新建请求"),
         Message::Sidebar(SidebarMsg::NewRequestIn {
             parent_id,
             parent_is_collection,
@@ -119,9 +119,9 @@ fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, 
     .into()
 }
 
-fn new_folder(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
+fn new_folder(t: &'static Tokens, parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
     Item::new(
-        "New folder",
+        t.tr("New folder", "新建文件夹"),
         Message::Sidebar(SidebarMsg::NewGroupIn {
             parent_id,
             parent_is_collection,
@@ -137,14 +137,14 @@ pub fn refresh_message(collection_id: String) -> Message {
     Message::Import(ImportMsg::Refresh(RefreshMsg::Asked(collection_id)))
 }
 
-fn refresh(collection_id: String) -> Entry<'static, Message> {
-    Item::new("Refresh from source", refresh_message(collection_id))
+fn refresh(t: &'static Tokens, collection_id: String) -> Entry<'static, Message> {
+    Item::new(t.tr("Refresh from source", "从来源刷新"), refresh_message(collection_id))
         .icon(icons::refresh())
         .into()
 }
 
-fn rename(target: RenameTarget) -> Entry<'static, Message> {
-    Item::new("Rename", Message::Sidebar(SidebarMsg::RenameStarted(target)))
+fn rename(t: &'static Tokens, target: RenameTarget) -> Entry<'static, Message> {
+    Item::new(t.tr("Rename", "重命名"), Message::Sidebar(SidebarMsg::RenameStarted(target)))
         .icon(icons::edit())
         .into()
 }

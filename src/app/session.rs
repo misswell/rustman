@@ -57,6 +57,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         sidebar_width: state.sidebar_width,
         sidebar_collapsed: state.sidebar.collapsed,
         theme_idx: state.theme_idx,
+        language: state.language,
         horizontal_layout: state.horizontal_layout,
         panel_split: state.panel_split,
         system_title_bar: state.window_prefs.system_title_bar,
@@ -75,7 +76,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         mcp_enabled: state.mcp_enabled,
         mcp_permission_mode: state.mcp_permission_mode.clone(),
         mcp_http_enabled: state.mcp_http_enabled,
-        mcp_http_port: state.mcp_http_port_text.parse().unwrap_or(7799),
+        mcp_http_port: state.mcp_http_port,
         mcp_allow_private: state.mcp_allow_private,
         mcp_allow_public: state.mcp_allow_public,
         mcp_denied_hosts: denied_hosts(&state.mcp_denied_hosts_text),
@@ -94,6 +95,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
 /// boot into an unusable layout.
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.theme_idx = sess.theme_idx;
+    state.language = sess.language;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
     state.sidebar.collapsed = sess.sidebar_collapsed;
@@ -148,11 +150,8 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         "read_write".to_owned()
     };
     state.mcp_http_enabled = sess.mcp_http_enabled;
-    state.mcp_http_port_text = if sess.mcp_http_port == 0 {
-        "7799".to_owned()
-    } else {
-        sess.mcp_http_port.to_string()
-    };
+    state.mcp_http_port = if sess.mcp_http_port == 0 { 7799 } else { sess.mcp_http_port };
+    state.mcp_http_port_text = state.mcp_http_port.to_string();
     state.mcp_allow_private = sess.mcp_allow_private;
     state.mcp_allow_public = sess.mcp_allow_public;
     state.mcp_denied_hosts_text = sess.mcp_denied_hosts.join(", ");
@@ -218,6 +217,9 @@ mod round_trip_tests {
         };
 
         send(&mut state, Message::Settings(SettingsMsg::ThemeChanged(2)));
+        let language_change = Message::Settings(SettingsMsg::LanguageChanged(crate::ui::i18n::Language::SimplifiedChinese));
+        assert!(crate::app::update::marks_session_dirty(&language_change));
+        send(&mut state, language_change);
         send(
             &mut state,
             Message::Settings(SettingsMsg::LayoutDirectionToggled),
@@ -275,6 +277,8 @@ mod round_trip_tests {
         crate::ui::theme::Palette::set_theme_idx(0);
 
         assert_eq!(restored.theme_idx, 2);
+        assert_eq!(restored.language, crate::ui::i18n::Language::SimplifiedChinese);
+        assert_eq!(restored.tokens().tr("Settings", "设置"), "设置");
         let fresh_layout =
             crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH;
         assert_eq!(

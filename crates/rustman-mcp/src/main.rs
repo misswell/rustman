@@ -32,6 +32,7 @@ running this process takes the data-directory lock and runs headless.
 OPTIONS:
     --data-dir <PATH>     Use this data directory (default: the shared Rustman/RustmanX one)
     --headless            Never connect to the GUI; own the data directory
+    --require-gui         Connect to a running GUI without opening a headless workspace
     --http                Serve Streamable HTTP instead of STDIO
     --host <ADDR>         Loopback HTTP bind address (default 127.0.0.1)
     --port <PORT>         HTTP port (default 7799)
@@ -62,6 +63,7 @@ impl log::Log for StderrLog {
 struct Options {
     data_dir: Option<std::path::PathBuf>,
     headless: bool,
+    require_gui: bool,
     http: bool,
     host: String,
     port: u16,
@@ -92,6 +94,7 @@ fn parse_args() -> Result<Options, String> {
                 options.data_dir = Some(value.into());
             }
             "--headless" => options.headless = true,
+            "--require-gui" => options.require_gui = true,
             "--http" => options.http = true,
             "--host" => {
                 options.host = args
@@ -124,8 +127,8 @@ fn parse_args() -> Result<Options, String> {
             other => return Err(format!("unknown option '{other}'")),
         }
     }
-    if !options.host.is_empty() && !options.http {
-        // Harmless; --host only matters with --http.
+    if options.headless && options.require_gui {
+        return Err("--headless and --require-gui cannot be used together".to_owned());
     }
     Ok(options)
 }
@@ -144,6 +147,11 @@ fn print_config(options: &Options) {
         .and_then(|path| path.to_str().map(str::to_owned))
         .unwrap_or_else(|| "rustman-mcp".to_owned());
     let mut args = vec![binary];
+    if options.require_gui {
+        args.push("--require-gui".to_owned());
+    } else if options.headless {
+        args.push("--headless".to_owned());
+    }
     if let Some(data_dir) = &options.data_dir {
         args.push("--data-dir".to_owned());
         args.push(data_dir.display().to_string());
@@ -216,6 +224,8 @@ async fn run(options: Options) -> Result<(), String> {
                 ));
             }
         }
+    } else if options.require_gui {
+        rustman_mcp::backend::resolve_gui(&dir).await?
     } else {
         resolve(&dir).await?
     };

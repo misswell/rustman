@@ -33,17 +33,17 @@ const CAPTION: &str = "Response";
 pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let started = tab.sent.as_ref().map_or_else(std::time::Instant::now, |s| s.started);
     let bar = TabBar::new(t)
-        .tab(Tab::caption(CAPTION))
+        .tab(Tab::caption(t.tr(CAPTION, "响应")))
         .trailing(text(format::seconds(started.elapsed().as_millis())).size(TEXT_SM).color(t.text_muted))
         .progress(Some(started));
-    let waiting = tab.sent.as_ref().map_or("Waiting for a response", |s| s.waiting.as_str());
-    column![bar, centered(prompt(t, waiting, "Press", "Esc", "to cancel"))].into()
+    let waiting = tab.sent.as_ref().map_or(t.tr("Waiting for a response", "正在等待响应"), |s| s.waiting.as_str());
+    column![bar, centered(prompt(t, waiting, t.tr("Press", "按"), "Esc", t.tr("to cancel", "取消")))].into()
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {
     column![
-        TabBar::new(t).tab(Tab::caption(CAPTION)),
-        centered(prompt(t, "No response yet", "Press", SEND_KEYS, "to send it")),
+        TabBar::new(t).tab(Tab::caption(t.tr(CAPTION, "响应"))),
+        centered(prompt(t, t.tr("No response yet", "暂无响应"), t.tr("Press", "按"), SEND_KEYS, t.tr("to send it", "发送请求"))),
     ]
     .into()
 }
@@ -54,7 +54,7 @@ const SEND_KEYS: &str = "Cmd Enter";
 const SEND_KEYS: &str = "Ctrl Enter";
 
 pub fn failed<'a>(tab: &'a RequestTabState, failure: &'a Failure, status: &'a str, t: &'a Tokens) -> Element<'a, Message> {
-    let bar = TabBar::new(t).tab(Tab::caption(CAPTION)).trailing(
+    let bar = TabBar::new(t).tab(Tab::caption(t.tr(CAPTION, "响应"))).trailing(
         row![
             status_dot::status_text(status, t.status.error),
             text(failure.elapsed.as_str()).size(TEXT_SM).color(t.text_muted),
@@ -137,9 +137,9 @@ fn failure_icon(kind: FailureKind, t: &Tokens) -> Element<'_, Message> {
 fn failure_actions(details_open: bool, t: &Tokens) -> Element<'_, Message> {
     let chevron = if details_open { icons::chevron_up() } else { icons::chevron_down() };
     row![
-        button_with_icon(t, icons::refresh(), "Retry", Variant::Secondary, Size::Large)
+        button_with_icon(t, icons::refresh(), t.tr("Retry", "重试"), Variant::Secondary, Size::Large)
             .on_press(Message::Request(RequestMsg::Send)),
-        button_with_trailing_icon(t, "Details", chevron, Variant::Ghost, Size::Large)
+        button_with_trailing_icon(t, t.tr("Details", "详情"), chevron, Variant::Ghost, Size::Large)
             .on_press(Message::Response(ResponseMsg::FailureDetailsToggled)),
     ]
     .spacing(SPACE_MD)
@@ -154,10 +154,10 @@ fn failure_details<'a>(failure: &'a Failure, t: &'a Tokens) -> Element<'a, Messa
         ]
         .spacing(SPACE_LG)
     };
-    let mut rows = column![line("Error", failure.detail.as_str())].spacing(SPACE_XS);
+    let mut rows = column![line(t.tr("Error", "错误"), failure.detail.as_str())].spacing(SPACE_XS);
     if let Some(request) = &failure.request {
-        rows = rows.push(line("Request", request.as_str()));
+        rows = rows.push(line(t.tr("Request", "请求"), request.as_str()));
     }
-    rows = rows.push(line("Failed after", failure.elapsed.as_str()));
+    rows = rows.push(line(t.tr("Failed after", "失败耗时"), failure.elapsed.as_str()));
     column![hairline(t), rows].spacing(SPACE_LG).into()
 }

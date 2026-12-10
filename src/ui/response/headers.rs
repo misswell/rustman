@@ -11,14 +11,14 @@ use crate::{
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let Some(resp) = &tab.response else {
-        return kv_table::empty_state("No response yet.");
+        return kv_table::empty_state(Palette::tokens().tr("No response yet.", "暂无响应。"));
     };
 
     let mut entries: Vec<_> = resp.headers.iter().collect();
     entries.sort_by_key(|(k, _)| k.as_str());
 
     if entries.is_empty() {
-        return kv_table::empty_state("No response headers.");
+        return kv_table::empty_state(Palette::tokens().tr("No response headers.", "没有响应头。"));
     }
 
     let mut col = column![].spacing(0);

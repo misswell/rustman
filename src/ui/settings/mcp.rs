@@ -15,6 +15,7 @@ const PORT_FIELD: f32 = 90.0;
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let port = text_input("7799", &state.mcp_http_port_text)
         .on_input(|value| Message::Settings(SettingsMsg::McpHttpPortChanged(value)))
+        .on_submit(Message::Settings(SettingsMsg::McpHttpPortApplied))
         .size(TEXT_SM)
         .padding([SPACE_XS + 1.0, SPACE_MD])
         .width(PORT_FIELD)
@@ -26,18 +27,33 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .width(Length::Fill)
         .style(move |_, status| field::field_on(t, status, Surface::Raised));
     let permission = row![
-        permission_button(state, "Read only", "read_only"),
-        permission_button(state, "Read write", "read_write"),
-        permission_button(state, "Full access", "full_access"),
+        permission_button(state, t.tr("Read only", "只读"), "read_only"),
+        permission_button(state, t.tr("Read write", "读写"), "read_write"),
+        permission_button(state, t.tr("Full access", "完全访问"), "full_access"),
     ]
     .spacing(SPACE_XS);
-    let status = if let Some(error) = &state.mcp_status {
-        format!("Not running: {error}")
-    } else if state.mcp_ipc.is_some() {
-        let calls = state.mcp_ipc.as_ref().map_or(0, |feed| feed.calls());
-        format!("Local socket running · {calls} calls served this session")
+    let socket_status = if !state.mcp_enabled {
+        t.tr("Local socket disabled", "本地套接字已禁用").to_owned()
+    } else if let Some(error) = &state.mcp_status {
+        format!("{} {error}", t.tr("Local socket failed.", "本地套接字启动失败。"))
+    } else if let Some(feed) = &state.mcp_ipc {
+        let calls = feed.calls();
+        if state.language.is_english() {
+            format!("Local socket running · {calls} calls served this session")
+        } else {
+            format!("本地套接字正在运行 · 本次会话已处理 {calls} 次调用")
+        }
     } else {
-        "Local socket stopped".to_owned()
+        t.tr("Local socket stopped", "本地套接字已停止").to_owned()
+    };
+    let http_status = if let Some(error) = &state.mcp_http_error {
+        format!("{} {error}", t.tr("HTTP error.", "HTTP 错误。"))
+    } else if let Some(port) = state.mcp_http_port_active {
+        format!("{} http://127.0.0.1:{port}/mcp", t.tr("Listening at", "监听地址"))
+    } else if state.mcp_http_startup.is_some() {
+        t.tr("Starting Streamable HTTP…", "正在启动 Streamable HTTP…").to_owned()
+    } else {
+        t.tr("Streamable HTTP stopped", "Streamable HTTP 已停止").to_owned()
     };
     let log = state
         .mcp_ipc
@@ -45,7 +61,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .map(crate::app::ipc::IpcFeed::recent)
         .unwrap_or_default();
     let log_text = if log.is_empty() {
-        "No MCP calls yet.".to_owned()
+        t.tr("No MCP calls yet.", "尚无 MCP 调用。").to_owned()
     } else {
         log.join("\n")
     };
@@ -55,7 +71,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .map(crate::app::ipc::IpcFeed::clients)
         .unwrap_or_default();
     let clients_text = if clients.is_empty() {
-        "No clients connected.".to_owned()
+        t.tr("No clients connected.", "当前没有客户端连接。").to_owned()
     } else {
         clients
             .into_iter()
@@ -63,7 +79,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 if count == 1 {
                     name
                 } else {
-                    format!("{name} ({count} connections)")
+                    format!("{name} ({count} {})", t.tr("connections", "个连接"))
                 }
             })
             .collect::<Vec<_>>()
@@ -75,20 +91,20 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             vec![
                 setting_row(
                     t,
-                    "Enable MCP",
-                    "Let Codex, Claude Code, Cursor and other MCP hosts drive this workspace over the local socket. Off stops the bridge: a STDIO server can't reach a running window, so it only works headless while the GUI is closed.",
+                    t.tr("Enable MCP", "启用 MCP"),
+                    t.tr("Let MCP clients connect to this workspace over a local socket while RustmanX is open.", "RustmanX 打开时，允许 MCP 客户端通过本地套接字连接此工作区。"),
                     switch(t, state.mcp_enabled, Message::Settings(SettingsMsg::McpEnabledToggled(!state.mcp_enabled))),
                 ),
                 setting_row(
                     t,
-                    "Tool permission",
-                    "Read only inspects; Read write also edits and sends; Full access may reveal secrets and delete confirmed data.",
+                    t.tr("Tool permission", "工具权限"),
+                    t.tr("Read only allows inspection. Read write also allows edits and sends. Full access can reveal credentials and delete confirmed data.", "只读允许查看。读写也允许编辑和发送请求。完全访问可以读取凭据，并删除已确认的数据。"),
                     permission,
                 ),
                 setting_row(
                     t,
                     "Streamable HTTP",
-                    "Also serve MCP over localhost, for clients that connect by URL. The port is used by rustman-mcp --http.",
+                    t.tr("Serve MCP at a local URL. Press Enter in the port field to apply changes. HTTP clients use the bearer token in the workspace's ipc.token file.", "通过本机 URL 提供 MCP 服务。在端口输入框按回车应用修改。HTTP 客户端使用工作区 ipc.token 文件中的令牌。"),
                     row![
                         switch(t, state.mcp_http_enabled, Message::Settings(SettingsMsg::McpHttpToggled(!state.mcp_http_enabled))),
                         container(port).height(CONTROL_MD).center_y(CONTROL_MD),
@@ -98,14 +114,14 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 ),
                 setting_row(
                     t,
-                    "Network access",
-                    "Private covers loopback and LAN addresses; public covers everything else. Hosts listed here are always refused, and redirects are checked too.",
+                    t.tr("Network access", "网络访问"),
+                    t.tr("Private covers loopback and LAN addresses. The deny list applies to all requests, including redirects.", "私有网络包括本机回环及局域网地址。拒绝列表适用于所有请求，包括重定向。"),
                     column![
                         row![
                             switch(t, state.mcp_allow_private, Message::Settings(SettingsMsg::McpAllowPrivateToggled(!state.mcp_allow_private))),
-                            text("Allow private").size(TEXT_SM),
+                            text(t.tr("Allow private", "允许私有网络")).size(TEXT_SM),
                             switch(t, state.mcp_allow_public, Message::Settings(SettingsMsg::McpAllowPublicToggled(!state.mcp_allow_public))),
-                            text("Allow public").size(TEXT_SM),
+                            text(t.tr("Allow public", "允许公共网络")).size(TEXT_SM),
                         ]
                         .spacing(SPACE_MD)
                         .align_y(iced::Alignment::Center),
@@ -117,24 +133,25 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ),
         section(
             t,
-            "Client configuration",
-            "Paste this into the MCP host's configuration. The host launches rustman-mcp, which connects to this window; it never opens a second writer.",
-            button(text("Copy MCP configuration").size(TEXT_SM))
+            t.tr("Client configuration", "客户端配置"),
+            t.tr("For clients that accept mcpServers JSON. This command starts rustman-mcp and connects to the open RustmanX window.", "适用于接受 mcpServers JSON 的客户端。该命令会启动 rustman-mcp 并连接到已打开的 RustmanX 窗口。"),
+            button(text(t.tr("Copy JSON configuration", "复制 JSON 配置")).size(TEXT_SM))
                 .on_press(Message::Settings(SettingsMsg::McpCopyConfig))
                 .padding([SPACE_XS + 2.0, SPACE_MD])
                 .style(move |_, _| button::Style {
                     background: Some(iced::Background::Color(t.accent_fill)),
-                    text_color: t.accent_text,
+                    text_color: t.on_accent,
                     border: iced::Border { radius: RADIUS_SM.into(), ..Default::default() },
                     ..Default::default()
                 }),
         ),
         section(
             t,
-            "Status and calls",
-            "The last requests this window served to MCP clients.",
+            t.tr("Status and calls", "状态与调用"),
+            t.tr("Recent calls served by this window.", "此窗口最近处理的 MCP 调用。"),
             column![
-                text(status).size(TEXT_SM).color(t.on_raised.text_muted),
+                text(socket_status).size(TEXT_SM).color(t.on_raised.text_muted),
+                text(http_status).size(TEXT_SM).color(t.on_raised.text_muted),
                 text(clients_text)
                     .size(TEXT_SM)
                     .font(MONO)
@@ -186,7 +203,7 @@ fn permission_button<'a>(
                 } else {
                     t.surface
                 })),
-                text_color: if selected { t.accent_text } else { t.text },
+                text_color: if selected { t.on_accent } else { t.text },
                 border: iced::Border {
                     color: t.on_raised.border,
                     width: 1.0,

@@ -52,7 +52,7 @@ impl<'a> Dialog<'a> {
             row![
                 self.title,
                 Space::new().width(Length::Fill),
-                tooltip::tooltip(t, close, "Close", Some("Esc".to_owned()))
+                tooltip::tooltip(t, close, t.tr("Close", "关闭"), Some("Esc".to_owned()))
             ]
             .align_y(Alignment::Center)
         ];
@@ -160,7 +160,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::export(),
             "Postman collection v2.1",
-            "For Postman and compatible tools",
+            t.tr("For Postman and compatible tools", "适用于 Postman 和兼容工具"),
             None,
             Message::Import(ImportMsg::ExportCollection(id.clone())),
         ),
@@ -168,15 +168,15 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::braces(),
             "Rustman JSON",
-            "Lossless; imports back into Rustman",
+            t.tr("Lossless; imports back into Rustman", "无损格式，可重新导入 Rustman"),
             None,
             Message::Import(ImportMsg::ExportCollectionJson(id)),
         ),
         Space::new().height(SPACE_XL),
         crate::ui::settings::setting_row(
             t,
-            "Include secrets",
-            "Passwords, tokens, API keys, cookies and credential headers are left out unless this is on. {{variables}} are always kept.",
+            t.tr("Include secrets", "包含敏感信息"),
+            t.tr("Passwords, tokens, API keys, cookies and credential headers are left out unless this is on. {{variables}} are always kept.", "开启后才会包含密码、令牌、API 密钥、Cookie 和凭据请求头。{{variables}} 始终保留。"),
             crate::ui::settings::switch(
                 t,
                 state.sidebar.export_include_secrets,
@@ -186,10 +186,10 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     ];
     Dialog {
         width: MEDIUM,
-        title: title(t, format!("Export “{name}”")),
-        subtitle: Some(paragraph(t, "Choose a format.")),
+        title: title(t, t.tr("Export “{name}”", "导出“{name}”").replace("{name}", name)),
+        subtitle: Some(paragraph(t, t.tr("Choose a format.", "选择格式。"))),
         body: body.into(),
-        footer: vec![cancel(t, "Cancel", Message::Import(ImportMsg::CloseExportDialog))],
+        footer: vec![cancel(t, t.tr("Cancel", "取消"), Message::Import(ImportMsg::CloseExportDialog))],
         dismiss: Message::Import(ImportMsg::CloseExportDialog),
     }
     .view(t)
@@ -254,12 +254,12 @@ pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     Dialog {
         width: NARROW,
-        title: title(t, "Discard unsaved changes?"),
+        title: title(t, t.tr("Discard unsaved changes?", "丢弃未保存的更改？")),
         subtitle: None,
-        body: paragraph(t, "This tab has edits that haven't been saved. Closing it loses them."),
+        body: paragraph(t, t.tr("This tab has edits that haven't been saved. Closing it loses them.", "此标签页有未保存的更改，关闭后将丢失。")),
         footer: vec![
-            cancel(t, "Cancel", Message::Request(RequestMsg::CancelCloseTab)),
-            danger(t, "Discard changes", Message::Request(RequestMsg::ConfirmCloseTab)),
+            cancel(t, t.tr("Cancel", "取消"), Message::Request(RequestMsg::CancelCloseTab)),
+            danger(t, t.tr("Discard changes", "丢弃更改"), Message::Request(RequestMsg::ConfirmCloseTab)),
         ],
         dismiss: Message::Request(RequestMsg::CancelCloseTab),
     }
@@ -274,12 +274,12 @@ pub(super) fn delete_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let side = Message::Sidebar;
     Dialog {
         width: NARROW,
-        title: title(t, pending.question()),
+        title: title(t, pending.question(state.language)),
         subtitle: None,
-        body: paragraph(t, "This can't be undone."),
+        body: paragraph(t, t.tr("This can't be undone.", "此操作无法撤销。")),
         footer: vec![
-            cancel(t, "Cancel", side(SidebarMsg::DeleteCancelled)),
-            danger(t, "Delete", side(SidebarMsg::DeleteConfirmed)),
+            cancel(t, t.tr("Cancel", "取消"), side(SidebarMsg::DeleteCancelled)),
+            danger(t, t.tr("Delete", "删除"), side(SidebarMsg::DeleteConfirmed)),
         ],
         dismiss: side(SidebarMsg::DeleteCancelled),
     }
@@ -293,28 +293,25 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
     };
     let answer = |choice| Message::Import(ImportMsg::ClashResolved(choice));
     let incoming = &pending.collection.collection.name;
-    let copy = button_on(t, Surface::Raised, "Import as a copy", Variant::Secondary, Size::Large).on_press(answer(ClashChoice::Copy));
+    let copy = button_on(t, Surface::Raised, t.tr("Import as a copy", "作为副本导入"), Variant::Secondary, Size::Large).on_press(answer(ClashChoice::Copy));
     let (heading, body, mut footer): (String, String, Vec<Element<'_, Message>>) = match &pending.clash {
         Clash::Replaces { name, requests } => (
-            format!("Replace '{name}'?"),
-            format!(
-                "'{incoming}' is a collection already here, holding {requests} request{}. Replace it, or import a copy with new ids and keep both.",
-                if *requests == 1 { "" } else { "s" }
-            ),
+            t.tr("Replace '{name}'?", "替换“{name}”？").replace("{name}", name),
+            t.tr("'{incoming}' is a collection already here, holding {requests} request{suffix}. Replace it, or import a copy with new ids and keep both.", "集合“{incoming}”已存在，包含 {requests} 个请求。替换它，或导入使用新 ID 的副本以保留两者。").replace("{suffix}", if *requests == 1 { "" } else { "s" }).replace("{requests}", &requests.to_string()).replace("{incoming}", incoming),
             vec![copy.into()],
         ),
         Clash::SharesIds => (
-            format!("Import '{incoming}' as a copy?"),
-            "Some of its folders or requests have the same ids as ones in other collections. A copy gets new ids, so nothing here is overwritten.".to_owned(),
+            t.tr("Import '{incoming}' as a copy?", "将“{incoming}”作为副本导入？").replace("{incoming}", incoming),
+            t.tr("Some of its folders or requests have the same ids as ones in other collections. A copy gets new ids, so nothing here is overwritten.", "其中的部分文件夹或请求与其他集合的 ID 相同。副本将获得新 ID，不会覆盖已有内容。").to_owned(),
             Vec::new(),
         ),
     };
-    footer.insert(0, cancel(t, "Skip", answer(ClashChoice::Skip)));
+    footer.insert(0, cancel(t, t.tr("Skip", "跳过"), answer(ClashChoice::Skip)));
     footer.push(match &pending.clash {
-        Clash::Replaces { name, .. } => button_on(t, Surface::Raised, format!("Replace '{name}'"), Variant::Primary, Size::Large)
+        Clash::Replaces { name, .. } => button_on(t, Surface::Raised, t.tr("Replace '{name}'", "替换“{name}”").replace("{name}", name), Variant::Primary, Size::Large)
             .on_press(answer(ClashChoice::Replace))
             .into(),
-        Clash::SharesIds => confirm(t, "Import as a copy", answer(ClashChoice::Copy)),
+        Clash::SharesIds => confirm(t, t.tr("Import as a copy", "作为副本导入"), answer(ClashChoice::Copy)),
     });
     Dialog {
         width: WIDE,
@@ -332,7 +329,7 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let id = state.git_restore_confirm.clone().unwrap_or_default();
     let short: String = id.chars().take(7).collect();
     let heading = row![
-        title(t, "Restore commit "),
+        title(t, t.tr("Restore commit ", "恢复提交 ")),
         text(short).size(TEXT_XL).font(MONO).color(t.accent_text),
         title(t, "?"),
     ]
@@ -343,12 +340,12 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         subtitle: None,
         body: paragraph(
             t,
-            "Your collections go back to this commit. Uncommitted changes, including edits open in tabs, are \
-             overwritten, and collections added since are removed.",
+            t.tr("Your collections go back to this commit. Uncommitted changes, including edits open in tabs, are \
+             overwritten, and collections added since are removed.", "集合将恢复到此提交。未提交的更改（包括打开的标签页中的编辑）会被覆盖，此后添加的集合也会被移除。"),
         ),
         footer: vec![
-            cancel(t, "Cancel", Message::Git(GitMsg::CancelRestore)),
-            danger(t, "Restore", Message::Git(GitMsg::RestoreCommit(id))),
+            cancel(t, t.tr("Cancel", "取消"), Message::Git(GitMsg::CancelRestore)),
+            danger(t, t.tr("Restore", "恢复"), Message::Git(GitMsg::RestoreCommit(id))),
         ],
         dismiss: Message::Git(GitMsg::CancelRestore),
     }
@@ -379,8 +376,8 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         .height(COMMAND_HEIGHT);
     let keep = crate::ui::settings::setting_row(
         t,
-        "Keep {{variables}}",
-        "Share the template without your environment's values.",
+        t.tr("Keep {{variables}}", "保留 {{variables}}"),
+        t.tr("Share the template without your environment's values.", "分享模板时不包含环境变量的值。"),
         crate::ui::settings::switch(
             t,
             state.chrome.curl_keep_variables,
@@ -388,14 +385,14 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         ),
     );
     body = body.push(panel(t, shown)).push(Space::new().height(SPACE_XL)).push(keep);
-    let copy = button_with_icon(t, icons::copy(), "Copy", Variant::Primary, Size::Large)
+    let copy = button_with_icon(t, icons::copy(), t.tr("Copy", "复制"), Variant::Primary, Size::Large)
         .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
     Dialog {
         width: WIDE,
-        title: title(t, "Copy as cURL"),
+        title: title(t, t.tr("Copy as cURL", "复制为 cURL")),
         subtitle: None,
         body: body.into(),
-        footer: vec![cancel(t, "Close", Message::Request(RequestMsg::CloseCurlModal)), copy.into()],
+        footer: vec![cancel(t, t.tr("Close", "关闭"), Message::Request(RequestMsg::CloseCurlModal)), copy.into()],
         dismiss: Message::Request(RequestMsg::CloseCurlModal),
     }
     .view(t)
@@ -404,35 +401,35 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
 pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let close = Message::Request(RequestMsg::CloseImportDialog);
-    let mut footer = vec![cancel(t, "Cancel", close.clone())];
+    let mut footer = vec![cancel(t, t.tr("Cancel", "取消"), close.clone())];
     let body: Element<'_, Message> = if state.importing {
-        container(paragraph(t, "Reading the command…")).height(OPTION_ROW).center_y(OPTION_ROW).into()
+        container(paragraph(t, t.tr("Reading the command…", "正在读取命令…"))).height(OPTION_ROW).center_y(OPTION_ROW).into()
     } else {
         let form = &state.url_import;
         let fetch = (!form.url.trim().is_empty() && !form.fetching).then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
-        footer.push(confirm(t, "Import URL", fetch));
+        footer.push(confirm(t, t.tr("Import URL", "导入 URL"), fetch));
         column![
             option(
                 t,
                 icons::clipboard_paste(),
-                "Paste from the clipboard",
-                "A cURL or HTTPie command",
+                t.tr("Paste from the clipboard", "从剪贴板粘贴"),
+                t.tr("A cURL or HTTPie command", "cURL 或 HTTPie 命令"),
                 Some(&IMPORT_KEY),
                 Message::Request(RequestMsg::ImportFromClipboard),
             ),
             option(
                 t,
                 icons::curl(),
-                "Choose a command file…",
-                "A file holding one cURL or HTTPie command",
+                t.tr("Choose a command file…", "选择命令文件…"),
+                t.tr("A file holding one cURL or HTTPie command", "包含一条 cURL 或 HTTPie 命令的文件"),
                 None,
                 Message::Request(RequestMsg::ImportFromFile),
             ),
             option(
                 t,
                 icons::file_input(),
-                "Import a collection…",
-                "Postman, OpenAPI, HTTPie or a Rustman export",
+                t.tr("Import a collection…", "导入集合…"),
+                t.tr("Postman, OpenAPI, HTTPie or a Rustman export", "Postman、OpenAPI、HTTPie 或 Rustman 导出文件"),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
             ),
@@ -443,8 +440,8 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     };
     Dialog {
         width: MEDIUM,
-        title: title(t, "Import"),
-        subtitle: Some(paragraph(t, "Bring in a request from the command line, or a whole collection from a file or a URL.")),
+        title: title(t, t.tr("Import", "导入")),
+        subtitle: Some(paragraph(t, t.tr("Bring in a request from the command line, or a whole collection from a file or a URL.", "从命令行导入请求，或从文件或 URL 导入整个集合。"))),
         body,
         footer,
         dismiss: close,

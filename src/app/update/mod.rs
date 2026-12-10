@@ -80,6 +80,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::MenuDismissed
                 | crate::message::AppMsg::TabStripScrolled { .. }
                 | crate::message::AppMsg::ExternalWorkspaceChanged
+                | crate::message::AppMsg::McpHttpPoll
                 | crate::message::AppMsg::WorkspaceReloaded(_)
         )
         | Message::Window(

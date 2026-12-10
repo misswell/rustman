@@ -50,15 +50,15 @@ impl Page {
         Page::About,
     ];
 
-    fn title(self) -> &'static str {
+    fn title(self, t: &Tokens) -> &'static str {
         match self {
-            Page::General => "General",
-            Page::Appearance => "Appearance",
-            Page::Network => "Network & TLS",
-            Page::Mcp => "MCP",
-            Page::Git => "Git",
-            Page::Shortcuts => "Shortcuts",
-            Page::About => "About",
+            Page::General => t.tr("General", "通用"),
+            Page::Appearance => t.tr("Appearance", "外观"),
+            Page::Network => t.tr("Network & TLS", "网络与 TLS"),
+            Page::Mcp => t.tr("MCP", "MCP"),
+            Page::Git => t.tr("Git", "Git"),
+            Page::Shortcuts => t.tr("Shortcuts", "快捷键"),
+            Page::About => t.tr("About", "关于"),
         }
     }
 
@@ -104,7 +104,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
     let mut items = column![
         container(
-            text("Settings")
+            text(t.tr("Settings", "设置"))
                 .size(TEXT_XL)
                 .line_height(line(LINE_LG))
                 .font(UI_FONT_MEDIUM)
@@ -136,7 +136,7 @@ fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message
                 .color(if on { t.accent_text } else { r.text_muted })
         )
         .center_x(ICON_LG),
-        text(page.title())
+        text(page.title(t))
             .size(TEXT_MD)
             .line_height(line(LINE_MD))
             .color(if on { t.text } else { r.text_muted }),
@@ -172,13 +172,13 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
     let close = icon_button(t, icons::close(), IconSize::Medium)
         .on_press(Message::Settings(SettingsMsg::Closed));
     let head = row![
-        text(page.title())
+        text(page.title(t))
             .size(TEXT_LG)
             .line_height(line(LINE_LG))
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         Space::new().width(Length::Fill),
-        tooltip::tooltip(t, close, "Close", Some("Esc".to_owned())),
+        tooltip::tooltip(t, close, t.tr("Close", "关闭"), Some("Esc".to_owned())),
     ]
     .align_y(Alignment::Center);
     let content = match page {

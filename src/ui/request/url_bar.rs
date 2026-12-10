@@ -2,8 +2,10 @@
 //! Send (or Cancel), the "…" menu for import and cURL export, and the
 //! environment chip.
 
-use iced::widget::{Space, column, container, row, text, text_editor};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
+use iced::advanced::widget::{Id, Operation};
+use iced::widget::{Space, column, container, responsive, row, text, text_editor};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Rectangle, Task, Vector};
 
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;
@@ -14,7 +16,7 @@ use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::hover_box::hover_box;
-use crate::ui::components::{Surface, field, status_dot, tooltip};
+use crate::ui::components::{Surface, field, scroll, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
@@ -65,18 +67,25 @@ pub fn view<'a>(
 }
 
 fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let editor = text_editor(&tab.url_editor)
-        .id(URL_EDITOR_ID)
-        .placeholder("Enter a URL, or paste a cURL command")
-        .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
-        .font(MONO)
-        .size(TEXT_MD)
-        .height(Length::Shrink)
-        .padding([0.0, SPACE_LG])
-        .wrapping(iced_core::text::Wrapping::None)
-        .style(move |_, _| editor_style(t));
+    let viewport = responsive(move |size| {
+        let width = tab.url.lines().map(text_width).fold(0.0, f32::max) + 2.0 * SPACE_LG + 2.0;
+        let editor = text_editor(&tab.url_editor)
+            .id(URL_EDITOR_ID)
+            .placeholder(t.tr("Enter a URL, or paste a cURL command", "输入 URL，或粘贴 cURL 命令"))
+            .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
+            .font(MONO)
+            .size(TEXT_MD)
+            .height(Length::Shrink)
+            .padding([0.0, SPACE_LG])
+            .wrapping(iced_core::text::Wrapping::None)
+            .style(move |_, _| editor_style(t));
+        let id = url_scroll_id(tab);
+        let content = container(editor).center_y(Length::Fill).width(width.max(size.width));
+        let scrollable = scroll::horizontal(t, content).id(id.clone()).width(Length::Fill).height(Length::Fill);
+        crate::ui::widgets::wheel_horizontal::editor_scroller(scrollable, id)
+    });
     let field = container(
-        row![lead, container(editor).center_y(Length::Fill).width(Length::Fill)]
+        row![lead, viewport]
             .align_y(Alignment::Center)
             .height(Length::Fill),
     )
@@ -91,6 +100,49 @@ fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a To
         },
         ..Default::default()
     })
+}
+
+fn url_scroll_id(tab: &RequestTabState) -> Id {
+    Id::from(format!("url-scroll-{}", tab.id))
+}
+
+fn text_width(text: &str) -> f32 {
+    // JetBrains Mono advances ASCII by 0.6 em. Allow for wider fallback glyphs
+    // so addresses with Unicode paths still have room to scroll to the end.
+    text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.25 }).sum::<f32>() * TEXT_MD
+}
+
+pub(crate) fn reveal_cursor(tab: &RequestTabState, url: &str) -> Task<Message> {
+    let cursor = tab.url_editor.cursor().position;
+    let Some(prefix) = url.lines().nth(cursor.line).and_then(|line| line.get(..cursor.column)) else {
+        return Task::none();
+    };
+    iced::advanced::widget::operate(RevealCursor {
+        id: url_scroll_id(tab),
+        x: text_width(prefix) + SPACE_LG,
+    })
+    .discard()
+}
+
+struct RevealCursor {
+    id: Id,
+    x: f32,
+}
+
+impl Operation<()> for RevealCursor {
+    fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation<()>)) {
+        children(self);
+    }
+
+    fn scrollable(&mut self, id: Option<&Id>, bounds: Rectangle, content: Rectangle, translation: Vector, state: &mut dyn Scrollable) {
+        if id == Some(&self.id) && content.width > bounds.width {
+            let margin = SPACE_LG.min(bounds.width / 2.0);
+            let offset = translation.x.clamp(self.x + margin - bounds.width, self.x - margin).max(0.0);
+            if (offset - translation.x).abs() > 0.5 {
+                state.scroll_to(AbsoluteOffset { x: Some(offset), y: None });
+            }
+        }
+    }
 }
 
 fn editor_style(t: &Tokens) -> text_editor::Style {
@@ -171,27 +223,27 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     if tab.is_loading {
         return tooltip(
             t,
-            hero("Cancel", Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
-            "Cancel",
+            hero(t.tr("Cancel", "取消"), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
+            t.tr("Cancel", "取消"),
             Some("Esc".to_owned()),
         );
     }
     let ready = !tab.url.trim().is_empty();
     tooltip(
         t,
-        hero("Send", Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
-        "Send",
+        hero(t.tr("Send", "发送"), Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
+        t.tr("Send", "发送"),
         Some(shortcut("Enter")),
     )
 }
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.ws.connected {
-        ("Disconnect", Variant::Secondary, Some(RequestMsg::WsDisconnect))
+        (t.tr("Disconnect", "断开连接"), Variant::Secondary, Some(RequestMsg::WsDisconnect))
     } else if tab.ws.connecting {
-        ("Connecting…", Variant::Primary, None)
+        (t.tr("Connecting…", "连接中…"), Variant::Primary, None)
     } else {
-        ("Connect", Variant::Primary, Some(RequestMsg::WsConnect))
+        (t.tr("Connect", "连接"), Variant::Primary, Some(RequestMsg::WsConnect))
     };
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg.map(Message::Request))
@@ -205,11 +257,11 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
         menu::panel(
             t,
             vec![
-                Item::new("Import cURL / HTTPie…", Message::Request(RequestMsg::OpenImportDialog))
+                Item::new(t.tr("Import cURL / HTTPie…", "导入 cURL / HTTPie…"), Message::Request(RequestMsg::OpenImportDialog))
                     .icon(icons::import())
                     .shortcut(shortcut("I"))
                     .into(),
-                Item::new("Copy as cURL", Message::Request(RequestMsg::ExportCurl))
+                Item::new(t.tr("Copy as cURL", "复制为 cURL"), Message::Request(RequestMsg::ExportCurl))
                     .icon(icons::curl())
                     .shortcut(shortcut("E"))
                     .into(),
@@ -220,7 +272,7 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Import cURL, copy as cURL",
+        t.tr("Import cURL, copy as cURL", "导入 cURL、复制为 cURL"),
         None,
     )
 }
@@ -233,7 +285,7 @@ fn env_menu<'a>(
 ) -> Element<'a, Message> {
     let (dot, name) = match env {
         Some(e) => (t.status.success, e.name.as_str()),
-        None => (t.text_subtle, "No environment"),
+        None => (t.text_subtle, t.tr("No environment", "无环境")),
     };
     let trigger = iced::widget::button(
         row![
@@ -257,7 +309,7 @@ fn env_menu<'a>(
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Environment",
+        t.tr("Environment", "环境"),
         None,
     )
 }
@@ -287,10 +339,10 @@ fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnviro
                 .into()
         })
         .collect();
-    entries.push(Item::new("No environment", select("")).checked(active.is_none()).into());
+    entries.push(Item::new(crate::ui::theme::Palette::tokens().tr("No environment", "无环境"), select("")).checked(active.is_none()).into());
     entries.push(Entry::Separator);
     entries.push(
-        Item::new("Manage environments…", Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
+        Item::new(crate::ui::theme::Palette::tokens().tr("Manage environments…", "管理环境…"), Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
             .icon(icons::environments())
             .into(),
     );
@@ -326,6 +378,56 @@ fn expanded_url<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::advanced::{clipboard, renderer::Headless};
+    use iced::{Event, Pixels, Point, Size, mouse};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    #[derive(Default)]
+    struct ScrollPosition {
+        bounds: Rectangle,
+        offset: f32,
+    }
+
+    impl Operation<()> for ScrollPosition {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            children(self);
+        }
+
+        fn scrollable(&mut self, _: Option<&Id>, bounds: Rectangle, _: Rectangle, translation: Vector, _: &mut dyn Scrollable) {
+            self.bounds = bounds;
+            self.offset = translation.x;
+        }
+    }
+
+    #[test]
+    fn a_long_url_scrolls_with_the_mouse_wheel_and_selection_drag() {
+        let mut tab = RequestTabState::new();
+        tab.set_url(format!("https://example.test/{}?tail=visible", "very-long-path/".repeat(30)));
+        let tokens = Tokens::for_theme(0);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT, Pixels(TEXT_MD), Some("tiny-skia"),
+        )).expect("software renderer");
+        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let mut ui = UserInterface::build(view, Size::new(420.0, CONTROL_XL), Cache::default(), &mut renderer);
+        let mut position = ScrollPosition::default();
+        ui.operate(&renderer, &mut position);
+        assert_eq!(position.offset, 0.0);
+        let center = position.bounds.center();
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 } });
+        let mut messages = Vec::new();
+        ui.update(&[wheel], mouse::Cursor::Available(center), &mut renderer, &mut clipboard::Null, &mut messages);
+        ui.operate(&renderer, &mut position);
+        assert!(position.offset > 0.0, "the wheel reveals more of the URL");
+
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        ui.update(&[press], mouse::Cursor::Available(center), &mut renderer, &mut clipboard::Null, &mut messages);
+        let before_drag = position.offset;
+        let edge = Point::new(position.bounds.x + position.bounds.width - 2.0, center.y);
+        let moved = Event::Mouse(mouse::Event::CursorMoved { position: edge });
+        ui.update(&[moved], mouse::Cursor::Available(edge), &mut renderer, &mut clipboard::Null, &mut messages);
+        ui.operate(&renderer, &mut position);
+        assert!(position.offset > before_drag, "dragging a selection to the edge scrolls it further");
+    }
 
     fn env(id: &str, name: &str) -> AppEnvironment {
         AppEnvironment {

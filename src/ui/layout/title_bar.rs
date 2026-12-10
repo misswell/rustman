@@ -63,7 +63,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
     let field = button(
         row![
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text("Search or run command").size(TEXT_SM),
+            text(t.tr("Search or run command", "搜索或运行命令")).size(TEXT_SM),
             Space::new().width(Length::Fill),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]
@@ -80,7 +80,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
         ..Padding::ZERO
     })
     .style(move |_, status| search_style(t, status));
-    tooltip(t, field, "Command palette", None)
+    tooltip(t, field, t.tr("Command palette", "命令面板"), None)
 }
 
 #[cfg(target_os = "macos")]
@@ -113,14 +113,14 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             t,
             icon_button(t, icons::panel_left(), IconSize::Medium)
                 .on_press(Message::Sidebar(SidebarMsg::ToggleCollapsed)),
-            "Toggle sidebar",
+            t.tr("Toggle sidebar", "切换侧边栏"),
             None,
         ),
         tooltip(
             t,
             icon_button(t, layout_icon, IconSize::Medium)
                 .on_press(Message::Settings(SettingsMsg::LayoutDirectionToggled)),
-            "Split direction",
+            t.tr("Split direction", "切换分栏方向"),
             None,
         ),
     ]

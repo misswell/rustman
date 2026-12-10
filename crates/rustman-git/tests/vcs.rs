@@ -431,6 +431,37 @@ fn blank_incoming_secrets_keep_the_local_ones() {
 }
 
 #[test]
+fn urlencoded_form_credentials_stay_in_the_local_workspace() {
+    use rustman_core::domain::request::{BodyType, FormField, FormFieldType};
+
+    let mut collection = second_collection();
+    let request = collection.requests.first_mut().unwrap();
+    request.body_type = BodyType::UrlEncoded;
+    request.form_data_fields.push(FormField {
+        id: "client-secret-field".into(),
+        key: "client_secret".into(),
+        value: "local-test-value".into(),
+        field_type: FormFieldType::Text,
+        enabled: true,
+        file_name: None,
+        file_data: None,
+        mime_type: None,
+    });
+    let dir = repo("form-secrets");
+    write_working_tree(dir.path(), std::slice::from_ref(&collection), "", "").unwrap();
+    let mut loaded = load_collections_from(dir.path())
+        .unwrap()
+        .collections
+        .remove(0);
+    assert_eq!(loaded.requests[0].form_data_fields[0].value, "");
+    keep_local_secrets(&mut loaded, &collection.requests);
+    assert_eq!(
+        loaded.requests[0].form_data_fields[0].value,
+        "local-test-value"
+    );
+}
+
+#[test]
 fn a_legacy_commit_with_secrets_fills_only_empty_local_fields() {
     let mut legacy = second_collection();
     legacy.requests[0].bearer_token = "old-token".into();

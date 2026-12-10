@@ -131,7 +131,7 @@ impl<'a> Sendable<'a> {
         let implied_type = match self.body {
             Body::Json(_) | Body::GraphQl { .. } => Some("application/json"),
             Body::Text(_) => Some("text/plain"),
-            Body::None | Body::Form(_) => None,
+            Body::None | Body::Form(_) | Body::UrlEncoded(_) => None,
         };
         if let Some(content_type) = implied_type
             && !headers.contains("content-type")
@@ -160,6 +160,13 @@ fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBod
             query: sub(query),
             variables: sub(variables),
         },
+        Body::UrlEncoded(fields) => ResolvedBody::Form(
+            fields
+                .iter()
+                .filter(|f| f.enabled && f.field_type == FormFieldType::Text)
+                .map(|f| resolve_field(f, env))
+                .collect(),
+        ),
         Body::Form(fields) => ResolvedBody::Form(
             fields
                 .iter()
@@ -387,6 +394,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn urlencoded_ignores_file_and_disabled_rows_without_changing_legacy_form() {
+        let mut req = request();
+        let field = |key: &str, field_type, enabled| FormField {
+            id: key.into(),
+            key: key.into(),
+            value: "value".into(),
+            field_type,
+            enabled,
+            file_name: None,
+            file_data: None,
+            mime_type: None,
+        };
+        req.body.form = vec![
+            field("text", FormFieldType::Text, true),
+            field("file", FormFieldType::File, true),
+            field("off", FormFieldType::Text, false),
+        ];
+        req.body.kind = BodyKind::UrlEncoded;
+        assert!(
+            matches!(req.resolve(None).body, ResolvedBody::Form(fields) if fields.len() == 1 && fields[0].name == "text")
+        );
+        req.body.kind = BodyKind::Form;
+        assert!(
+            matches!(req.resolve(None).body, ResolvedBody::Form(fields) if fields.len() == 2 && matches!(fields[1].value, FieldValue::File { .. }))
+        );
     }
 
     #[test]

@@ -54,6 +54,7 @@ pub enum BodyKind {
     Json,
     Text,
     Form,
+    UrlEncoded,
     GraphQl,
 }
 
@@ -75,6 +76,7 @@ pub enum Body<'a> {
     Json(&'a str),
     Text(&'a str),
     Form(&'a [FormField]),
+    UrlEncoded(&'a [FormField]),
     GraphQl { query: &'a str, variables: &'a str },
 }
 
@@ -96,6 +98,7 @@ fn select_body<'a>(
         BodyKind::Json => Body::Json(text),
         BodyKind::Text => Body::Text(text),
         BodyKind::Form => Body::Form(form),
+        BodyKind::UrlEncoded => Body::UrlEncoded(form),
         BodyKind::GraphQl => Body::GraphQl {
             query: text,
             variables,
@@ -354,6 +357,7 @@ impl From<BodyType> for BodyKind {
             BodyType::Json => Self::Json,
             BodyType::Text => Self::Text,
             BodyType::FormData => Self::Form,
+            BodyType::UrlEncoded => Self::UrlEncoded,
             BodyType::GraphQL => Self::GraphQl,
         }
     }
@@ -366,6 +370,7 @@ impl From<BodyKind> for BodyType {
             BodyKind::Json => Self::Json,
             BodyKind::Text => Self::Text,
             BodyKind::Form => Self::FormData,
+            BodyKind::UrlEncoded => Self::UrlEncoded,
             BodyKind::GraphQl => Self::GraphQL,
         }
     }
@@ -682,6 +687,7 @@ mod tests {
             BodyKind::Json,
             BodyKind::Text,
             BodyKind::Form,
+            BodyKind::UrlEncoded,
             BodyKind::GraphQl,
         ] {
             assert_eq!(BodyKind::from(BodyType::from(kind)), kind);

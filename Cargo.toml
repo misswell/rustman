@@ -1,6 +1,6 @@
 [package]
 name = "rustman"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 description = "RustmanX — pure-Rust native API testing tool built with iced; the fork of Rustman that shares its workspace"
 authors = ["animeshchaudhri"]
@@ -13,7 +13,7 @@ path = "src/main.rs"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 authors = ["animeshchaudhri"]
 license = "MIT"

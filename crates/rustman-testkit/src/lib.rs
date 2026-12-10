@@ -193,6 +193,7 @@ pub fn every_body_type() -> Vec<BodyType> {
             | BodyType::Json
             | BodyType::Text
             | BodyType::FormData
+            | BodyType::UrlEncoded
             | BodyType::GraphQL => {}
         }
     }

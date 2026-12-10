@@ -30,6 +30,8 @@ pub struct AppSession {
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub theme_idx: usize,
+    #[serde(default, skip_serializing_if = "crate::ui::i18n::Language::is_english")]
+    pub language: crate::ui::i18n::Language,
     /// Request/response arrangement: false = stacked, true = side by side
     /// (Settings → Layout). Not persisted before issue #68.
     #[serde(default)]
@@ -197,6 +199,22 @@ mod tests {
         assert!(session.horizontal_layout);
         assert_eq!(session.default_timeout_ms, 1234);
         assert_eq!(session.sidebar_panel, "History");
+    }
+
+    #[test]
+    fn language_is_backward_and_forward_compatible() {
+        use crate::ui::i18n::Language;
+        let missing: AppSession = serde_json::from_str("{}").unwrap();
+        assert_eq!(missing.language, Language::English);
+        assert!(serde_json::to_value(&missing).unwrap().get("language").is_none());
+        for value in [serde_json::json!("future-language"), serde_json::json!(null), serde_json::json!(42)] {
+            let session: AppSession = serde_json::from_value(serde_json::json!({"language": value})).unwrap();
+            assert_eq!(session.language, Language::English);
+        }
+        let session: AppSession = serde_json::from_str(r#"{"language":"zh-CN"}"#).unwrap();
+        assert_eq!(session.language, Language::SimplifiedChinese);
+        assert_eq!(serde_json::to_value(&session).unwrap()["language"], "zh-CN");
+        assert_eq!(serde_json::to_string(&Language::English).unwrap(), r#""en""#);
     }
 
     #[test]

@@ -405,6 +405,7 @@ pub const THEMES: &[ThemeSpec] = &[
 /// by a darker band.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tokens {
+    language: crate::ui::i18n::Language,
     pub dark: bool,
     pub canvas: Color,
     pub surface: Color,
@@ -475,9 +476,28 @@ pub struct RaisedTokens {
 impl Tokens {
     /// Tokens for `THEMES[idx]` (clamped). Built once per theme; cheap to copy.
     pub fn for_theme(idx: usize) -> &'static Tokens {
-        static ALL: std::sync::LazyLock<Vec<Tokens>> =
-            std::sync::LazyLock::new(|| THEMES.iter().map(Tokens::from_spec).collect());
-        &ALL[idx.min(ALL.len() - 1)]
+        Self::for_language(idx, crate::ui::i18n::Language::English)
+    }
+
+    /// A stable token set for the requested theme and language.
+    pub fn for_language(idx: usize, language: crate::ui::i18n::Language) -> &'static Tokens {
+        use crate::ui::i18n::Language;
+        static ALL: std::sync::LazyLock<Vec<[Tokens; 2]>> = std::sync::LazyLock::new(|| {
+            THEMES.iter().map(|spec| {
+                let english = Tokens::from_spec(spec);
+                let mut chinese = english;
+                chinese.language = Language::SimplifiedChinese;
+                [english, chinese]
+            }).collect()
+        });
+        &ALL[idx.min(ALL.len() - 1)][usize::from(language == Language::SimplifiedChinese)]
+    }
+
+    pub fn tr<'a>(&self, english: &'a str, chinese: &'a str) -> &'a str {
+        match self.language {
+            crate::ui::i18n::Language::English => english,
+            crate::ui::i18n::Language::SimplifiedChinese => chinese,
+        }
     }
 
     fn from_spec(spec: &ThemeSpec) -> Tokens {
@@ -493,6 +513,7 @@ impl Tokens {
             .accent_text
             .unwrap_or_else(|| readable(spec.accent, canvas, 4.5));
         Tokens {
+            language: crate::ui::i18n::Language::English,
             dark: spec.dark,
             canvas,
             surface: spec.surface_high,

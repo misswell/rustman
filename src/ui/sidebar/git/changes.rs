@@ -43,14 +43,14 @@ pub fn change_label(path: &str, collections: &[Collection], removed: &HashMap<St
 pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let changes = state.git_status.as_ref().map_or(&[][..], |s| s.changes.as_slice());
     let toggle = (!changes.is_empty()).then(|| {
-        let label = if state.git_diff.is_some() { "Hide diff" } else { "Diff" };
+        let label = if state.git_diff.is_some() { t.tr("Hide diff", "隐藏差异") } else { t.tr("Diff", "差异") };
         button(t, label, Variant::Ghost, Size::Compact)
             .on_press(Message::Git(GitMsg::ToggleDiff))
             .into()
     });
-    let mut list = column![section(t, "Changes", Some(changes.len()), toggle)];
+    let mut list = column![section(t, t.tr("Changes", "更改"), Some(changes.len()), toggle)];
     if changes.is_empty() {
-        list = list.push(note(t, "Nothing to commit"));
+        list = list.push(note(t, t.tr("Nothing to commit", "没有可提交的更改")));
     }
     let budget = state.sidebar_width - SPACE_LG - SPACE_MD - CONTROL_SM;
     for change in changes.iter().take(CHANGES_SHOWN) {
@@ -101,13 +101,13 @@ fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
 }
 
 pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let search = text_input("Search commits", &state.git_history_search)
+    let search = text_input(t.tr("Search commits", "搜索提交"), &state.git_history_search)
         .on_input(|v| Message::Git(GitMsg::HistorySearchChanged(v)))
         .size(TEXT_SM)
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s));
     let mut list = column![
-        section(t, "History", Some(state.git_log.len()), None),
+        section(t, t.tr("History", "历史记录"), Some(state.git_log.len()), None),
         container(search).padding([SPACE_XS, SPACE_LG]),
     ];
     let query = state.git_history_search.to_lowercase();
@@ -123,7 +123,7 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
         shown += 1;
     }
     if shown == 0 {
-        list = list.push(note(t, if query.is_empty() { "No commits yet" } else { "No matching commits" }));
+        list = list.push(note(t, if query.is_empty() { t.tr("No commits yet", "还没有提交") } else { t.tr("No matching commits", "没有匹配的提交") }));
     }
     list.into()
 }
@@ -160,7 +160,7 @@ fn commit_row<'a>(
     .align_y(Alignment::Center);
     let restore = icon_button(t, icons::rotate_ccw(), IconSize::Small)
         .on_press_maybe((!state.git.jobs.is_busy()).then(|| Message::Git(GitMsg::AskRestore(commit.id.clone()))));
-    let actions = container(tooltip::tooltip(t, restore, "Restore this commit", None))
+    let actions = container(tooltip::tooltip(t, restore, t.tr("Restore this commit", "恢复此提交"), None))
         .width(Length::Fill)
         .height(ROW_HEIGHT)
         .align_x(Alignment::End)

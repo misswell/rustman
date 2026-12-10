@@ -22,10 +22,10 @@ pub const CONSOLE_ID: &str = "script-console";
 /// The console's header and its lines, at most `max_height` tall.
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, max_height: f32) -> Element<'a, Message> {
     let header = row![
-        text("Console").size(11).color(t.text_muted).font(UI_FONT_MEDIUM),
+        text(t.tr("Console", "控制台")).size(11).color(t.text_muted).font(UI_FONT_MEDIUM),
         Space::new().width(Length::Fill),
-        button(t, "Copy", Variant::Ghost, Size::Compact).on_press(Message::Response(ResponseMsg::CopyConsole)),
-        button(t, "Clear", Variant::Ghost, Size::Compact).on_press(Message::Response(ResponseMsg::ClearConsole)),
+        button(t, t.tr("Copy", "复制"), Variant::Ghost, Size::Compact).on_press(Message::Response(ResponseMsg::CopyConsole)),
+        button(t, t.tr("Clear", "清空"), Variant::Ghost, Size::Compact).on_press(Message::Response(ResponseMsg::ClearConsole)),
     ]
     .align_y(Alignment::Center);
     let lines = tab.console_editor.line_count().max(1);

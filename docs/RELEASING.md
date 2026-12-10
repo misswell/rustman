@@ -1,59 +1,25 @@
 # macOS signing and notarization
 
-Rustman releases use the local Developer ID certificate and a local notarization
-credential. No `.p8` file, certificate private key, password or token is stored
-in the repository or sent to GitHub.
-
-## Credentials
-
-The signing identity is:
-
-```text
-Developer ID Application: Guofeng Liu (U8U443D7ZL)
-```
-
-The machine's shared App Store Connect login is the notarization fallback used
-by the release script. Other supported sources are a working `notarytool`
-keychain profile, an App Store Connect API key passed through environment
-variables, or Apple ID plus an app-specific password. Verify a credential live
-before using it; a profile name is not proof that the profile still works.
-
-Do not print credential values. Do not export the private key unless a future
-GitHub Actions signing path has been explicitly approved.
-
-## Local release flow
-
-Run the script from the repository root:
-
-```bash
-RUSTMAN_VERSION=0.5.1-fork.20261209 ./scripts/release-macos.sh
-```
-
-It builds universal arm64/x86_64 binaries, creates `Rustman.app`, signs every
-Mach-O binary and the app bundle with Hardened Runtime and a secure timestamp,
-notarizes and staples the app, creates and notarizes the DMG, then packages the
-self-update archive and separate CLI/MCP archives. Outputs go to
-`dist/macos/`.
-
-The script refuses to continue when no Developer ID identity or no working
-notarization credential is available. It verifies the signature, stapled
-tickets and Gatekeeper acceptance before reporting success.
+GitHub Actions builds, signs and notarizes RustmanX macOS releases for
+`misswell/rustman`. The local release script provides a fallback using
+credentials from the developer's Mac. Keep credential values out of the
+repository, release assets and logs.
 
 ## GitHub release flow
 
-Tag-push releases build Linux and Windows on GitHub Actions. The macOS job in
-`.github/workflows/release.yml` also builds its own universal artifacts. For a
-release that must be notarized locally, dispatch the workflow with
-`draft: true`, wait for the CI assets, then replace the four macOS assets with
-the output of `scripts/release-macos.sh`.
+The [Release workflow](../.github/workflows/release.yml) builds the macOS
+universal, Linux and Windows assets on a non-beta tag push or manual dispatch. The macOS
+job imports the Developer ID certificate into a temporary Keychain and runs
+`scripts/release-macos.sh`. Dispatch with `draft: true` to verify the uploaded
+assets before publishing.
 
-After replacing the DMG, app tarball, CLI tarball and MCP tarball, regenerate
-the release `SHA256SUMS` from all assets and only then publish the draft. Verify
-the tag SHA, workflow run, every expected asset, the checksums, the Developer ID
-authority, `stapler validate` and `spctl` acceptance.
+For a beta, dispatch from the release commit's branch with a version such as
+`0.5.2-beta.1` and `draft: true`. Verify the draft's commit, checksums, and
+macOS tickets before publishing it as a GitHub prerelease. Publishing the
+draft creates the beta tag without triggering a second build.
 
-If signing inside Actions is requested later, the six MacPilot/DevSweep-style
-secrets are the known convention:
+The six Actions secrets for Developer ID signing and Apple ID notarization
+were configured on December 10, 2026.
 
 ```text
 APPLE_CERTIFICATE_P12
@@ -64,5 +30,56 @@ APPLE_ID
 APPLE_APP_SPECIFIC_PASSWORD
 ```
 
-They are not configured on `misswell/rustman` today. Adding them is a separate
-credential-distribution decision, not part of the local release script.
+The certificate secret contains a base64-encoded single-identity `.p12`. The
+first five secrets were set with the `macos-github-release` skill's
+`configure_ci_secrets.sh`. The user added `APPLE_APP_SPECIFIC_PASSWORD` directly
+in Actions Secrets.
+
+If all three optional secrets `APPLE_API_KEY`, `APPLE_API_KEY_ID`, and
+`APPLE_API_ISSUER` are configured, CI uses the API key for notarization. The
+key secret contains the base64-encoded `.p8` file.
+
+[Release run 48463121965](https://github.com/misswell/rustman/actions/runs/48463121965)
+signed the app and DMG with Developer ID, obtained Apple's approval for both,
+and stapled both tickets. The draft was then published as
+[v0.5.1-fork.20261210](https://github.com/misswell/rustman/releases/tag/v0.5.1-fork.20261210).
+The downloaded DMG matched GitHub's SHA-256
+`37cd0856ed65a52d8cfe4ed4acd47e89e3aaebfcdde3efe05858a2f8174f6162`,
+passed `xcrun stapler validate`, and returned
+`accepted` with `source=Notarized Developer ID` from Gatekeeper.
+
+## Local release flow
+
+The signing identity on the developer's Mac is
+
+```text
+Developer ID Application: Guofeng Liu (U8U443D7ZL)
+```
+
+Run from the repository root with the version for the release:
+
+```bash
+RUSTMAN_NOTARY_PROFILE=agentspace-notary RUSTMAN_VERSION=0.5.1-fork.20261210 ./scripts/release-macos.sh
+```
+
+The script checks the selected Keychain profile with `notarytool history`
+before relying on it. It also supports an App Store Connect API key
+(`RUSTMAN_NOTARY_KEY_PATH`, `RUSTMAN_NOTARY_KEY_ID`, `RUSTMAN_NOTARY_ISSUER_ID`),
+the shared local `asc` login, or Apple ID credentials.
+
+The script builds universal arm64/x86_64 binaries and creates `RustmanX.app`.
+With the Developer ID identity and a working notarization credential, it
+signs with Hardened Runtime and a secure timestamp, notarizes and staples the
+app and DMG, then verifies the tickets and Gatekeeper acceptance. Outputs go
+to `dist/macos/`, including the self-update archive, CLI archive, MCP archive
+and `SHA256SUMS-macos`.
+
+Without a Developer ID identity, the script produces ad-hoc signed assets.
+With a Developer ID identity and no notarization credential, it signs the
+assets and skips notarization.
+
+If a draft needs locally notarized assets, replace the DMG, app tarball, CLI
+tarball and MCP tarball with the local outputs. Regenerate the release's
+`SHA256SUMS` from all assets, then verify the tag SHA, workflow run, expected
+assets, checksums, Developer ID signature, stapled tickets and Gatekeeper
+acceptance before publishing.

@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+    let t = Palette::tokens();
     let pre_request: Element<Message> = tab
         .pre_request_editor
         .view()
@@ -21,13 +22,13 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     column![
         script_section_header(
-            "Pre-request Script",
-            "Runs before each request · env(), set_header()"
+            t.tr("Pre-request Script", "请求前脚本"),
+            t.tr("Runs before each request · env(), set_header()", "每次请求前运行 · env(), set_header()")
         ),
         container(pre_request).height(Length::FillPortion(1)),
         script_section_header(
-            "Test Script",
-            "Runs after response · use test(name, condition)"
+            t.tr("Test Script", "测试脚本"),
+            t.tr("Runs after response · use test(name, condition)", "收到响应后运行 · 使用 test(name, condition)")
         ),
         container(test).height(Length::FillPortion(1)),
     ]

@@ -34,13 +34,25 @@ pub async fn serve(
     handler: Arc<dyn Handler>,
     shutdown: CancellationToken,
 ) -> std::io::Result<()> {
+    serve_when_ready(endpoint, token, handler, shutdown, || {}).await
+}
+
+/// Calls `ready` once the endpoint is bound and ready to accept connections.
+/// A failure before that point is returned without calling it.
+pub async fn serve_when_ready(
+    endpoint: &Endpoint,
+    token: String,
+    handler: Arc<dyn Handler>,
+    shutdown: CancellationToken,
+    ready: impl FnOnce(),
+) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        serve_unix(endpoint, token, handler, shutdown).await
+        serve_unix(endpoint, token, handler, shutdown, ready).await
     }
     #[cfg(windows)]
     {
-        serve_windows(endpoint, token, handler, shutdown).await
+        serve_windows(endpoint, token, handler, shutdown, ready).await
     }
 }
 
@@ -150,6 +162,7 @@ async fn serve_unix(
     token: String,
     handler: Arc<dyn Handler>,
     shutdown: CancellationToken,
+    ready: impl FnOnce(),
 ) -> std::io::Result<()> {
     use tokio::net::{UnixListener, UnixStream};
 
@@ -171,8 +184,12 @@ async fn serve_unix(
     let listener = UnixListener::bind(path)?;
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+            let _ = std::fs::remove_file(path);
+            return Err(error);
+        }
     }
+    ready();
     let token = Arc::new(token);
     loop {
         tokio::select! {
@@ -214,6 +231,7 @@ async fn serve_windows(
     token: String,
     handler: Arc<dyn Handler>,
     shutdown: CancellationToken,
+    ready: impl FnOnce(),
 ) -> std::io::Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
 
@@ -221,6 +239,7 @@ async fn serve_windows(
     let mut server = ServerOptions::new()
         .first_pipe_instance(true)
         .create(&name)?;
+    ready();
     let token = Arc::new(token);
     loop {
         tokio::select! {
@@ -280,6 +299,45 @@ mod tests {
                 .unwrap()
                 .push(format!("disconnected:{client}"));
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn readiness_requires_binding_an_unoccupied_socket() {
+        let dir = TempDir::new("ipc-bind-readiness");
+        let endpoint = Endpoint::for_data_dir(dir.path());
+        let handler = Arc::new(Echo {
+            revision: AtomicU64::new(0),
+            clients: std::sync::Mutex::new(Vec::new()),
+        });
+        let shutdown = CancellationToken::new();
+        let (ready, status) = tokio::sync::oneshot::channel();
+        let serving = {
+            let endpoint = endpoint.clone();
+            let handler = handler.clone();
+            let shutdown = shutdown.clone();
+            tokio::spawn(async move {
+                serve_when_ready(&endpoint, String::new(), handler, shutdown, || {
+                    let _ = ready.send(());
+                })
+                .await
+            })
+        };
+        status.await.unwrap();
+        let mut second_ready = false;
+        let error = serve_when_ready(
+            &endpoint,
+            String::new(),
+            handler,
+            CancellationToken::new(),
+            || second_ready = true,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+        assert!(!second_ready);
+        shutdown.cancel();
+        serving.await.unwrap().unwrap();
     }
 
     #[tokio::test]

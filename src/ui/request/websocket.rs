@@ -32,9 +32,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         row![
             icons::dot(status_color),
             text(if ws.connected {
-                "Connected"
+                Palette::tokens().tr("Connected", "已连接")
             } else {
-                "Disconnected"
+                Palette::tokens().tr("Disconnected", "未连接")
             })
             .size(TEXT_CAPTION)
             .color(status_color),
@@ -48,7 +48,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let mut feed = column![].spacing(4).padding([8, 10]);
     let hidden = ws.messages.len().saturating_sub(FEED_SHOWN);
     if hidden > 0 {
-        feed = feed.push(text(format!("{hidden} earlier messages not shown")).size(TEXT_CAPTION).color(Palette::text_subtle()));
+        feed = feed.push(text(format!("{}{}", hidden, Palette::tokens().tr(" earlier messages not shown", " 条更早的消息未显示"))).size(TEXT_CAPTION).color(Palette::text_subtle()));
     }
     if !ws.messages.is_empty() {
         feed = feed.push(keyed_list(ws.messages.newest(FEED_SHOWN).map(|(seq, msg)| (seq, message_bubble(msg)))).spacing(4));
@@ -56,9 +56,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         feed = feed.push(
             container(
                 text(if ws.connected {
-                    "Connected — send a message to start the feed"
+                    Palette::tokens().tr("Connected — send a message to start the feed", "已连接，发送消息以开始")
                 } else {
-                    "Not connected. Hit Connect to open the socket."
+                    Palette::tokens().tr("Not connected. Hit Connect to open the socket.", "尚未连接。点击“连接”以打开连接。")
                 })
                 .size(TEXT_SM)
                 .color(Palette::text_subtle()),
@@ -70,7 +70,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     }
 
     let send_row = row![
-        text_input("Message to send…", &ws.draft)
+        text_input(Palette::tokens().tr("Message to send…", "输入要发送的消息…"), &ws.draft)
             .id(DRAFT_INPUT_ID)
             .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
             .on_submit(Message::Request(RequestMsg::WsSend))
@@ -81,7 +81,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         button(
             row![
                 icons::send().size(12).color(Color::WHITE),
-                text("Send").size(TEXT_SM).color(Color::WHITE),
+                text(Palette::tokens().tr("Send", "发送")).size(TEXT_SM).color(Color::WHITE),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -120,14 +120,14 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
                 a: 0.3,
                 ..Palette::accent()
             },
-            "→ sent",
+            Palette::tokens().tr("→ sent", "→ 已发送"),
             Palette::accent(),
         )
     } else {
         (
             Palette::surface_high(),
             Palette::border_subtle(),
-            "← recv",
+            Palette::tokens().tr("← recv", "← 已接收"),
             Palette::success(),
         )
     };

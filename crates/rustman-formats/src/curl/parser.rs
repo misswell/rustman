@@ -29,6 +29,8 @@ pub struct ParsedCurl {
     /// form-encoded, so decoding `+` or `%2B` would corrupt base64 values.
     pub cookies: Vec<(String, String)>,
     pub form: Vec<CurlForm>,
+    /// Named fields when every body piece is a safely representable --data-urlencode.
+    pub urlencoded_fields: Vec<CurlForm>,
     /// Parts of the command that could not be imported, phrased for the user.
     pub notes: Vec<String>,
 }
@@ -131,6 +133,8 @@ struct Builder {
     bearer: Option<String>,
     body: Option<String>,
     body_source: Option<BodySource>,
+    urlencoded_fields: Vec<CurlForm>,
+    urlencoded_unsafe: bool,
     cookies: Cookies,
     form: Vec<CurlForm>,
     notes: Vec<String>,
@@ -146,6 +150,19 @@ impl Builder {
             }
             Arg::Opt { name, value } => (name, value.unwrap_or_default()),
         };
+        if matches!(
+            name.as_str(),
+            "data"
+                | "data-ascii"
+                | "data-binary"
+                | "data-raw"
+                | "json"
+                | "form"
+                | "form-string"
+                | "upload-file"
+        ) {
+            self.urlencoded_unsafe = true;
+        }
         match name.as_str() {
             "request" => self.method = Some(value.to_ascii_uppercase()),
             "url" => self.urls.push(value),
@@ -164,9 +181,19 @@ impl Builder {
                 None => self.append_data(&value, BodySource::Data),
             },
             "data-raw" => self.append_data(&value, BodySource::Data),
-            "data-urlencode" => match parse_urlencode_spec(&value) {
-                Ok(piece) => self.append_data(&piece, BodySource::Data),
-                Err(file) => self.note_file_body(file),
+            "data-urlencode" => {
+                if let Some((key, content)) = value.split_once('=')
+                    && !key.is_empty()
+                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                {
+                    self.urlencoded_fields.push(CurlForm { key: key.to_owned(), value: content.to_owned(), is_file: false, content_type: None });
+                } else {
+                    self.urlencoded_unsafe = true;
+                }
+                match parse_urlencode_spec(&value) {
+                    Ok(piece) => self.append_data(&piece, BodySource::Data),
+                    Err(file) => self.note_file_body(file),
+                }
             },
             "json" => {
                 match value.strip_prefix('@') {
@@ -439,6 +466,7 @@ impl Builder {
                 .push("Content-Type", "application/x-www-form-urlencoded");
         }
 
+        let urlencoded_fields = self.take_editable_urlencoded_fields();
         ParsedCurl {
             method: Some(method),
             url,
@@ -446,7 +474,24 @@ impl Builder {
             body: self.body,
             cookies: self.cookies.pairs,
             form: self.form,
+            urlencoded_fields,
             notes: self.notes,
+        }
+    }
+
+    fn take_editable_urlencoded_fields(&mut self) -> Vec<CurlForm> {
+        let other_content_type = self.headers.get("content-type").is_some_and(|value| {
+            let mime = value.split(';').next().unwrap_or_default().trim();
+            !mime.eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        });
+        if self.get
+            || self.urlencoded_unsafe
+            || self.removed.contains("content-type")
+            || other_content_type
+        {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.urlencoded_fields)
         }
     }
 }
@@ -776,6 +821,30 @@ mod tests {
             "curl -w '%{http_code}' -o /dev/null -s https://x.io/a",
         ] {
             assert_eq!(parse(cmd).url.as_deref(), Some("https://x.io/a"), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn named_urlencoded_fields_are_only_extracted_when_safe() {
+        let p = parse(
+            "curl https://x.io --data-urlencode 'a=hello world' --data-urlencode 'b=x=y' --data-urlencode 'a='",
+        );
+        assert_eq!(
+            p.urlencoded_fields
+                .iter()
+                .map(|f| (f.key.as_str(), f.value.as_str()))
+                .collect::<Vec<_>>(),
+            [("a", "hello world"), ("b", "x=y"), ("a", "")]
+        );
+        for cmd in [
+            "curl https://x.io --data-urlencode 'a=b' -d c=d",
+            "curl https://x.io --data-urlencode 'a=b' --data-urlencode 'nameless'",
+            "curl https://x.io --data-urlencode '=nameless'",
+            "curl https://x.io --data-urlencode 'a=b' --data-urlencode 'f@file'",
+            "curl -G https://x.io --data-urlencode 'a=b'",
+            "curl https://x.io --data-urlencode 'a%20b=c'",
+        ] {
+            assert!(parse(cmd).urlencoded_fields.is_empty(), "{cmd}");
         }
     }
 

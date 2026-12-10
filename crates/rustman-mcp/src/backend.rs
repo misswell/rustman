@@ -100,3 +100,19 @@ pub async fn resolve(data_dir: &Path) -> Result<Backend, String> {
         )),
     }
 }
+
+/// Connect to the desktop bridge without trying to own the workspace.
+pub async fn resolve_gui(data_dir: &Path) -> Result<Backend, String> {
+    let endpoint = Endpoint::for_data_dir(data_dir);
+    let mut result = Client::connect(&endpoint, "rustman-mcp").await;
+    for _ in 0..10 {
+        if result.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        result = Client::connect(&endpoint, "rustman-mcp").await;
+    }
+    result.map(|client| Backend::Ipc(Arc::new(Mutex::new(client)))).map_err(|error| {
+        format!("couldn't connect to the desktop MCP bridge ({}): {error}. Open RustmanX and enable MCP in Settings.", endpoint.describe())
+    })
+}

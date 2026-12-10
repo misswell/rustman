@@ -132,9 +132,9 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     iced::widget::responsive(move |size| {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
+            let menu_tab_id = state.chrome.tab_menu.as_deref();
             for (i, tab) in state.tabs.tabs.iter().enumerate() {
-                let open_menu = state.chrome.tab_menu.as_deref() == Some(tab.id.as_str());
-                tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, open_menu, t));
+                tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, menu_tab_id, t));
             }
         }
         tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(t));
@@ -227,10 +227,12 @@ fn tab_view<'a>(
     tab: &'a RequestTabState,
     index: usize,
     active: bool,
-    open_menu: bool,
+    menu_tab_id: Option<&str>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let label = &tab.strip_label;
+    // A tooltip from this tab or a neighbor can cover the tab menu.
+    let show_tooltip = menu_tab_id.is_none();
     let method_color = t.method_color(method_text(tab));
     let content = |end: Element<'a, Message>| {
         row![
@@ -253,16 +255,16 @@ fn tab_view<'a>(
     let rest: Element<'a, Message> = if has_unsaved_changes(tab) {
         container(status_dot::dot(t.text_muted)).center(END_SLOT).into()
     } else if active {
-        close_button(&tab.id, t)
+        close_button(&tab.id, show_tooltip, t)
     } else {
         Space::new().width(END_SLOT).into()
     };
-    let body = hover(content(rest), content(close_button(&tab.id, t)));
+    let body = hover(content(rest), content(close_button(&tab.id, show_tooltip, t)));
     let card = container(body)
         .width(label.width)
         .height(TAB_STRIP_HEIGHT)
         .style(move |_| tab_style(t, active, index == 0));
-    let card: Element<'a, Message> = if label.cut || is_named(tab) {
+    let card: Element<'a, Message> = if show_tooltip && (label.cut || is_named(tab)) {
         tooltip(t, card, tab_hover_text(tab), None)
     } else {
         card.into()
@@ -273,7 +275,7 @@ fn tab_view<'a>(
         .on_middle_press(Message::Request(RequestMsg::CloseTab(tab_id.clone())))
         .on_right_press(Message::Request(RequestMsg::TabMenuOpened(tab_id.clone())))
         .into();
-    if !open_menu {
+    if menu_tab_id != Some(tab.id.as_str()) {
         return area;
     }
     menu::popover(
@@ -289,13 +291,13 @@ fn tab_view<'a>(
 fn tab_menu<'a>(t: &'a Tokens, tab_id: &str) -> Element<'a, Message> {
     let entries: Vec<Entry<'a, Message>> = vec![
         Item::new(
-            "Duplicate tab",
+            t.tr("Duplicate tab", "复制标签页"),
             Message::Request(RequestMsg::DuplicateTab(tab_id.to_owned())),
         )
         .icon(icons::copy())
         .into(),
         Item::new(
-            "Copy as cURL",
+            t.tr("Copy as cURL", "复制为 cURL"),
             Message::Request(RequestMsg::CopyTabCurl(tab_id.to_owned())),
         )
         .icon(icons::curl())
@@ -314,7 +316,7 @@ fn tab_hover_text(tab: &RequestTabState) -> String {
     }
 }
 
-fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
+fn close_button<'a>(id: &str, show_tooltip: bool, t: &'a Tokens) -> Element<'a, Message> {
     let x = button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
         .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
         .width(END_SLOT)
@@ -325,7 +327,11 @@ fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
             style.border.radius = RADIUS_XS.into();
             style
         });
-    tooltip(t, x, "Close", Some(shortcut("W")))
+    if show_tooltip {
+        tooltip(t, x, t.tr("Close", "关闭"), Some(shortcut("W")))
+    } else {
+        x.into()
+    }
 }
 
 /// The active tab is a canvas-colored card with side borders whose bottom
@@ -353,7 +359,7 @@ fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
     tooltip(
         t,
         icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium).on_press(Message::Request(RequestMsg::NewTab)),
-        "New request",
+        t.tr("New request", "新建请求"),
         Some(shortcut("T")),
     )
 }
@@ -386,7 +392,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "All open tabs",
+        t.tr("All open tabs", "所有打开的标签页"),
         None,
     )
 }
@@ -394,12 +400,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
 fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     let open = Message::Palette(PaletteMsg::Open);
     if collapsed {
-        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), "Search or run command", Some(shortcut("K")));
+        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), t.tr("Search or run command", "搜索或运行命令"), Some(shortcut("K")));
     }
     let field = button(
         row![
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text("Search or run command").size(TEXT_SM),
+            text(t.tr("Search or run command", "搜索或运行命令")).size(TEXT_SM),
             Space::new().width(Length::Fill),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]
@@ -641,6 +647,33 @@ mod tab_menu_tests {
         let open = window_texts(&state);
         assert!(open.iter().any(|t| t == "Duplicate tab"), "{open:?}");
         assert!(open.iter().any(|t| t == "Copy as cURL"), "{open:?}");
+    }
+
+    #[test]
+    fn a_tab_menu_suppresses_title_tooltips_across_the_strip() {
+        use iced::advanced::widget::Tree;
+
+        fn contains_tooltip(tree: &Tree, tag: iced::advanced::widget::tree::Tag) -> bool {
+            tree.tag == tag || tree.children.iter().any(|child| contains_tooltip(child, tag))
+        }
+
+        let (_dir, mut state) = two_tabs("tab-menu-tooltip");
+        for tab in &mut state.tabs.tabs {
+            tab.title = "Saved request".to_owned();
+            tab.saved_as = Some(("collection".to_owned(), tab.id.clone()));
+        }
+        sync_strip_labels(&mut state.tabs);
+        let tokens = state.tokens();
+        let sample: Element<'_, Message> = tooltip(tokens, Space::new(), "Tooltip", None);
+        let tooltip_tag = sample.as_widget().tag();
+        let opened = state.tabs.tabs[0].id.as_str();
+
+        for (index, tab) in state.tabs.tabs.iter().enumerate() {
+            let idle = Tree::new(tab_view(tab, index, false, None, tokens));
+            let open = Tree::new(tab_view(tab, index, false, Some(opened), tokens));
+            assert!(contains_tooltip(&idle, tooltip_tag), "tab {index} normally offers a tooltip");
+            assert!(!contains_tooltip(&open, tooltip_tag), "tab {index} has no tooltip while the menu is open");
+        }
     }
 }
 

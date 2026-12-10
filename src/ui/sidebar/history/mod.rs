@@ -31,13 +31,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let clear = button(t, "Clear", Variant::Ghost, Size::Compact)
+    let clear = button(t, t.tr("Clear", "清除"), Variant::Ghost, Size::Compact)
         .on_press_maybe((!state.history.is_empty()).then_some(Message::Sidebar(SidebarMsg::ClearHistory)));
     container(
         row![
-            text("History").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("History", "历史记录")).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
-            tooltip::tooltip(t, clear, "Delete all history entries", None),
+            tooltip::tooltip(t, clear, t.tr("Delete all history entries", "删除全部历史记录"), None),
         ]
         .align_y(Alignment::Center),
     )
@@ -113,12 +113,12 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
-    let new = button_with_icon(t, icons::file_plus(), "New request", Variant::Secondary, Size::Regular)
+    let new = button_with_icon(t, icons::file_plus(), t.tr("New request", "新建请求"), Variant::Secondary, Size::Regular)
         .on_press(Message::Request(RequestMsg::NewTab));
     container(
         column![
-            text("No history yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Every request you send is listed here, newest first.")
+            text(t.tr("No history yet", "还没有历史记录")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Every request you send is listed here, newest first.", "发送过的请求会按时间倒序显示在这里。"))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

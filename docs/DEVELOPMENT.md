@@ -182,6 +182,12 @@ reqwest's top-level error message echoes the request URL, which can carry a secr
 
 The URL bar shows the expanded URL under the field, so you see what `{{variable}}` resolves to before you send. The preview and the wire both go through `rustman_core::template::resolve_url`, so they can't disagree.
 
+The URL editor stays on one line. Its viewport scrolls horizontally with a wheel, trackpad or a selection dragged to an edge. The editor still routes cURL and HTTPie pastes to the importer before the clipboard contents enter the field.
+
+### Interface language
+
+The app stores the language in `AppSession` and passes it to views with their theme tokens. English is the default for old sessions. Translate UI labels at the point of display and keep saved names, protocol identifiers and request data in their original language.
+
 ### Scheme defaulting happens after substitution
 
 A URL typed without a scheme (`api.example.com/x`) still gets one: `http://` for `localhost` and its subdomains, loopback, RFC 1918 and IPv6 unique-local addresses, `https://` otherwise. `resolve_url` does that after `{{var}}` expansion, not before.
@@ -221,6 +227,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |
+| Rename in the collection tree | works | Long names wrap in the inline editor while short names fit on one line. The tree accounts for the editor's added height when deciding which rows to build. Enter or an outside click saves. Escape restores the original name. |
 | Tab strip menu | works | Right-click a tab: "Duplicate tab" opens an independent unsaved copy of it beside the original, in front, with the cursor in its URL; "Copy as cURL" puts that tab's request on the clipboard without switching to it (`{{variables}}` filled unless the cURL dialog's keep-variables setting is on). Actions always target the tab the menu named, which need not be the active one. |
 
 ## Roadmap

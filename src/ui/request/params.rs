@@ -39,5 +39,5 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
             suffix: None,
         })
         .collect();
-    scroll::vertical(t, kv_table(t, rows, ACTIONS, "Add parameter", Some(HELP))).into()
+    scroll::vertical(t, kv_table(t, rows, ACTIONS, t.tr("Add parameter", "添加参数"), Some(t.tr(HELP, "查询参数与 URL 保持同步。可在 URL 中输入 ?key=value，或在此添加一行。")))).into()
 }

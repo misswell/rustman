@@ -7,6 +7,7 @@ use crate::domain::environment::AppEnvironment;
 use crate::domain::group::Group;
 use crate::message::RequestMsg;
 use crate::test_support::TempDir;
+use crate::ui::i18n::Language;
 
 fn app() -> (AppState, TempDir) {
     let dir = TempDir::new("sidebar-delete");
@@ -64,9 +65,10 @@ fn the_confirmation_names_what_goes_and_how_many_requests() {
         name: "Acme API".into(),
         requests,
     };
-    assert_eq!(pending(0).question(), "Delete 'Acme API'?");
-    assert_eq!(pending(1).question(), "Delete 'Acme API' and its request?");
-    assert_eq!(pending(24).question(), "Delete 'Acme API' and its 24 requests?");
+    assert_eq!(pending(0).question(Language::English), "Delete 'Acme API'?");
+    assert_eq!(pending(1).question(Language::English), "Delete 'Acme API' and its request?");
+    assert_eq!(pending(24).question(Language::English), "Delete 'Acme API' and its 24 requests?");
+    assert_eq!(pending(24).question(Language::SimplifiedChinese), "删除“Acme API”及其中的 24 个请求？");
 }
 
 #[test]
@@ -75,7 +77,7 @@ fn collections_and_folders_are_deleted_only_once_confirmed() {
     let (users, _) = workspace(&mut state);
     let _ = send(&mut state, SidebarMsg::DeleteAsked(DeleteTarget::Folder(users.clone())));
     let pending = state.sidebar.confirm_delete.clone().unwrap();
-    assert_eq!(pending.question(), "Delete 'Users' and its 3 requests?", "nested folders count");
+    assert_eq!(pending.question(Language::English), "Delete 'Users' and its 3 requests?", "nested folders count");
     let _ = send(&mut state, SidebarMsg::DeleteCancelled);
     assert_eq!(request_ids(&state).len(), 5, "cancelling keeps everything");
 
@@ -86,7 +88,7 @@ fn collections_and_folders_are_deleted_only_once_confirmed() {
     assert!(state.groups.is_empty());
 
     let _ = send(&mut state, SidebarMsg::DeleteAsked(DeleteTarget::Collection("acme".into())));
-    assert_eq!(state.sidebar.confirm_delete.as_ref().unwrap().question(), "Delete 'Acme API' and its 2 requests?");
+    assert_eq!(state.sidebar.confirm_delete.as_ref().unwrap().question(Language::English), "Delete 'Acme API' and its 2 requests?");
     let _ = send(&mut state, SidebarMsg::DeleteConfirmed);
     assert!(state.collections.is_empty() && request_ids(&state).is_empty());
 }

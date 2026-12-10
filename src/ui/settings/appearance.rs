@@ -37,17 +37,17 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .collect(),
     );
     let layouts = grid(vec![
-        layout_card(t, "Left / Right", true, state.horizontal_layout),
-        layout_card(t, "Top / Bottom", false, !state.horizontal_layout),
+        layout_card(t, t.tr("Left / Right", "左右"), true, state.horizontal_layout),
+        layout_card(t, t.tr("Top / Bottom", "上下"), false, !state.horizontal_layout),
     ]);
     column![
-        section(t, "Theme", "Each theme is a full token set, so method and status colors stay readable in all eight.", themes),
+        section(t, t.tr("Theme", "主题"), t.tr("Each theme is a full token set, so method and status colors stay readable in all eight.", "每个主题都有完整配色，确保请求方法和状态颜色清晰可读。"), themes),
         Space::new().height(SPACE_2XL),
-        section(t, "Layout", "Where the response goes. Side by side is the default from 1280 px wide.", layouts),
+        section(t, t.tr("Layout", "布局"), t.tr("Where the response goes. Side by side is the default from 1280 px wide.", "设置响应的位置。窗口宽度达到 1280 像素时默认左右排列。"), layouts),
         Space::new().height(SPACE_2XL),
         rule(t),
         Space::new().height(SPACE_XL),
-        setting_row(t, "Interface zoom", "Ctrl = and Ctrl − to change, Ctrl 0 to reset", zoom(state, t)),
+        setting_row(t, t.tr("Interface zoom", "界面缩放"), t.tr("Ctrl = and Ctrl − to change, Ctrl 0 to reset", "使用 Ctrl = 和 Ctrl − 调整，Ctrl 0 重置"), zoom(state, t)),
     ]
     .into()
 }

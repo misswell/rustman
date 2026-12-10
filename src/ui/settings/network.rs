@@ -20,22 +20,22 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t,
             vec![
                 toggle(
-                    "Send HTTP/1.1 only",
-                    "Try this first. Some servers close the connection when offered HTTP/2 instead of declining it.",
+                    t.tr("Send HTTP/1.1 only", "仅使用 HTTP/1.1"),
+                    t.tr("Try this first. Some servers close the connection when offered HTTP/2 instead of declining it.", "可先尝试此选项。有些服务器收到 HTTP/2 请求时会直接关闭连接。"),
                     tls.http1_only,
                     TlsOption::Http1Only,
                 ),
                 toggle(
-                    "Ignore certificate errors",
-                    "Accept self-signed, internal-CA and mismatched certificates on every request, like curl -k, until you turn this off. The status bar warns while it's on.",
+                    t.tr("Ignore certificate errors", "忽略证书错误"),
+                    t.tr("Accept self-signed, internal-CA and mismatched certificates on every request, like curl -k, until you turn this off. The status bar warns while it's on.", "在关闭此选项前，所有请求都会接受自签名、内部 CA 和不匹配的证书，类似 curl -k。启用时状态栏会显示警告。"),
                     tls.accept_invalid_certs,
                     TlsOption::AcceptInvalidCerts,
                 ),
-                toggle("Force TLS 1.2", "Pin the handshake to TLS 1.2, for servers that fail on 1.3.", tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
-                toggle("Force TLS 1.3", "Pin the handshake to TLS 1.3.", tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
+                toggle(t.tr("Force TLS 1.2", "强制使用 TLS 1.2"), t.tr("Pin the handshake to TLS 1.2, for servers that fail on 1.3.", "将握手固定为 TLS 1.2，适用于不支持 1.3 的服务器。"), tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
+                toggle(t.tr("Force TLS 1.3", "强制使用 TLS 1.3"), t.tr("Pin the handshake to TLS 1.3.", "将握手固定为 TLS 1.3。"), tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
             ],
         ),
-        text("Changes apply to the next request; open connections are dropped.").size(TEXT_SM).color(t.on_raised.text_muted),
+        text(t.tr("Changes apply to the next request; open connections are dropped.", "更改从下次请求开始生效；已有连接会断开。")).size(TEXT_SM).color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XL)
     .into()
@@ -50,7 +50,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
     }
     let content = row![
         icons::shield_alert().size(TEXT_SM).color(t.status.error),
-        text("TLS checks off").size(TEXT_CAPTION).color(t.text),
+        text(t.tr("TLS checks off", "TLS 检查已关闭")).size(TEXT_CAPTION).color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -67,7 +67,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
             },
             ..Default::default()
         });
-    let tip = "Certificates aren't checked on any request. Click to change it in Network & TLS.";
+    let tip = t.tr("Certificates aren't checked on any request. Click to change it in Network & TLS.", "所有请求均不检查证书。点击前往网络与 TLS 设置。");
     Some(container(tooltip(t, pill, tip, None)).padding(Padding { left: SPACE_XS, ..Padding::ZERO }).into())
 }
 

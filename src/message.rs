@@ -71,6 +71,7 @@ pub enum SidebarMsg {
     RenameStarted(crate::state::sidebar::RenameTarget),
     /// The open rename field's text changed; applied immediately.
     RenameEdited(String),
+    RenameEditorAction(iced::widget::text_editor::Action),
     RenameFinished,
     /// Escape: restore the name an open rename started from, and close an
     /// open row menu.
@@ -188,6 +189,7 @@ pub enum RequestMsg {
     BodyEdited(iced_code_editor::Message),
     GraphQLVariablesEdited(iced_code_editor::Message),
     FormFieldAdded,
+    FormFieldToggled(String),
     FormFieldRemoved(String),
     FormFieldKeyChanged(String, String),
     FormFieldValueChanged(String, String),
@@ -731,6 +733,7 @@ pub enum AppMsg {
     StoreFailed(String),
     /// MCP changed the workspace behind the GUI.
     ExternalWorkspaceChanged,
+    McpHttpPoll,
     /// The workspace re-read after an MCP change.
     WorkspaceReloaded(Result<rustman_core::store::Workspace, String>),
     /// Saving tab `tab_id` as a request failed once it reached the database.
@@ -755,6 +758,7 @@ pub enum SettingsMsg {
     PageSelected(crate::ui::settings::Page),
     Closed,
     ThemeChanged(usize),
+    LanguageChanged(crate::ui::i18n::Language),
     LayoutDirectionToggled,
     ZoomSelected(f64),
     DefaultTimeoutChanged(String),
@@ -770,6 +774,7 @@ pub enum SettingsMsg {
     McpPermissionChanged(String),
     McpHttpToggled(bool),
     McpHttpPortChanged(String),
+    McpHttpPortApplied,
     McpAllowPrivateToggled(bool),
     McpAllowPublicToggled(bool),
     McpDeniedHostsChanged(String),

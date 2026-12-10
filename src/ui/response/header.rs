@@ -73,9 +73,9 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
     };
     let savable = !resp.body_stored || resp.binary_data.is_some();
     row![
-        action(icons::search(), Some(ResponseMsg::SearchOpen), "Search", Some(shortcut("F"))),
-        action(icons::import(), savable.then_some(ResponseMsg::SaveBody), "Save to file", None),
-        action(icons::copy(), (!resp.is_binary).then_some(ResponseMsg::CopyBody), "Copy body", None),
+        action(icons::search(), Some(ResponseMsg::SearchOpen), t.tr("Search", "搜索"), Some(shortcut("F"))),
+        action(icons::import(), savable.then_some(ResponseMsg::SaveBody), t.tr("Save to file", "保存到文件"), None),
+        action(icons::copy(), (!resp.is_binary).then_some(ResponseMsg::CopyBody), t.tr("Copy body", "复制响应正文"), None),
     ]
     .spacing(SPACE_MD)
     .into()

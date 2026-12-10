@@ -70,16 +70,34 @@ const KEY_LOCATIONS: &[Choice] = &[
     },
 ];
 
-fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
+fn choice(list: &[Choice], id: &str) -> Option<Choice> {
     list.iter().copied().find(|c| c.id == id)
 }
 
+fn localized_choices(list: &[Choice]) -> Vec<Choice> {
+    let t = Palette::tokens();
+    list.iter().map(|c| Choice {
+        id: c.id,
+        label: match c.label {
+            "No Auth" => t.tr("No Auth", "无认证"),
+            "Bearer Token" => t.tr("Bearer Token", "Bearer 令牌"),
+            "Basic Auth" => t.tr("Basic Auth", "Basic 认证"),
+            "Header" => t.tr("Header", "请求头"),
+            "Query Params" => t.tr("Query Params", "查询参数"),
+            _ => c.label,
+        },
+    }).collect()
+}
+
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+    let t = Palette::tokens();
+    let auth_types = localized_choices(AUTH_TYPES);
+    let key_locations = localized_choices(KEY_LOCATIONS);
     let type_picker = row![
-        field_label("Type"),
+        field_label(t.tr("Type", "类型")),
         pick_list(
-            AUTH_TYPES,
-            choice(AUTH_TYPES, tab.auth_type.as_str()),
+            auth_types.clone(),
+            choice(&auth_types, tab.auth_type.as_str()),
             |c: Choice| Message::Request(RequestMsg::AuthTypeChanged(c.id.to_owned()))
         )
         .text_size(TEXT_SM)
@@ -92,29 +110,29 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     let fields: Element<Message> = match &tab.auth_type {
         AuthType::Bearer => column![
-            labeled_input("Token", "Paste a token", &tab.bearer_token, |s| {
+            labeled_input("Token", t.tr("Paste a token", "粘贴令牌"), &tab.bearer_token, |s| {
                 Message::Request(RequestMsg::BearerTokenChanged(s))
             }),
-            hint("Sent as  Authorization: Bearer <token>"),
+            hint(t.tr("Sent as  Authorization: Bearer <token>", "作为 Authorization: Bearer <token> 发送")),
         ]
         .spacing(6)
         .into(),
 
         AuthType::Basic => {
             let (eye_icon, eye_tip) = if tab.show_basic_pass {
-                (eye_closed(), "Hide password")
+                (eye_closed(), t.tr("Hide password", "隐藏密码"))
             } else {
-                (eye(), "Show password")
+                (eye(), t.tr("Show password", "显示密码"))
             };
 
             column![
-                labeled_input("Username", "Username", &tab.basic_user, |s| {
+                labeled_input(t.tr("Username", "用户名"), t.tr("Username", "用户名"), &tab.basic_user, |s| {
                     Message::Request(RequestMsg::BasicUserChanged(s))
                 }),
                 row![
                     labeled_input_secure(
-                        "Password",
-                        "Password",
+                        t.tr("Password", "密码"),
+                        t.tr("Password", "密码"),
                         &tab.basic_pass,
                         !tab.show_basic_pass,
                         |s| { Message::Request(RequestMsg::BasicPassChanged(s)) }
@@ -131,24 +149,24 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                hint("Sent as  Authorization: Basic base64(username:password)"),
+                hint(t.tr("Sent as  Authorization: Basic base64(username:password)", "作为 Authorization: Basic base64(username:password) 发送")),
             ]
             .spacing(6)
             .into()
         }
 
         AuthType::ApiKey => column![
-            labeled_input("Key", "e.g. X-API-Key", &tab.api_key_name, |s| {
+            labeled_input(t.tr("Key", "键"), "e.g. X-API-Key", &tab.api_key_name, |s| {
                 Message::Request(RequestMsg::ApiKeyNameChanged(s))
             }),
-            labeled_input("Value", "Paste the key", &tab.api_key_value, |s| {
+            labeled_input(t.tr("Value", "值"), t.tr("Paste the key", "粘贴密钥"), &tab.api_key_value, |s| {
                 Message::Request(RequestMsg::ApiKeyValueChanged(s))
             }),
             row![
-                field_label("Add to"),
+                field_label(t.tr("Add to", "添加到")),
                 pick_list(
-                    KEY_LOCATIONS,
-                    choice(KEY_LOCATIONS, tab.api_key_location.as_str()),
+                    key_locations.clone(),
+                    choice(&key_locations, tab.api_key_location.as_str()),
                     |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
                         c.id.to_owned()
                     ))
@@ -171,20 +189,20 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 &tab.cookie_string,
                 |s| { Message::Request(RequestMsg::CookieStringChanged(s)) }
             ),
-            hint("Sent as the Cookie header on every request from this tab"),
+            hint(t.tr("Sent as the Cookie header on every request from this tab", "此标签页的每次请求均作为 Cookie 头发送")),
         ]
         .spacing(6)
         .into(),
 
         AuthType::JwtUser => column![
-            labeled_input("Subject", "sub claim, e.g. user-42", &tab.jwt_subject, |s| {
+            labeled_input(t.tr("Subject", "主题"), t.tr("sub claim, e.g. user-42", "sub 声明，例如 user-42"), &tab.jwt_subject, |s| {
                 Message::Request(RequestMsg::JwtSubjectChanged(s))
             }),
-            labeled_input("Secret", "HMAC signing secret", &tab.jwt_secret, |s| {
+            labeled_input(t.tr("Secret", "密钥"), t.tr("HMAC signing secret", "HMAC 签名密钥"), &tab.jwt_secret, |s| {
                 Message::Request(RequestMsg::JwtSecretChanged(s))
             }),
             row![
-                field_label("Algorithm"),
+                field_label(t.tr("Algorithm", "算法")),
                 pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
                     Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
                 })
@@ -195,7 +213,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            hint("A fresh token is signed for every request (exp = now + 1h)"),
+            hint(t.tr("A fresh token is signed for every request (exp = now + 1h)", "每次请求都会签发新令牌（exp = now + 1h）")),
         ]
         .spacing(6)
         .into(),
@@ -214,10 +232,10 @@ fn no_auth() -> Element<'static, Message> {
         column![
             icons::lock().size(20).color(Palette::text_subtle()),
             Space::new().height(crate::ui::theme::SPACE_XS),
-            text("This request does not use authorization")
+            text(Palette::tokens().tr("This request does not use authorization", "此请求不使用认证"))
                 .size(TEXT_MD)
                 .color(Palette::text_muted()),
-            text("Pick a type above to add a bearer token, basic auth, an API key, a signed JWT or a cookie.")
+            text(Palette::tokens().tr("Pick a type above to add a bearer token, basic auth, an API key, a signed JWT or a cookie.", "在上方选择类型，添加 Bearer 令牌、Basic 认证、API Key、签名 JWT 或 Cookie。"))
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle())
                 .align_x(Alignment::Center),

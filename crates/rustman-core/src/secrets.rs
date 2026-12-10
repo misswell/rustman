@@ -2,6 +2,7 @@
 
 use crate::domain::collection::{CollectionSource, SavedRequest};
 use crate::domain::group::{ImportedCollection, ImportedGroup};
+use crate::domain::request::FormFieldType;
 use crate::template::{has_placeholder, is_only_placeholders};
 use crate::url::{decode_query_component, split_fragment, userinfo_password};
 
@@ -49,7 +50,7 @@ pub fn is_credential_name(name: &str) -> bool {
 /// Blanks every credential [`is_secret_value`] flags in `request`: the
 /// bearer token, Basic password, API key value, JWT secret and Cookie auth
 /// string whichever auth is active, every cookie row's value, the value of
-/// each header row [`is_credential_name`] flags, and the password in the
+/// each header or text form row [`is_credential_name`] flags, and the password in the
 /// URL's `user:password@`. Names, enabled flags and row order stay. Params
 /// are left alone, so a value typed into one stays.
 pub fn strip_secrets(request: &mut SavedRequest) {
@@ -66,7 +67,17 @@ pub fn strip_secrets(request: &mut SavedRequest) {
         .iter_mut()
         .filter(|row| is_credential_name(&row.key))
         .map(|row| &mut row.value);
-    for value in auth.into_iter().chain(cookies).chain(headers) {
+    let form_fields = request
+        .form_data_fields
+        .iter_mut()
+        .filter(|field| field.field_type == FormFieldType::Text && is_credential_name(&field.key))
+        .map(|field| &mut field.value);
+    for value in auth
+        .into_iter()
+        .chain(cookies)
+        .chain(headers)
+        .chain(form_fields)
+    {
         if is_secret_value(value) {
             value.clear();
         }

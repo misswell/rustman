@@ -25,7 +25,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     .size(TEXT_LG)
                     .font(UI_FONT_MEDIUM)
                     .color(t.text),
-                text("A native API client. Everything stays on this machine: no account, no telemetry.")
+                text(t.tr("A native API client. Everything stays on this machine: no account, no telemetry.", "原生 API 客户端。所有数据保存在本机：无需账号，不收集遥测数据。"))
                     .size(TEXT_SM)
                     .color(t.on_raised.text_muted),
             ]
@@ -34,12 +34,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .spacing(SPACE_LG)
         .align_y(Alignment::Center),
         row![
-            link("Source on GitHub", brand::REPOSITORY_URL.to_owned()),
-            link("Report a bug", brand::ISSUES_URL.to_owned()),
-            link("Open log folder", state.data_dir.to_string_lossy().into_owned()),
+            link(t.tr("Source on GitHub", "GitHub 源码"), brand::REPOSITORY_URL.to_owned()),
+            link(t.tr("Report a bug", "报告问题"), brand::ISSUES_URL.to_owned()),
+            link(t.tr("Open log folder", "打开日志文件夹"), state.data_dir.to_string_lossy().into_owned()),
         ]
         .spacing(SPACE_MD),
-        iced::widget::button(text("Built in Rust with iced").size(TEXT_SM).color(t.text_subtle))
+        iced::widget::button(text(t.tr("Built in Rust with iced", "使用 Rust 和 iced 构建")).size(TEXT_SM).color(t.text_subtle))
             .on_press(Message::Settings(SettingsMsg::CreatorTapped))
             .padding(0)
             .style(|_, _| iced::widget::button::Style::default()),
@@ -61,24 +61,24 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
     use crate::message::UpdateMsg;
     let busy = matches!(state.update, UpdateState::Checking | UpdateState::Installing);
     let status = match &state.update {
-        UpdateState::Idle => "Not checked yet",
-        UpdateState::Checking => "Checking…",
-        UpdateState::Available(_) => "An update is available",
-        UpdateState::Installing => "Downloading the update…",
-        UpdateState::Ready(_) => "Installed. Restart to use it.",
-        UpdateState::UpToDate => "You're on the latest version",
-        UpdateState::Failed(_) => "The last check failed",
+        UpdateState::Idle => t.tr("Not checked yet", "尚未检查"),
+        UpdateState::Checking => t.tr("Checking…", "正在检查…"),
+        UpdateState::Available(_) => t.tr("An update is available", "有可用更新"),
+        UpdateState::Installing => t.tr("Downloading the update…", "正在下载更新…"),
+        UpdateState::Ready(_) => t.tr("Installed. Restart to use it.", "已安装，重启后生效。"),
+        UpdateState::UpToDate => t.tr("You're on the latest version", "已是最新版本"),
+        UpdateState::Failed(_) => t.tr("The last check failed", "上次检查失败"),
     };
-    let check = button_on(t, Surface::Raised, "Check for updates", Variant::Secondary, Size::Regular)
+    let check = button_on(t, Surface::Raised, t.tr("Check for updates", "检查更新"), Variant::Secondary, Size::Regular)
         .on_press_maybe((!busy).then_some(Message::Update(UpdateMsg::Check)));
     super::rows(
         t,
         vec![
-            super::setting_row(t, "Updates", status, check),
+            super::setting_row(t, t.tr("Updates", "更新"), status, check),
             super::setting_row(
                 t,
-                "Check on launch",
-                "Off means no network at all when RustmanX starts.",
+                t.tr("Check on launch", "启动时检查"),
+                t.tr("Off means no network at all when RustmanX starts.", "关闭后，RustmanX 启动时不会联网。"),
                 super::switch(t, state.auto_check_updates, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled)),
             ),
         ],
@@ -95,7 +95,7 @@ fn creator<'a>(t: &'static Tokens) -> Element<'a, Message> {
     };
     container(
         column![
-            text("Built by Animesh, open to work and freelance gigs.").size(TEXT_SM).color(t.text),
+            text(t.tr("Built by Animesh, open to work and freelance gigs.", "由 Animesh 开发，可承接工作和自由职业项目。")).size(TEXT_SM).color(t.text),
             row![
                 link("github.com/animeshchaudhri", "https://github.com/animeshchaudhri"),
                 link("ac04@duck.com", "mailto:ac04@duck.com"),

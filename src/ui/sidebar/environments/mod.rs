@@ -51,11 +51,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn header<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let new = button_with_icon(t, icons::plus(), "New", Variant::Secondary, Size::Regular)
+    let new = button_with_icon(t, icons::plus(), t.tr("New", "新建"), Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         row![
-            text("Environments").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Environments", "环境")).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             new,
         ]
@@ -89,7 +89,7 @@ fn environment_row<'a>(state: &'a AppState, t: &'static Tokens, env: &'a AppEnvi
     ]
     .align_y(Alignment::Center);
     if env.is_active {
-        content = content.push(text("Active").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
+        content = content.push(text(t.tr("Active", "当前使用")).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
     }
     let active = env.is_active;
     let fill = active.then_some(t.accent_soft);
@@ -141,16 +141,16 @@ fn environment_menu(t: &'static Tokens, env: &AppEnvironment) -> Vec<Entry<'stat
     let side = Message::Sidebar;
     let mut entries = Vec::new();
     if !env.is_active {
-        entries.push(Item::new("Use this environment", side(SidebarMsg::EnvironmentSelected(env.id.clone()))).icon(icons::check()).into());
+        entries.push(Item::new(t.tr("Use this environment", "使用此环境"), side(SidebarMsg::EnvironmentSelected(env.id.clone()))).icon(icons::check()).into());
     }
     entries.push(
-        Item::new("Rename", side(SidebarMsg::RenameStarted(RenameTarget::Environment { id: env.id.clone() })))
+        Item::new(t.tr("Rename", "重命名"), side(SidebarMsg::RenameStarted(RenameTarget::Environment { id: env.id.clone() })))
             .icon(icons::edit())
             .into(),
     );
     entries.push(Entry::Separator);
     entries.push(
-        Item::new("Delete", side(SidebarMsg::EnvironmentDeleted(env.id.clone())))
+        Item::new(t.tr("Delete", "删除"), side(SidebarMsg::EnvironmentDeleted(env.id.clone())))
             .icon(icons::trash())
             .styled(t.on_raised.status.error, UI_FONT)
             .into(),
@@ -171,7 +171,7 @@ fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
     // Clicking away commits the name, the way closing the field does in
     // every other inline editor here.
     let input = click_outside(
-        text_input("Name", name)
+        text_input(t.tr("Name", "名称"), name)
             .id(rename_input_id())
             .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
             .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
@@ -196,8 +196,8 @@ fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
 /// borderless until focused, a remove button on hover, and an add row.
 fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> Element<'a, Message> {
     let columns = row![
-        text("Variable").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
-        text("Value").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
+        text(t.tr("Variable", "变量")).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
+        text(t.tr("Value", "值")).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
     ]
     .spacing(SPACE_MD);
     let mut table = column![container(columns).height(CONTROL_SM).align_y(Alignment::End).padding(Padding {
@@ -210,7 +210,7 @@ fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> E
         table = table.push(variable_row(t, env_id, variable, shadowed(rows, index)));
     }
     let add = iced::widget::button(
-        row![icons::plus().size(ICON_SM), text("Add variable").size(TEXT_SM)]
+        row![icons::plus().size(ICON_SM), text(t.tr("Add variable", "添加变量")).size(TEXT_SM)]
             .spacing(SPACE_XS + 2.0)
             .align_y(Alignment::Center),
     )
@@ -248,14 +248,14 @@ fn variable_row<'a>(
             .padding([SPACE_XS, SPACE_XS + 2.0])
             .style(move |_, status| field::cell(t, status))
     };
-    let key_cell = cell("name", &variable.key)
+    let key_cell = cell(t.tr("name", "名称"), &variable.key)
         .style(move |_, status| iced::widget::text_input::Style {
             value: if duplicate { t.status.error } else { t.text },
             ..field::cell(t, status)
         })
         .on_input(move |k| Message::Sidebar(SidebarMsg::EnvironmentVarKeyChanged(env_id.to_owned(), id.to_owned(), k)))
         .width(Length::FillPortion(KEY_PORTION));
-    let value_cell = cell("value", &variable.value)
+    let value_cell = cell(t.tr("value", "值"), &variable.value)
         .on_input(move |v| Message::Sidebar(SidebarMsg::EnvironmentVarValueChanged(env_id.to_owned(), id.to_owned(), v)))
         .width(Length::FillPortion(VALUE_PORTION));
     let base = container(row![key_cell, value_cell].spacing(SPACE_MD).align_y(Alignment::Center))
@@ -281,7 +281,7 @@ fn variable_row<'a>(
     // fields instead would rebuild them, and drop the focus of the one being
     // typed in, as the name turns into a duplicate.
     let actions: Element<'a, Message> = if duplicate {
-        tooltip::tooltip(t, actions, "Duplicate name: only the first row's value is used", None)
+        tooltip::tooltip(t, actions, t.tr("Duplicate name: only the first row's value is used", "名称重复：只使用第一行的值"), None)
     } else {
         actions.into()
     };
@@ -289,12 +289,12 @@ fn variable_row<'a>(
 }
 
 fn empty_state<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let create = button_with_icon(t, icons::plus(), "Create an environment", Variant::Secondary, Size::Regular)
+    let create = button_with_icon(t, icons::plus(), t.tr("Create an environment", "创建环境"), Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         column![
-            text("No environments yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies.")
+            text(t.tr("No environments yet", "还没有环境")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies.", "环境用于保存变量，例如 base_url。可在 URL、参数、请求头和请求体中使用 {{base_url}}。"))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

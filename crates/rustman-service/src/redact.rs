@@ -184,8 +184,10 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
             mask(&mut param.value);
         }
     }
-    if !matches!(out.body_type, BodyType::None | BodyType::FormData)
-        && let Some((body, _)) = redact_json_text(&out.body)
+    if !matches!(
+        out.body_type,
+        BodyType::None | BodyType::FormData | BodyType::UrlEncoded
+    ) && let Some((body, _)) = redact_json_text(&out.body)
     {
         out.body = body;
     }

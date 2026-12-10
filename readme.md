@@ -68,6 +68,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
 - **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
 - **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar.
+- **Interface language.** Choose English or 简体中文 in Settings → General. RustmanX remembers the choice after restart.
 - **Portable Linux build.** No WebKitGTK, GTK or pdfium dependency, so one binary runs on Debian, Arch, NixOS, immutable distros and minimal systems. HTML responses show as readable text.
 
 ### Requests and responses
@@ -79,6 +80,8 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Auth.** Bearer, Basic, API key (header or query), Cookie, and JWT (HS256).
 - **Bodies.** JSON, Text, GraphQL (query and variables), and forms. A form goes out URL-encoded, or as multipart once a field holds a file; the file gets a Content-Type guessed from its extension. A text body is sent as `text/plain` unless you set a `Content-Type`.
 - **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. The URL bar shows the expanded URL under the field.
+- **Long URLs.** Scroll over the address with a mouse wheel or trackpad, or drag a text selection to the field's edge to reveal more of the URL.
+- **URL Encoded bodies.** Edit `application/x-www-form-urlencoded` fields in the Body tab. cURL imports with named `--data-urlencode` arguments open as editable rows with their original values.
 - **WebSocket.** Type a `ws://` or `wss://` URL and the panel switches to WebSocket mode. Binary frames show as size and hex, and the message list keeps the newest 1,000.
 - **Code editor.** Syntax highlighting and line numbers for the request body and the response, with full text selection.
 - **Scripting.** Pre-request and test scripts in a small language written in Rust. See [Scripting](#scripting).
@@ -95,6 +98,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Collections, history and Git
 
 - **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If the database can't be written, the status bar says so and the tab stays marked unsaved.
+- **Renaming.** Long collection, folder and request names wrap while you edit them. Press Enter or click outside to save, or press Escape to restore the original name.
 - **History.** Each entry records the request as it was sent, and opens as a new draft.
 - **Git for collections.** The Source Control panel commits collections as JSON files, shows the log and the working diff, restores any commit, makes and switches branches, and handles several repos. Clone, fetch, pull and push go through your system git, so they use the SSH keys and logins you already have.
   - Tokens, passwords, API keys and cookies are stripped from the files Rustman commits and kept in the local database. A pull, branch switch or restore keeps your local values.
@@ -183,10 +187,10 @@ Each release ships the CLI and MCP server as separate archives beside the app.
 Print a ready-to-paste client entry:
 
 ```sh
-rustman-mcp --data-dir "$HOME/.local/share/rustman" --print-config
+rustman-mcp --require-gui --print-config
 ```
 
-Settings → MCP can copy the same configuration, start a loopback HTTP child, switch the tool permission mode, and show connected clients plus the recent tool-call log. The protocol and architecture details are in [docs/MCP.md](docs/MCP.md).
+Settings → MCP can copy the desktop configuration, start a loopback HTTP child, switch the tool permission mode, and show connection status and recent calls. Use the copied configuration while RustmanX is open. After restarting the app, reconnect from your MCP client. The protocol and architecture details are in [docs/MCP.md](docs/MCP.md).
 
 ## What works and what does not
 

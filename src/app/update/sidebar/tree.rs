@@ -35,6 +35,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
                 apply_name(state, &target, name);
             }
         }
+        SidebarMsg::RenameEditorAction(action) => edit_rename(state, action),
         SidebarMsg::RenameFinished => finish_rename(state),
         SidebarMsg::CancelRename => cancel_rename(state),
         SidebarMsg::ContextMenuOpened(id) => {
@@ -264,14 +265,36 @@ fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
     };
     state.sidebar.context_menu = None;
     finish_rename(state);
-    state.sidebar.renaming = Some(Rename { target, original });
+    state.sidebar.renaming = Some(Rename::new(target, original));
     iced::widget::operation::focus(rename_input_id())
+}
+
+fn edit_rename(state: &mut AppState, action: iced::widget::text_editor::Action) {
+    use iced::widget::text_editor::{Action, Edit};
+
+    let Some(rename) = state.sidebar.renaming.as_mut() else { return };
+    let Some(editor) = rename.editor.as_mut() else { return };
+    let action = match action {
+        Action::Edit(Edit::Paste(text)) => {
+            // The editor wraps names visually. A paste keeps the name on one logical line.
+            let name = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            Action::Edit(Edit::Paste(std::sync::Arc::new(name)))
+        }
+        action => action,
+    };
+    let edited = action.is_edit();
+    editor.perform(action);
+    if edited {
+        let target = rename.target.clone();
+        let name = editor.text();
+        apply_name(state, &target, name);
+    }
 }
 
 /// Stores the name the rename ended on. Keystrokes only change it in
 /// memory, so a request's row is written once, not once per letter.
 pub(in crate::app) fn finish_rename(state: &mut AppState) {
-    let Some(Rename { target, original }) = state.sidebar.renaming.take() else { return };
+    let Some(Rename { target, original, .. }) = state.sidebar.renaming.take() else { return };
     let change = match &target {
         RenameTarget::Collection { id } => state
             .collections
@@ -295,7 +318,7 @@ pub(in crate::app) fn finish_rename(state: &mut AppState) {
 
 fn cancel_rename(state: &mut AppState) {
     state.sidebar.context_menu = None;
-    if let Some(Rename { target, original }) = state.sidebar.renaming.take() {
+    if let Some(Rename { target, original, .. }) = state.sidebar.renaming.take() {
         apply_name(state, &target, original);
     }
 }

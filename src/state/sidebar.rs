@@ -45,10 +45,19 @@ impl RenameTarget {
 
 /// An open rename field. Renames apply per keystroke, so the name it
 /// started from is kept for Escape to restore.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct Rename {
     pub target: RenameTarget,
     pub original: String,
+    pub editor: Option<iced::widget::text_editor::Content>,
+}
+
+impl Rename {
+    pub fn new(target: RenameTarget, original: String) -> Self {
+        let editor = (!matches!(target, RenameTarget::Environment { .. }))
+            .then(|| iced::widget::text_editor::Content::with_text(&original));
+        Self { target, original, editor }
+    }
 }
 
 /// Where a dragged row lands relative to the row under the pointer.
@@ -109,12 +118,14 @@ pub struct PendingDelete {
 
 impl PendingDelete {
     /// "Delete 'Acme API' and its 24 requests?"
-    pub fn question(&self) -> String {
+    pub fn question(&self, language: crate::ui::i18n::Language) -> String {
         let name = &self.name;
-        match self.requests {
-            0 => format!("Delete '{name}'?"),
-            1 => format!("Delete '{name}' and its request?"),
-            n => format!("Delete '{name}' and its {n} requests?"),
+        match (language.is_english(), self.requests) {
+            (true, 0) => format!("Delete '{name}'?"),
+            (true, 1) => format!("Delete '{name}' and its request?"),
+            (true, n) => format!("Delete '{name}' and its {n} requests?"),
+            (false, 0) => format!("删除“{name}”？"),
+            (false, n) => format!("删除“{name}”及其中的 {n} 个请求？"),
         }
     }
 }

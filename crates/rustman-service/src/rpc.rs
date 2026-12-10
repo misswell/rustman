@@ -416,6 +416,7 @@ fn parse_body_type(kind: &str) -> Result<BodyType, ServiceError> {
         "json" => BodyType::Json,
         "text" => BodyType::Text,
         "form" | "form_data" | "multipart" => BodyType::FormData,
+        "urlencoded" | "url_encoded" => BodyType::UrlEncoded,
         "graphql" => BodyType::GraphQL,
         other => {
             return Err(ServiceError::Invalid(format!(

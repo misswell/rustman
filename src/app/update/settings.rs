@@ -18,6 +18,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 tab.sync_editor_themes();
             }
         }
+        SettingsMsg::LanguageChanged(language) => state.language = language,
         SettingsMsg::LayoutDirectionToggled => state.horizontal_layout = !state.horizontal_layout,
         SettingsMsg::ZoomSelected(scale) => state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM),
         SettingsMsg::DefaultTimeoutChanged(v) => {
@@ -59,8 +60,8 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::McpHttpPortChanged(port) => {
             state.mcp_http_port_text = port;
-            crate::app::ipc::sync_http(state);
         }
+        SettingsMsg::McpHttpPortApplied => crate::app::ipc::apply_http_port(state),
         SettingsMsg::McpAllowPrivateToggled(allowed) => {
             state.mcp_allow_private = allowed;
             crate::app::ipc::sync_service_settings(state);

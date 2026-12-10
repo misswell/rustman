@@ -261,6 +261,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 persist_session(state);
             }
         }
+        AppMsg::McpHttpPoll => crate::app::ipc::poll_http(state),
         AppMsg::ExternalWorkspaceChanged => {
             let Some(store) = state.store.as_ref() else {
                 return Task::none();

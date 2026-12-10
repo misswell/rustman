@@ -16,7 +16,12 @@ const TABS: [(ResponseTab, &str); 4] = [
 pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
     TABS.iter().fold(TabBar::new(t), |bar, (kind, label)| {
         bar.tab(
-            Tab::new(label, Message::Response(ResponseMsg::TabSelected(kind.clone())))
+            Tab::new(match kind {
+                ResponseTab::Body => t.tr(label, "正文"),
+                ResponseTab::Headers => t.tr(label, "响应头"),
+                ResponseTab::Cookies => t.tr(label, "Cookie"),
+                ResponseTab::Tests => t.tr(label, "测试"),
+            }, Message::Response(ResponseMsg::TabSelected(kind.clone())))
                 .active(&tab.active_response_tab == kind)
                 .count(count(tab, kind))
                 .dot(tests_dot(tab, kind, t)),

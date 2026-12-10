@@ -1,9 +1,13 @@
 //! Lets a vertical mouse wheel scroll a horizontal strip: iced's
 //! horizontal-only scrollable ignores the wheel's vertical delta.
 
-use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use iced::{Element, Event, Length, Rectangle, Size, Vector};
+use iced::{Element, Event, Length, Point, Rectangle, Size, Vector, window};
+
+const EDGE_STEP: f32 = 12.0;
+const EDGE_DISTANCE: f32 = 8.0;
+const SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// A wheel step as horizontal movement: a mostly vertical step turns
 /// sideways, a trackpad's horizontal step passes through.
@@ -16,20 +20,44 @@ pub fn horizontal_delta(delta: mouse::ScrollDelta) -> mouse::ScrollDelta {
 }
 
 pub fn wheel_horizontal<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    Element::new(WheelHorizontal { content: content.into() })
+    Element::new(WheelHorizontal { content: content.into(), editor_scroll_id: None })
+}
+
+/// Scrolls the viewport before a nested single-line editor can capture the wheel.
+pub fn editor_scroller<'a, M: 'a>(content: impl Into<Element<'a, M>>, id: Id) -> Element<'a, M> {
+    Element::new(WheelHorizontal { content: content.into(), editor_scroll_id: Some(id) })
 }
 
 struct WheelHorizontal<'a, M> {
     content: Element<'a, M>,
+    editor_scroll_id: Option<Id>,
+}
+
+struct ScrollState {
+    editor_id: Option<Id>,
+    dragging: bool,
 }
 
 impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<ScrollState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(ScrollState { editor_id: self.editor_scroll_id.clone(), dragging: false })
+    }
+
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
+        let state = tree.state.downcast_mut::<ScrollState>();
+        if state.editor_id != self.editor_scroll_id {
+            *tree = Tree::new(self as &dyn Widget<M, iced::Theme, iced::Renderer>);
+        } else {
+            tree.diff_children(std::slice::from_ref(&self.content));
+        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -58,13 +86,59 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         viewport: &Rectangle,
     ) {
         let mapped;
-        let event = match event {
+        let mut cursor = cursor;
+        let event = if let Some(id) = &self.editor_scroll_id {
+            let bounds = layout.bounds();
+            let state = tree.state.downcast_mut::<ScrollState>();
+            let mut scroll = |x| {
+                self.content.as_widget_mut().operate(
+                    &mut tree.children[0],
+                    layout,
+                    renderer,
+                    &mut operation::scrollable::scroll_by::<()>(id.clone(), operation::scrollable::AbsoluteOffset { x, y: 0.0 }),
+                );
+            };
+            match event {
+                Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
+                    let x = match horizontal_delta(*delta) {
+                        mouse::ScrollDelta::Lines { x, .. } => x * 60.0,
+                        mouse::ScrollDelta::Pixels { x, .. } => x,
+                    };
+                    scroll(-x);
+                    shell.request_redraw();
+                    shell.capture_event();
+                    return;
+                }
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                    // The bottom of the viewport belongs to the scrollbar, not text selection.
+                    state.dragging = cursor.is_over(Rectangle { height: (bounds.height - EDGE_DISTANCE).max(0.0), ..bounds });
+                    event
+                }
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Window(window::Event::Unfocused) => {
+                    state.dragging = false;
+                    event
+                }
+                Event::Mouse(mouse::Event::CursorMoved { .. }) | Event::Window(window::Event::RedrawRequested(_))
+                    if state.dragging && let Some(position) = cursor.position()
+                    && let Some(step) = edge_scroll_step(position, bounds) =>
+                {
+                    scroll(step);
+                    // The editor accepts a selection drag only within its visible bounds.
+                    let position = Point::new(position.x.clamp(bounds.x, bounds.x + bounds.width - 1.0), position.y);
+                    cursor = mouse::Cursor::Available(position);
+                    mapped = Event::Mouse(mouse::Event::CursorMoved { position });
+                    shell.request_redraw_at(std::time::Instant::now() + SCROLL_INTERVAL);
+                    &mapped
+                }
+                _ => event,
+            }
+        } else { match event {
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(layout.bounds()) => {
                 mapped = Event::Mouse(mouse::Event::WheelScrolled { delta: horizontal_delta(*delta) });
                 &mapped
             }
             other => other,
-        };
+        } };
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -116,6 +190,19 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         self.content
             .as_widget_mut()
             .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+    }
+}
+
+fn edge_scroll_step(position: Point, bounds: Rectangle) -> Option<f32> {
+    if bounds.width <= 2.0 * EDGE_DISTANCE || !(bounds.y..bounds.y + bounds.height - EDGE_DISTANCE).contains(&position.y) {
+        return None;
+    }
+    if position.x < bounds.x + EDGE_DISTANCE {
+        Some(-EDGE_STEP)
+    } else if position.x > bounds.x + bounds.width - EDGE_DISTANCE {
+        Some(EDGE_STEP)
+    } else {
+        None
     }
 }
 

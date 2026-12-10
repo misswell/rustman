@@ -304,6 +304,26 @@ async fn text_only_forms_are_urlencoded() {
 }
 
 #[tokio::test]
+async fn urlencoded_body_encodes_values_and_omits_disabled_rows() {
+    let (url, server) = serve_once(ok());
+    let mut request = post(url, BodyType::UrlEncoded);
+    let mut skipped = field("skip", "ignored");
+    skipped.enabled = false;
+    request.form_data_fields = vec![field("name", "你好 +&"), skipped, field("name", "second")];
+
+    send_to_test_server(&request).await;
+    let wire = server.join().unwrap();
+    assert_eq!(
+        wire.header("content-type"),
+        ["application/x-www-form-urlencoded"]
+    );
+    assert_eq!(
+        wire.body_text(),
+        "name=%E4%BD%A0%E5%A5%BD+%2B%26&name=second"
+    );
+}
+
+#[tokio::test]
 async fn text_bodies_are_sent_as_plain_text() {
     let (url, server) = serve_once(ok());
     let mut req = post(url, BodyType::Text);

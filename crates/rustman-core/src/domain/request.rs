@@ -71,6 +71,7 @@ pub enum BodyType {
     Json,
     Text,
     FormData,
+    UrlEncoded,
     GraphQL,
 }
 

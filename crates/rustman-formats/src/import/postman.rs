@@ -918,6 +918,15 @@ fn export_body(req: &SavedRequest) -> Value {
         BodyType::Json => raw_body(&req.body, "json"),
         BodyType::Text => raw_body(&req.body, "text"),
         BodyType::FormData => export_form(&req.form_data_fields),
+        BodyType::UrlEncoded => {
+            let fields: Vec<_> = req
+                .form_data_fields
+                .iter()
+                .filter(|f| f.field_type == FormFieldType::Text)
+                .cloned()
+                .collect();
+            export_form(&fields)
+        }
         BodyType::GraphQL => json!({
             "mode": "graphql",
             "graphql": {

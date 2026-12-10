@@ -1,21 +1,21 @@
 use iced::{
     Background, Border, Color, Element, Length,
-    widget::{Space, button, column, container, row, text},
+    widget::{Space, button, checkbox, column, container, row, text},
 };
 
 use crate::{
     domain::request::{BodyType, FormField, FormFieldType},
     message::{Message, RequestMsg},
     state::tabs::RequestTabState,
-    ui::{icons, theme::Palette},
+    ui::{components::kv_table::checkbox_style, icons, theme::{Palette, Tokens}},
 };
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     match tab.body_type {
         BodyType::None => container(
             column![
-                text("No body").size(13).color(Palette::text_muted()),
-                text("Pick a body type at the end of the tab bar")
+                text(t.tr("No body", "无请求体")).size(13).color(Palette::text_muted()),
+                text(t.tr("Pick a body type at the end of the tab bar", "请在标签栏右侧选择请求体类型"))
                     .size(11)
                     .color(Palette::text_subtle()),
             ]
@@ -31,7 +31,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             .view()
             .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
 
-        BodyType::FormData => form_data_view(tab),
+        BodyType::FormData | BodyType::UrlEncoded => form_data_view(tab, t),
 
         BodyType::GraphQL => {
             // Postman's layout: query on top, variables underneath. Both panes
@@ -47,11 +47,11 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
 
             column![
-                pane_label("Query"),
+                pane_label(t.tr("Query", "查询")),
                 container(query)
                     .height(Length::FillPortion(3))
                     .width(Length::Fill),
-                pane_label("Variables"),
+                pane_label(t.tr("Variables", "变量")),
                 container(variables)
                     .height(Length::FillPortion(2))
                     .width(Length::Fill),
@@ -195,17 +195,18 @@ fn pane_label(label: &'static str) -> Element<'static, Message> {
         .into()
 }
 
-fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
+fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let fields = &tab.form_fields;
     let mut col = column![].spacing(0);
-    for (i, field) in fields.iter().enumerate() {
+    let text_only = tab.body_type == BodyType::UrlEncoded;
+    for (i, field) in fields.iter().filter(|f| !text_only || f.field_type == FormFieldType::Text).enumerate() {
         let id = field.id.as_str();
         let is_file = field.field_type == FormFieldType::File;
         let accent = Palette::accent();
         let muted = Palette::text_muted();
 
         let type_btn = button(
-            text(if is_file { "File" } else { "Text" })
+            text(if is_file { t.tr("File", "文件") } else { t.tr("Text", "文本") })
                 .size(10)
                 .color(if is_file { accent } else { muted }),
         )
@@ -226,8 +227,10 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
         })
         .padding([2, 6]);
 
+        let type_widget: Element<Message> = if text_only { Space::new().width(0).into() } else { type_btn.into() };
+
         let value_widget: Element<Message> = if is_file {
-            let label = field.file_name.as_deref().unwrap_or("Choose file…");
+            let label = field.file_name.as_deref().unwrap_or_else(|| t.tr("Choose file…", "选择文件…"));
             row![
                 button(text(label).size(11).color(Palette::text()))
                     .on_press(Message::Request(RequestMsg::FormFieldPickFile(id.to_owned())))
@@ -254,7 +257,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             .into()
         } else {
             crate::ui::request::cell::text_cell(
-                "Value",
+                t.tr("Value", "值"),
                 &field.value,
                 12.0,
                 [4, 6],
@@ -265,9 +268,14 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
 
         let row_el = container(
             row![
-                type_btn,
+                checkbox(field.enabled)
+                    .on_toggle(move |_| Message::Request(RequestMsg::FormFieldToggled(id.to_owned())))
+                    .size(14.0)
+                    .spacing(0)
+                    .style(move |_, status| checkbox_style(t, status)),
+                type_widget,
                 crate::ui::request::cell::text_cell(
-                    "Key",
+                    t.tr("Key", "键"),
                     &field.key,
                     12.0,
                     [4, 6],
@@ -309,7 +317,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             button(
                 row![
                     text("+").size(13).color(Palette::accent()),
-                    text(" Add field").size(11).color(Palette::text_muted()),
+                    text(t.tr(" Add field", "添加字段")).size(11).color(Palette::text_muted()),
                 ]
                 .spacing(4)
                 .align_y(iced::Alignment::Center),
@@ -320,5 +328,5 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
         )
         .width(Length::Fill),
     );
-    crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col).height(Length::Fill).into()
+    crate::ui::components::scroll::vertical(t, col).height(Length::Fill).into()
 }

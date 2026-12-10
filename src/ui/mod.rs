@@ -2,6 +2,7 @@ pub mod command_palette;
 pub mod components;
 pub mod format;
 pub mod icons;
+pub mod i18n;
 pub mod layout;
 pub mod request;
 pub mod response;

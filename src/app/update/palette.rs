@@ -103,6 +103,7 @@ fn corpus(state: &AppState) -> Corpus<'_> {
         .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.as_str()))
         .collect();
     Corpus {
+        tokens: state.tokens(),
         tabs,
         open,
         requests,

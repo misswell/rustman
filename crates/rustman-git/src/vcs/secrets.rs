@@ -38,6 +38,21 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.cookie_string, &mine.cookie_string);
     keep_rows(&mut theirs.headers, &mine.headers, &stripped.headers);
     keep_rows(&mut theirs.cookies, &mine.cookies, &stripped.cookies);
+    for field in &mut theirs.form_data_fields {
+        if let Some((local, blanked)) = mine
+            .form_data_fields
+            .iter()
+            .zip(&stripped.form_data_fields)
+            .find(|(local, _)| {
+                local.id == field.id
+                    && local.key == field.key
+                    && local.field_type == field.field_type
+            })
+            && blanked.value != local.value
+        {
+            keep(&mut field.value, &local.value);
+        }
+    }
     if theirs.url == stripped.url {
         mine.url.clone_into(&mut theirs.url);
     }

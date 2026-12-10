@@ -120,6 +120,41 @@ tags either `v<version>` (only when upstream itself has that tag on an ancestor 
 that run and verifies the release assets. `--dry-run` does the merge and tag math locally and
 rolls back. Do not force-push, and never auto-resolve an upstream merge conflict.
 
+## macOS signing and notarization (this project)
+
+Project-specific release state lives here, per the global rule that a project keeps its own
+scripts, profiles and secret names.
+
+- Local flow: `scripts/release-macos.sh` → `dist/macos/` (`RustmanX.app`, dmg, app tarball, CLI
+  tarball, MCP tarball, `SHA256SUMS-macos`). Identity: `Developer ID Application: Guofeng Liu
+  (U8U443D7ZL)`. `docs/RELEASING.md` documents it.
+- Notary credentials verified live on this machine (2026-12-10, `notarytool history`):
+  `agentspace-notary`, `idealightrun-notary`, `octoshrink-notary`. `rustman-notary` is not
+  stored. A profile name alone is not proof; re-run the check before using one.
+- Release `v0.5.1-fork.20261209.3` shipped `flags=0x2(adhoc)` assets that Gatekeeper rejects,
+  because the repository had no secrets then. Its four macOS assets were rebuilt locally and
+  replaced (`RustmanX-macos-universal.dmg` sha256
+  `f07d5a6715c03e6b829a8b6b4feca0fb3a1c30f4ea07aa3469780949d25efda6`); `SHA256SUMS` was updated
+  with them.
+- The `misswell/rustman` Actions workflow uses six configured secrets for Developer ID signing
+  and Apple ID notarization. `APPLE_CERTIFICATE_P12` (base64 `.p12` with the private key),
+  `APPLE_CERTIFICATE_PASSWORD`, `APPLE_DEVELOPER_ID`, `APPLE_TEAM_ID`, and `APPLE_ID` were set
+  with `~/.codex/skills/macos-github-release/scripts/configure_ci_secrets.sh`. The user added
+  `APPLE_APP_SPECIFIC_PASSWORD` on 2026-12-10.
+- [Run 48463121965](https://github.com/misswell/rustman/actions/runs/48463121965) verified the CI
+  flow on 2026-12-10. The macOS job imported the Developer ID identity, notarized the app and
+  DMG with Apple ID credentials, and stapled and validated both. The draft was published as
+  [v0.5.1-fork.20261210](https://github.com/misswell/rustman/releases/tag/v0.5.1-fork.20261210).
+  The local copy of the DMG matched GitHub's SHA-256
+  `37cd0856ed65a52d8cfe4ed4acd47e89e3aaebfcdde3efe05858a2f8174f6162` and passed `stapler validate`
+  and `spctl` with `source=Notarized Developer ID`.
+- The local release script also supports App Store Connect API-key notarization. Without a
+  Developer ID identity it signs ad-hoc. With a Developer ID identity and no notarization
+  credential, it signs and produces assets without stapled tickets.
+- Local `.p8` available at `~/.appstoreconnect/private_keys/AuthKey_25L89LAZD5.p8` (key id
+  `25L89LAZD5`); the issuer UUID is not stored on this machine and has to come from App Store
+  Connect → Users and Access → Integrations.
+
 ## Verification before claiming done
 
 `cargo fmt --check` + `cargo clippy -D warnings` on the touched crates, then

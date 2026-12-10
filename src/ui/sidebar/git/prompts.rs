@@ -35,9 +35,9 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
             ]
             .spacing(SPACE_XS);
             let mut actions = row![
-                button(t, "Initialize", Variant::Primary, Size::Compact)
+                button(t, t.tr("Initialize", "初始化"), Variant::Primary, Size::Compact)
                     .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmInit))),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
+                button(t, t.tr("Cancel", "取消"), Variant::Ghost, Size::Compact)
                     .on_press(Message::Git(GitMsg::DismissPrompt)),
             ]
             .spacing(SPACE_XS);
@@ -51,11 +51,11 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                     .color(t.text_muted),
                 );
                 actions = actions.push(
-                    button(t, "Open that repository", Variant::Secondary, Size::Compact)
+                    button(t, t.tr("Open that repository", "打开该仓库"), Variant::Secondary, Size::Compact)
                         .on_press(Message::Git(GitMsg::FolderPicked(Some(root.clone())))),
                 );
             }
-            card(t, "Initialize a Git repository here?", body, actions)
+            card(t, t.tr("Initialize a Git repository here?", "在此处初始化 Git 仓库？"), body, actions)
         }
         Some(GitPrompt::Switch { branch, changes, .. }) => {
             let names: Vec<String> = changes
@@ -71,14 +71,14 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                     .color(t.text_muted)
             ];
             let actions = row![
-                button(t, "Commit first", Variant::Primary, Size::Compact)
+                button(t, t.tr("Commit first", "先提交"), Variant::Primary, Size::Compact)
                     .on_press(Message::Git(GitMsg::DismissPrompt)),
-                button(t, "Discard changes", Variant::Secondary, Size::Compact).on_press_maybe(
+                button(t, t.tr("Discard changes", "丢弃更改"), Variant::Secondary, Size::Compact).on_press_maybe(
                     (!busy).then_some(Message::Git(GitMsg::DiscardAndSwitch(branch.clone())))
                 ),
             ]
             .spacing(SPACE_XS);
-            card(t, "Uncommitted changes", body, actions)
+            card(t, t.tr("Uncommitted changes", "未提交的更改"), body, actions)
         }
         Some(GitPrompt::RemoveRepo {
             id,
@@ -97,17 +97,17 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                 "Its folder and history stay on disk. {collections} collection(s) from {name} are in your workspace: keep them outside git, or remove them too?"
             );
             let actions = row![
-                button(t, "Keep collections", Variant::Primary, Size::Compact)
+                button(t, t.tr("Keep collections", "保留集合"), Variant::Primary, Size::Compact)
                     .on_press_maybe(confirm(true)),
-                button(t, "Remove them too", Variant::Secondary, Size::Compact)
+                button(t, t.tr("Remove them too", "同时移除集合"), Variant::Secondary, Size::Compact)
                     .on_press_maybe(confirm(false)),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
+                button(t, t.tr("Cancel", "取消"), Variant::Ghost, Size::Compact)
                     .on_press(Message::Git(GitMsg::DismissPrompt)),
             ]
             .spacing(SPACE_XS);
             card(
                 t,
-                "Remove this repository from RustmanX?",
+                t.tr("Remove this repository from RustmanX?", "从 RustmanX 移除此仓库？"),
                 text(note).size(TEXT_SM).color(t.text_muted),
                 actions,
             )
@@ -155,9 +155,9 @@ pub fn changed_upstream<'a>(state: &'a AppState, t: &'static Tokens) -> Element<
             column![
                 text(note).size(TEXT_SM).color(t.text_muted),
                 row![
-                    button(t, "Reload", Variant::Secondary, Size::Compact)
+                    button(t, t.tr("Reload", "重新加载"), Variant::Secondary, Size::Compact)
                         .on_press(Message::Git(GitMsg::ReloadTab(tab.id.clone()))),
-                    button(t, "Keep mine", Variant::Ghost, Size::Compact)
+                    button(t, t.tr("Keep mine", "保留我的版本"), Variant::Ghost, Size::Compact)
                         .on_press(Message::Git(GitMsg::KeepMine(tab.id.clone()))),
                 ]
                 .spacing(SPACE_XS),
@@ -168,7 +168,7 @@ pub fn changed_upstream<'a>(state: &'a AppState, t: &'static Tokens) -> Element<
     if state.git.changed_upstream.is_empty() {
         return Space::new().into();
     }
-    card(t, "Changed in git", list, Space::new())
+    card(t, t.tr("Changed in git", "Git 中有更改"), list, Space::new())
 }
 
 pub fn warnings<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {

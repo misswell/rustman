@@ -1,9 +1,11 @@
-use iced::widget::{column, container, text, text_editor, text_input};
+use iced::widget::{column, container, row, text, text_editor, text_input};
 use iced::{Background, Border, Element, Length};
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg, WindowMsg};
 use crate::ui::components::{Surface, field};
+use crate::ui::components::button::{button_on, Size, Variant};
+use crate::ui::i18n::Language;
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_MD, SPACE_XL, SPACE_XS,
     TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
@@ -22,10 +24,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .width(TIMEOUT_FIELD)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let scripts = column![
-        script(t, "Pre-request", text_editor(&state.global_pre_request_editor).on_action(|a| {
+        script(t, t.tr("Pre-request", "请求前"), text_editor(&state.global_pre_request_editor).on_action(|a| {
             Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a))
         })),
-        script(t, "Test", text_editor(&state.global_test_editor).on_action(|a| {
+        script(t, t.tr("Test", "测试"), text_editor(&state.global_test_editor).on_action(|a| {
             Message::Settings(SettingsMsg::GlobalTestScriptEdited(a))
         })),
     ]
@@ -36,17 +38,28 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             vec![
                 setting_row(
                     t,
-                    "Use system title bar",
-                    "Use your desktop's window frame instead of RustmanX's title bar.",
+                    t.tr("Language", "语言"),
+                    t.tr("Choose the interface language.", "选择界面语言。"),
+                    row![
+                        button_on(t, Surface::Raised, "English", if state.language == Language::English { Variant::Primary } else { Variant::Secondary }, Size::Regular)
+                            .on_press(Message::Settings(SettingsMsg::LanguageChanged(Language::English))),
+                        button_on(t, Surface::Raised, "简体中文", if state.language == Language::SimplifiedChinese { Variant::Primary } else { Variant::Secondary }, Size::Regular)
+                            .on_press(Message::Settings(SettingsMsg::LanguageChanged(Language::SimplifiedChinese))),
+                    ].spacing(SPACE_XS),
+                ),
+                setting_row(
+                    t,
+                    t.tr("Use system title bar", "使用系统标题栏"),
+                    t.tr("Use your desktop's window frame instead of RustmanX's title bar.", "使用系统窗口边框替代 RustmanX 标题栏。"),
                     switch(t, state.window_prefs.system_title_bar, Message::Window(WindowMsg::SystemTitleBarToggled)),
                 ),
                 setting_row(
                     t,
-                    "Request timeout (ms)",
+                    t.tr("Request timeout (ms)", "请求超时（毫秒）"),
                     if state.timeout_overridden() {
-                        "Under 1000 or not a number, so requests use 30000."
+                        t.tr("Under 1000 or not a number, so requests use 30000.", "小于 1000 或不是数字，请求将使用 30000。")
                     } else {
-                        "Applied to every request. Under 1000 falls back to 30000."
+                        t.tr("Applied to every request. Under 1000 falls back to 30000.", "应用于所有请求；小于 1000 时使用 30000。")
                     },
                     container(timeout).height(CONTROL_MD).center_y(CONTROL_MD),
                 ),
@@ -54,8 +67,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ),
         section(
             t,
-            "Global scripts",
-            "Run before every request's own pre-request and test scripts, for setup you'd otherwise repeat.",
+            t.tr("Global scripts", "全局脚本"),
+            t.tr("Run before every request's own pre-request and test scripts, for setup you'd otherwise repeat.", "在每个请求自身的请求前脚本和测试脚本之前运行，避免重复设置。"),
             scripts,
         ),
     ]

@@ -50,17 +50,17 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status: Element<'a, Message> = if state.git.jobs.is_busy() {
-        text("Working…").size(TEXT_SM).color(t.text_muted).into()
+        text(t.tr("Working…", "正在处理…")).size(TEXT_SM).color(t.text_muted).into()
     } else {
         Space::new().into()
     };
     let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(Message::Git(GitMsg::Refresh));
     container(
         row![
-            text("Source control").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Source control", "源代码管理")).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             status,
-            tooltip::tooltip(t, refresh, "Refresh", None),
+            tooltip::tooltip(t, refresh, t.tr("Refresh", "刷新"), None),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center),
@@ -82,7 +82,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         .git_repos
         .iter()
         .find(|r| r.id == state.git_active_repo)
-        .map_or("Local", |r| r.name.as_str());
+        .map_or(t.tr("Local", "本地"), |r| r.name.as_str());
     let branch = status.map_or("", |s| s.branch.as_str());
     let title = row![
         icons::folder_git().size(ICON_SM).color(t.text_muted),
@@ -95,7 +95,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
     .align_y(Alignment::Center);
 
     let busy = state.git.jobs.is_busy();
-    let message = text_input("Commit message", &state.git_commit_message)
+    let message = text_input(t.tr("Commit message", "提交说明"), &state.git_commit_message)
         .id(COMMIT_INPUT_ID)
         .on_input(|v| Message::Git(GitMsg::CommitMessageChanged(v)))
         .on_submit_maybe((!busy).then_some(Message::Git(GitMsg::Commit)))
@@ -103,7 +103,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         .padding([SPACE_XS + 2.0, SPACE_MD])
         .style(move |_, s| field::field(t, s));
     let ready = !busy && !state.git_commit_message.trim().is_empty();
-    let commit = button_with_icon(t, icons::check(), "Commit", Variant::Primary, Size::Regular)
+    let commit = button_with_icon(t, icons::check(), t.tr("Commit", "提交"), Variant::Primary, Size::Regular)
         .on_press_maybe(ready.then_some(Message::Git(GitMsg::Commit)))
         .width(Length::Fill);
 
@@ -135,7 +135,7 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         .style(iced::widget::button::text)
         .on_press(open_settings)
         .into(),
-        None => button(t, "Set your name and email to commit", Variant::Ghost, Size::Compact)
+        None => button(t, t.tr("Set your name and email to commit", "设置姓名和邮箱以提交"), Variant::Ghost, Size::Compact)
             .on_press(open_settings)
             .into(),
     }
@@ -149,16 +149,16 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let idle = !state.git.jobs.is_busy();
     if status.is_some_and(|s| s.remote_url.is_some()) {
         let (ahead, behind) = status.map_or((0, 0), |s| (s.ahead, s.behind));
-        let counts = text(sync_counts(ahead, behind)).size(TEXT_SM).color(t.text_muted);
+        let counts = text(if ahead == 0 && behind == 0 { t.tr("Up to date", "已是最新").to_owned() } else { sync_counts(ahead, behind) }).size(TEXT_SM).color(t.text_muted);
         let action = |icon: iced::widget::Text<'static>, label: &'static str, msg: GitMsg| {
             tooltip::tooltip(t, icon_button(t, icon, IconSize::Small).on_press_maybe(idle.then_some(Message::Git(msg))), label, None)
         };
         return row![
             counts,
             Space::new().width(Length::Fill),
-            action(icons::refresh(), "Fetch", GitMsg::Fetch),
-            action(icons::pull(), "Pull", GitMsg::Pull),
-            action(icons::push(), "Push", GitMsg::Push),
+            action(icons::refresh(), t.tr("Fetch", "获取"), GitMsg::Fetch),
+            action(icons::pull(), t.tr("Pull", "拉取"), GitMsg::Pull),
+            action(icons::push(), t.tr("Push", "推送"), GitMsg::Push),
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center)
@@ -167,7 +167,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     if is_local {
         return Space::new().into();
     }
-    let remote = text_input("Remote URL", &state.git_remote_input)
+    let remote = text_input(t.tr("Remote URL", "远程仓库 URL"), &state.git_remote_input)
         .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
         .size(TEXT_SM)
@@ -175,7 +175,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .style(move |_, s| field::field(t, s));
     row![
         remote,
-        button(t, "Set remote", Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
+        button(t, t.tr("Set remote", "设置远程仓库"), Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center)

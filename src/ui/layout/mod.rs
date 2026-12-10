@@ -110,15 +110,16 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
 type RailIcon = (SidebarPanel, fn() -> Text<'static>, &'static str);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
     let top_icons: [RailIcon; 4] = [
-        (SidebarPanel::Collections, icons::collections, "Collections"),
-        (SidebarPanel::History, icons::history, "History"),
+        (SidebarPanel::Collections, icons::collections, t.tr("Collections", "集合")),
+        (SidebarPanel::History, icons::history, t.tr("History", "历史记录")),
         (
             SidebarPanel::Environments,
             icons::environments,
-            "Environments",
+            t.tr("Environments", "环境"),
         ),
-        (SidebarPanel::Git, icons::git_branch, "Source Control"),
+        (SidebarPanel::Git, icons::git_branch, t.tr("Source Control", "源代码管理")),
     ];
 
     let mut top_col = column![].spacing(crate::ui::theme::SPACE_XS);
@@ -133,12 +134,12 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
         column![
             top_col,
             Space::new().height(Length::Fill),
-            collapse_toggle_btn(collapsed),
+            collapse_toggle_btn(t, collapsed),
             icon_btn(
                 icons::settings(),
                 Message::Settings(crate::message::SettingsMsg::PageSelected(crate::ui::settings::Page::General)),
                 settings_active,
-                "Settings"
+                t.tr("Settings", "设置")
             ),
         ]
         .height(Length::Fill)
@@ -156,7 +157,7 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
     .into()
 }
 
-fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
+fn collapse_toggle_btn(t: &'static crate::ui::theme::Tokens, collapsed: bool) -> Element<'static, Message> {
     let icon = if collapsed {
         icons::arrow_right()
     } else {
@@ -188,9 +189,9 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
     let btn = tip_at(
         btn,
         if collapsed {
-            "Expand sidebar"
+            t.tr("Expand sidebar", "展开侧边栏")
         } else {
-            "Collapse sidebar"
+            t.tr("Collapse sidebar", "收起侧边栏")
         },
         iced::widget::tooltip::Position::Right,
     );
@@ -370,7 +371,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
     let content: Element<Message> = match tab.active_request_tab {
         RequestTab::Params | RequestTab::Settings => request::params::view(tab, t),
         RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t),
-        RequestTab::Body => request::body::view(tab),
+        RequestTab::Body => request::body::view(tab, t),
         RequestTab::Auth => request::auth::view(tab),
         RequestTab::Scripts => request::scripts::view(tab),
         RequestTab::WebSocket => request::websocket::view(tab),

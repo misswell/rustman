@@ -15,7 +15,7 @@ const CONSOLE_MAX_HEIGHT: f32 = 400.0;
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     if tab.script_error.is_none() && tab.test_results.is_empty() && tab.script_logs.is_empty() {
         return kv_table::empty_state(
-            "No tests or output yet. In the Scripts tab, test(\"name\", condition) adds a test and print(value) writes here.",
+            t.tr("No tests or output yet. In the Scripts tab, test(\"name\", condition) adds a test and print(value) writes here.", "暂无测试或输出。在脚本标签页中，使用 test(\"name\", condition) 添加测试，使用 print(value) 在此输出。"),
         );
     }
 
@@ -24,7 +24,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     if let Some(err) = &tab.script_error {
         col = col.push(
             container(column![
-                text("Script error")
+                text(t.tr("Script error", "脚本错误"))
                     .size(13)
                     .color(Palette::error())
                     .font(crate::ui::theme::UI_FONT_MEDIUM),
@@ -55,7 +55,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
 
     col = col.push(
         container(
-            text(format!("{passed_count} / {total} passed"))
+            text(format!("{passed_count} / {total}{}", t.tr(" passed", " 通过")))
                 .size(11)
                 .color(if passed_count == total {
                     Palette::success()

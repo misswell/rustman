@@ -81,7 +81,7 @@ pub fn view<'a>(tab: &'a RequestTabState, open_menu: Option<MenuId>, t: &'a Toke
                 .then(|| suggestions(i, &h.id, open_menu == Some(MenuId::HeaderSuggestions(i)), t)),
         })
         .collect();
-    scroll::vertical(t, kv_table(t, rows, ACTIONS, "Add header", Some(HELP))).into()
+    scroll::vertical(t, kv_table(t, rows, ACTIONS, t.tr("Add header", "添加请求头"), Some(t.tr(HELP, "没有自定义请求头。Content-Type 由正文类型决定，认证请求头来自 Auth 标签。")))).into()
 }
 
 fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'a, Message> {

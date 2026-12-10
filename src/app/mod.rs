@@ -103,9 +103,12 @@ pub struct AppState {
     pub mcp_shutdown: Option<tokio_util::sync::CancellationToken>,
     pub mcp_http_child: Option<std::process::Child>,
     pub mcp_http_port_active: Option<u16>,
+    pub mcp_http_startup: Option<ipc::HttpStartup>,
+    pub mcp_http_error: Option<String>,
     pub mcp_enabled: bool,
     pub mcp_permission_mode: String,
     pub mcp_http_enabled: bool,
+    pub mcp_http_port: u16,
     pub mcp_http_port_text: String,
     pub mcp_allow_private: bool,
     pub mcp_allow_public: bool,
@@ -164,6 +167,7 @@ pub struct AppState {
     pub git_user_email: String,
     pub git_history_search: String,
     pub theme_idx: usize,
+    pub language: crate::ui::i18n::Language,
     /// Split ratio: request panel FillPortion (1-99). Response = 100 - panel_split.
     pub panel_split: u16,
     /// Sidebar content width in px (issue #53: the sidebar used to be a fixed
@@ -264,7 +268,7 @@ impl AppState {
 
     /// Design tokens of the selected theme.
     pub(crate) fn tokens(&self) -> &'static crate::ui::theme::Tokens {
-        crate::ui::theme::Tokens::for_theme(self.theme_idx)
+        crate::ui::theme::Tokens::for_language(self.theme_idx, self.language)
     }
 
     /// A dialog, the palette or Settings covers the window and owns the
@@ -373,7 +377,7 @@ impl AppState {
             RequestTab::Body => {
                 tab.body_editor.has_keyboard_focus()
                     || tab.graphql_variables_editor.has_keyboard_focus()
-                    || (tab.body_type == crate::domain::request::BodyType::FormData
+                    || (matches!(tab.body_type, crate::domain::request::BodyType::FormData | crate::domain::request::BodyType::UrlEncoded)
                         && tab
                             .form_viewers
                             .values()

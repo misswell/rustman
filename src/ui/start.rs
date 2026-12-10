@@ -29,8 +29,8 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
         svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
         column![
-            text("Get started").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Everything stays on this machine. No account, no telemetry.")
+            text(t.tr("Get started", "开始使用")).size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("Everything stays on this machine. No account, no telemetry.", "所有数据都保存在本机。无需账号，也不会收集遥测数据。"))
                 .size(TEXT_MD)
                 .line_height(line(LINE_MD))
                 .color(t.text_muted),
@@ -42,31 +42,31 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
         action(
             t,
             icons::file_plus(),
-            "New request",
-            detail(t, "Type a URL in the bar above"),
+            t.tr("New request", "新建请求"),
+            detail(t, t.tr("Type a URL in the bar above", "在上方地址栏输入 URL")),
             Some(&KEYS[0]),
             Message::App(AppMsg::FocusUrlBar),
         ),
         action(
             t,
             icons::curl(),
-            "Import cURL",
-            detail(t, "Paste a cURL or HTTPie command"),
+            t.tr("Import cURL", "导入 cURL"),
+            detail(t, t.tr("Paste a cURL or HTTPie command", "粘贴 cURL 或 HTTPie 命令")),
             Some(&KEYS[1]),
             Message::Request(RequestMsg::ImportFromClipboard),
         ),
         action(
             t,
             icons::file_input(),
-            "Import collection",
-            detail(t, "Postman, OpenAPI or a Rustman export"),
+            t.tr("Import collection", "导入集合"),
+            detail(t, t.tr("Postman, OpenAPI or a Rustman export", "Postman、OpenAPI 或 Rustman 导出文件")),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
         ),
         action(
             t,
             icons::play(),
-            "Try a sample request",
+            t.tr("Try a sample request", "试用示例请求"),
             text(format!("GET {SAMPLE_URL}")).size(TEXT_SM).font(MONO).color(t.text_muted).into(),
             None,
             Message::Import(ImportMsg::SampleRequested),
@@ -79,7 +79,7 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
         }),
         row![
             kbd(t, KeyCap::Text(&KEYS[2]), Surface::Canvas),
-            text("searches requests and runs any command").size(TEXT_SM).color(t.text_muted),
+            text(t.tr("searches requests and runs any command", "搜索请求并运行命令")).size(TEXT_SM).color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),

@@ -6,6 +6,8 @@ use std::collections::HashSet;
 use crate::domain::history::HistorySummary;
 use crate::ui::sidebar::history::split_url;
 
+use crate::ui::theme::Tokens;
+
 use super::commands::COMMANDS;
 
 /// Query prefix that restricts the palette to commands, as in VS Code.
@@ -20,12 +22,12 @@ pub enum Group {
 }
 
 impl Group {
-    pub fn title(self) -> &'static str {
+    pub fn title(self, t: &Tokens) -> &'static str {
         match self {
-            Group::Tabs => "Tabs",
-            Group::Requests => "Requests",
-            Group::History => "History",
-            Group::Commands => "Commands",
+            Group::Tabs => t.tr("Tabs", "标签页"),
+            Group::Requests => t.tr("Requests", "请求"),
+            Group::History => t.tr("History", "历史记录"),
+            Group::Commands => t.tr("Commands", "命令"),
         }
     }
 
@@ -94,6 +96,7 @@ pub struct RequestItem<'a> {
 }
 
 pub struct Corpus<'a> {
+    pub tokens: &'a Tokens,
     /// Every tab but the active one.
     pub tabs: Vec<TabItem<'a>>,
     /// Saved requests open in any tab, the active one included; they are
@@ -108,14 +111,14 @@ pub struct Corpus<'a> {
 pub fn search(corpus: &Corpus<'_>, query: &str) -> Vec<Hit> {
     let raw = query.trim_start();
     if let Some(rest) = raw.strip_prefix(COMMAND_PREFIX) {
-        return commands(&rest.trim().to_lowercase(), false);
+        return commands(&rest.trim().to_lowercase(), false, corpus.tokens);
     }
     let query = raw.trim().to_lowercase();
     let browsing = query.is_empty();
     let mut hits = tabs(corpus, &query);
     hits.extend(requests(corpus, &query, browsing));
     hits.extend(history(corpus, &query, browsing));
-    hits.extend(commands(&query, browsing));
+    hits.extend(commands(&query, browsing, corpus.tokens));
     hits
 }
 
@@ -217,14 +220,14 @@ fn history(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
         .collect()
 }
 
-fn commands(query: &str, browsing: bool) -> Vec<Hit> {
+fn commands(query: &str, browsing: bool, t: &Tokens) -> Vec<Hit> {
     let hit = |index: usize| {
         let command = &COMMANDS[index];
         Hit {
             group: Group::Commands,
             target: Target::Command(index),
             method: None,
-            label: command.label.to_owned(),
+            label: t.tr(command.label, command.chinese_label).to_owned(),
             sub: String::new(),
             host: None,
             end: command.shortcut().map_or(End::None, End::Shortcut),
@@ -236,7 +239,7 @@ fn commands(query: &str, browsing: bool) -> Vec<Hit> {
     let ranked = COMMANDS
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| Some((rank(c.label, &[], query)?, i)))
+        .filter_map(|(i, c)| Some((rank(t.tr(c.label, c.chinese_label), &[c.label], query)?, i)))
         .collect();
     best(ranked, Group::Commands.cap(false)).map(hit).collect()
 }
@@ -294,6 +297,7 @@ mod tests {
     fn groups_come_in_order_and_requests_rank_by_match_quality() {
         let history = [entry("h1", "GET", "http://x/users", 5)];
         let corpus = Corpus {
+            tokens: Tokens::for_theme(0),
             tabs: Vec::new(),
             open: HashSet::new(),
             requests: vec![request("1", "Deactivate user", "/users/3"), request("2", "User settings", "/settings")],
@@ -314,6 +318,7 @@ mod tests {
             entry("h3", "POST", "http://x/auth/me", 10),
         ];
         let corpus = Corpus {
+            tokens: Tokens::for_theme(0),
             tabs: vec![TabItem {
                 id: "tab-1",
                 index: 1,
@@ -339,6 +344,7 @@ mod tests {
     fn history_rows_lead_with_the_path() {
         let history = [entry("h1", "GET", "http://127.0.0.1:18931/auth/me", 50)];
         let corpus = Corpus {
+            tokens: Tokens::for_theme(0),
             tabs: Vec::new(),
             open: HashSet::new(),
             requests: Vec::new(),
@@ -354,6 +360,7 @@ mod tests {
     #[test]
     fn the_command_prefix_lists_only_commands() {
         let corpus = Corpus {
+            tokens: Tokens::for_theme(0),
             tabs: Vec::new(),
             open: HashSet::new(),
             requests: vec![request("1", "New thing", "/new")],

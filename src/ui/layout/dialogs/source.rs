@@ -24,7 +24,7 @@ pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Me
         .on_input(move |s| send(UrlMsg::UrlChanged(s)))
         .on_submit(send(UrlMsg::Submitted));
     let header = row![
-        name_field(t, "Header", &form.header_name)
+        name_field(t, t.tr("Header", "请求头"), &form.header_name)
             .on_input(move |s| send(UrlMsg::HeaderNameChanged(s)))
             .on_submit(send(UrlMsg::Submitted))
             .width(HEADER_NAME_WIDTH),
@@ -34,14 +34,14 @@ pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Me
     ]
     .spacing(SPACE_MD);
     let status = match (&form.error, form.fetching) {
-        (_, true) => note("Fetching…", t.on_raised.text_muted),
+        (_, true) => note(t.tr("Fetching…", "正在获取…"), t.on_raised.text_muted),
         (Some(error), false) => note(error.as_str(), t.on_raised.status.error),
         (None, false) => note(
-            "{{variables}} come from the active environment. Refresh resends a header value only when it uses a {{variable}}.",
+            t.tr("{{variables}} come from the active environment. Refresh resends a header value only when it uses a {{variable}}.", "{{variables}} 来自当前环境。刷新时，仅当请求头的值使用了 {{variable}} 才会重新发送。"),
             t.on_raised.text_muted,
         ),
     };
-    column![label(t, "From a URL"), url, Space::new().height(SPACE_MD), header, status].into()
+    column![label(t, t.tr("From a URL", "从 URL 导入")), url, Space::new().height(SPACE_MD), header, status].into()
 }
 
 pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Message> {
@@ -55,14 +55,14 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
     let send = |msg| Message::Import(ImportMsg::Refresh(msg));
     let close = send(RefreshMsg::Closed);
     let (body, footer): (Element<'_, Message>, Vec<Element<'_, Message>>) = match &refresh.phase {
-        RefreshPhase::Fetching => (paragraph(t, "Fetching the latest version…"), vec![cancel(t, "Cancel", close.clone())]),
+        RefreshPhase::Fetching => (paragraph(t, t.tr("Fetching the latest version…", "正在获取最新版本…")), vec![cancel(t, t.tr("Cancel", "取消"), close.clone())]),
         RefreshPhase::UpToDate => (
-            paragraph(t, "Up to date: the source hasn't changed since it was last fetched."),
-            vec![cancel(t, "Close", close.clone())],
+            paragraph(t, t.tr("Up to date: the source hasn't changed since it was last fetched.", "已是最新：来源自上次获取后没有变化。")),
+            vec![cancel(t, t.tr("Close", "关闭"), close.clone())],
         ),
         RefreshPhase::Failed(error) => (
             text(error.as_str()).size(TEXT_MD).line_height(line(LINE_MD)).color(t.on_raised.status.error).into(),
-            vec![cancel(t, "Close", close.clone())],
+            vec![cancel(t, t.tr("Close", "关闭"), close.clone())],
         ),
         RefreshPhase::Ready { summary, .. } => {
             let mut body = column![text(summary.counts()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text)];
@@ -71,11 +71,11 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
             }
             let body = body.push(Space::new().height(SPACE_MD)).push(paragraph(
                 t,
-                "Requests keep their ids, so open tabs stay linked, and unsaved edits in tabs are kept. Auth, secrets and scripts set here stay.",
+                t.tr("Requests keep their ids, so open tabs stay linked, and unsaved edits in tabs are kept. Auth, secrets and scripts set here stay.", "请求保留原有 ID，因此打开的标签页仍保持关联，未保存的编辑也会保留。此处设置的认证、敏感信息和脚本也会保留。"),
             ));
             (
                 body.spacing(SPACE_XS).into(),
-                vec![cancel(t, "Cancel", close.clone()), confirm(t, "Update collection", send(RefreshMsg::Confirmed))],
+                vec![cancel(t, t.tr("Cancel", "取消"), close.clone()), confirm(t, t.tr("Update collection", "更新集合"), send(RefreshMsg::Confirmed))],
             )
         }
     };
@@ -87,7 +87,7 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
         .wrapping(iced_core::text::Wrapping::None);
     Dialog {
         width: MEDIUM,
-        title: title(t, format!("Refresh “{name}”")),
+        title: title(t, t.tr("Refresh “{name}”", "刷新“{name}”").replace("{name}", name)),
         subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
         body,
         footer,

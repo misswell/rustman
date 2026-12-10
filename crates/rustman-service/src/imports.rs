@@ -6,7 +6,7 @@ use std::str::FromStr;
 use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::group::Group;
 use rustman_core::domain::model::Request;
-use rustman_core::domain::request::{BodyType, HttpMethod, KeyValue};
+use rustman_core::domain::request::{BodyType, FormField, FormFieldType, HttpMethod, KeyValue};
 use rustman_core::store::Change;
 use rustman_formats::import::{ExportOptions, ImportOutcome};
 use serde::Serialize;
@@ -206,7 +206,23 @@ impl Service {
                 enabled: true,
             })
             .collect();
-        if let Some(body) = parsed.body {
+        if !parsed.urlencoded_fields.is_empty() {
+            request.body_type = BodyType::UrlEncoded;
+            request.form_data_fields = parsed
+                .urlencoded_fields
+                .into_iter()
+                .map(|field| FormField {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    key: field.key,
+                    value: field.value,
+                    field_type: FormFieldType::Text,
+                    enabled: true,
+                    file_name: None,
+                    file_data: None,
+                    mime_type: None,
+                })
+                .collect();
+        } else if let Some(body) = parsed.body {
             request.body = body;
             request.body_type = if request.headers.iter().any(|header| {
                 header.key.eq_ignore_ascii_case("content-type")

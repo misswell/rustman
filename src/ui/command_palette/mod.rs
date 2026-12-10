@@ -154,7 +154,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let muted = t.on_raised.text_muted;
-    let field = text_input("Search requests, tabs, history and commands", &state.palette_query)
+    let field = text_input(t.tr("Search requests, tabs, history and commands", "搜索请求、标签页、历史记录和命令"), &state.palette_query)
         .id(SEARCH_ID)
         .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
         .on_submit(Message::Palette(PaletteMsg::Confirm))
@@ -194,7 +194,7 @@ fn rule<'a>(t: &'static Tokens) -> Element<'a, Message> {
 
 fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a, Message> {
     if hits.is_empty() {
-        return container(text("No matches").size(TEXT_SM).color(t.on_raised.text_muted))
+        return container(text(t.tr("No matches", "没有匹配结果")).size(TEXT_SM).color(t.on_raised.text_muted))
             .padding([SPACE_XL, SPACE_XL])
             .into();
     }
@@ -217,7 +217,7 @@ fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a,
 }
 
 fn header<'a>(t: &'static Tokens, group: Group) -> Element<'a, Message> {
-    container(text(group.title()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted))
+    container(text(group.title(t)).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted))
         .height(HEADER)
         .padding(Padding {
             left: SPACE_XL,

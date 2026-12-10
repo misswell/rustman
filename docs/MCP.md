@@ -261,10 +261,15 @@ relevant Rustman tools and the redaction boundary.
   still belongs behind a tunnel or an authenticated reverse proxy.
 - `--print-config`: prints a client configuration containing the `rustman-mcp`
   path and, when supplied, `--data-dir`.
+- `--require-gui`: waits briefly for a running desktop bridge and reports a
+  connection error if it is unavailable. It leaves workspace ownership with
+  the desktop app. Pair this with `--print-config` for a desktop client.
 
-The GUI's Settings → MCP page can start and stop a loopback HTTP child process
-and copy a STDIO client configuration. The child always connects back to the GUI
-over IPC, so it cannot become another writer.
+The GUI's Settings → MCP page copies a desktop-only STDIO configuration and can
+start a loopback HTTP child. The local socket and HTTP listener report their own
+status, including bind failures. Press Enter to apply a changed HTTP port. The
+HTTP listener uses the workspace's `ipc.token` file for bearer authentication.
+Reconnect the MCP client after restarting RustmanX.
 
 ## 8. Security model
 
