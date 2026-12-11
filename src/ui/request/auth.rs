@@ -58,6 +58,10 @@ const AUTH_TYPES: &[Choice] = &[
         label: "API Key",
     },
     Choice {
+        id: "oauth1",
+        label: "OAuth 1.0",
+    },
+    Choice {
         id: "oauth2",
         label: "OAuth 2.0",
     },
@@ -272,6 +276,7 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
         .spacing(6)
         .into(),
 
+        AuthType::OAuth1 => oauth1_fields(tab),
         AuthType::OAuth2 => oauth_fields(tab, profiles),
         AuthType::AwsSigV4 => aws_sigv4_fields(tab),
         AuthType::None => no_auth(),
@@ -280,6 +285,50 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
     let col = column![type_picker, fields].spacing(10);
 
     container(col).padding([12, 14]).width(Length::Fill).into()
+}
+
+fn oauth1_fields(tab: &RequestTabState) -> Element<'_, Message> {
+    let t = Palette::tokens();
+    let consumer_key = t.tr("Consumer key", "消费者密钥");
+    let consumer_secret = t.tr("Consumer secret", "消费者机密");
+    let token = t.tr("Token", "令牌");
+    let token_secret = t.tr("Token secret", "令牌机密");
+    column![
+        labeled_input_secure(
+            consumer_key,
+            consumer_key,
+            &tab.oauth1.consumer_key,
+            true,
+            |s| { Message::Request(RequestMsg::OAuth1ConsumerKeyChanged(s)) }
+        ),
+        labeled_input_secure(
+            consumer_secret,
+            consumer_secret,
+            &tab.oauth1.consumer_secret,
+            true,
+            |s| { Message::Request(RequestMsg::OAuth1ConsumerSecretChanged(s)) }
+        ),
+        labeled_input_secure(
+            token,
+            t.tr("Optional", "可选"),
+            &tab.oauth1.token,
+            true,
+            |s| { Message::Request(RequestMsg::OAuth1TokenChanged(s)) }
+        ),
+        labeled_input_secure(
+            token_secret,
+            t.tr("Optional", "可选"),
+            &tab.oauth1.token_secret,
+            true,
+            |s| { Message::Request(RequestMsg::OAuth1TokenSecretChanged(s)) }
+        ),
+        hint(t.tr(
+            "Signs the initial request with HMAC-SHA1 using your existing credentials.",
+            "使用已有凭据和 HMAC-SHA1 为初始请求签名。",
+        )),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn aws_sigv4_fields(tab: &RequestTabState) -> Element<'_, Message> {

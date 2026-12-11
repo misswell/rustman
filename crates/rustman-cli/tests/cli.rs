@@ -11,7 +11,7 @@ use std::time::Duration;
 use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::ImportedCollection;
-use rustman_core::domain::request::{HttpMethod, KeyValue};
+use rustman_core::domain::request::{AuthType, HttpMethod, KeyValue};
 use rustman_core::store::{Change, SessionStore, WorkspaceStore};
 use rustman_formats::import::{ExportOptions, native_export};
 use rustman_store::SqliteStore;
@@ -114,6 +114,42 @@ fn stdout(output: &Output) -> String {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn a_native_oauth1_request_signs_with_cli_variables() {
+    let dir = TempDir::new("cli-oauth1");
+    let (collection, _) = collection();
+    let mut request = request(&collection, "Signed", "/oauth1", 0);
+    request.headers.clear();
+    request.auth_type = AuthType::OAuth1;
+    "{{consumer}}".clone_into(&mut request.oauth1.consumer_key);
+    "{{signing_secret}}".clone_into(&mut request.oauth1.consumer_secret);
+    let file = ImportedCollection {
+        collection,
+        requests: vec![request],
+        groups: Vec::new(),
+    };
+    let path = dir.path().join("oauth1.json");
+    std::fs::write(&path, native_export(&file, ExportOptions::default())).unwrap();
+    let (base, server) = serve();
+
+    let output = cli(&[
+        "run",
+        path.to_str().unwrap(),
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "consumer=cli-consumer",
+        "--var",
+        "signing_secret=cli-secret",
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let [head]: [String; 1] = heads(&server).try_into().unwrap();
+    assert!(head.contains("authorization: OAuth oauth_consumer_key=\"cli-consumer\","));
+    assert!(head.contains("oauth_signature_method=\"HMAC-SHA1\""));
+    assert!(!head.contains("cli-secret"));
 }
 
 #[test]

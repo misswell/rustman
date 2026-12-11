@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose};
 use rustman_core::domain::collection::SavedRequest;
+use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::request::{
     ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
 use rustman_core::domain::response::{HttpResponse, Redirect};
 use rustman_core::run::{Runner, SendOptions};
+use rustman_core::url::percent_encode;
 use rustman_http::{ReqwestTransport, TlsOptions, build_client_with};
 use sha2::{Digest, Sha256};
 
@@ -513,6 +515,199 @@ async fn digest_retry_keeps_the_redirect_guard_in_effect() {
     let requests = server.join().unwrap();
     assert!(requests[0].header("authorization").is_empty());
     assert_eq!(requests[1].header("authorization").len(), 1);
+}
+
+fn oauth1_form(url: &str) -> SavedRequest {
+    let mut request = post(
+        format!("{url}/a%2Fb?old=not-sent#local"),
+        BodyType::UrlEncoded,
+    );
+    request.auth_type = AuthType::OAuth1;
+    "{{consumer_key}}".clone_into(&mut request.oauth1.consumer_key);
+    "{{consumer_secret}}".clone_into(&mut request.oauth1.consumer_secret);
+    "{{token}}".clone_into(&mut request.oauth1.token);
+    "{{token_secret}}".clone_into(&mut request.oauth1.token_secret);
+    request.params = [
+        ("b5", "=%3D"),
+        ("a3", "a"),
+        ("c@", ""),
+        ("a2", "r b"),
+        ("tag", "{{tag}}"),
+    ]
+    .into_iter()
+    .map(|(key, value)| KeyValue {
+        key: key.to_owned(),
+        value: value.to_owned(),
+        ..KeyValue::new_empty()
+    })
+    .collect();
+    request.form_data_fields = vec![field("c2", ""), field("a3", "{{form_value}}")];
+    request.headers.push(KeyValue {
+        key: "Authorization".to_owned(),
+        value: "Bearer must-be-replaced".to_owned(),
+        ..KeyValue::new_empty()
+    });
+    request
+}
+
+fn oauth_value<'a>(header: &'a str, name: &str) -> &'a str {
+    header
+        .strip_prefix("OAuth ")
+        .unwrap()
+        .split(", ")
+        .filter_map(|field| field.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.trim_matches('"'))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn oauth1_signs_the_resolved_form_and_query_and_rejects_a_wrong_secret() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let request = oauth1_form(&url);
+    let server = thread::spawn(move || {
+        let mut nonces = Vec::new();
+        for expected_valid in [true, false] {
+            answer_with(&listener, |captured| {
+                assert_eq!(
+                    captured.target(),
+                    "/a%2Fb?b5=%3D%253D&a3=a&c@&a2=r%20b&tag=%C3%A9%2B",
+                );
+                assert_eq!(captured.body_text(), "c2=&a3=2+q");
+                let [header] = captured.header("authorization").try_into().unwrap();
+                let nonce = oauth_value(header, "oauth_nonce");
+                let time = oauth_value(header, "oauth_timestamp");
+                assert!(nonce.bytes().all(|byte| byte.is_ascii_hexdigit()));
+                assert_eq!(nonce.len(), 32);
+                let seconds = time.parse::<u64>().unwrap();
+                assert!(
+                    std::time::UNIX_EPOCH
+                        .elapsed()
+                        .unwrap()
+                        .as_secs()
+                        .abs_diff(seconds)
+                        < 30
+                );
+                nonces.push(nonce.to_owned());
+                let authority = captured.header("host").join("");
+                let uri = percent_encode(&format!("http://{authority}/a%2Fb"));
+                let parameters = percent_encode(&format!(
+                    "a2=r%20b&a3=2%20q&a3=a&b5=%3D%253D&c%40=&c2=&oauth_consumer_key=key%26%20id&oauth_nonce={nonce}&oauth_signature_method=HMAC-SHA1&oauth_timestamp={time}&oauth_token=tok%2F%E9%9B%AA&tag=%C3%A9%2B"
+                ));
+                let key = aws_lc_rs::hmac::Key::new(
+                    aws_lc_rs::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
+                    b"sign%26%24&t%20%2F",
+                );
+                let tag =
+                    aws_lc_rs::hmac::sign(&key, format!("POST&{uri}&{parameters}").as_bytes());
+                let valid = oauth_value(header, "oauth_signature")
+                    == percent_encode(&general_purpose::STANDARD.encode(tag));
+                assert_eq!(oauth_value(header, "oauth_consumer_key"), "key%26%20id");
+                assert_eq!(oauth_value(header, "oauth_token"), "tok%2F%E9%9B%AA");
+                assert!(!header.contains("must-be-replaced"));
+                assert_eq!(valid, expected_valid);
+                if valid {
+                    ok()
+                } else {
+                    challenge("401 Unauthorized", &[DIGEST_MD5])
+                }
+            });
+        }
+        assert_ne!(nonces.first(), nonces.last());
+    });
+
+    let mut env = AppEnvironment {
+        id: "oauth1".to_owned(),
+        name: "Signing test".to_owned(),
+        variables: Default::default(),
+        secret_keys: Default::default(),
+        is_active: true,
+    };
+    for (key, value) in [
+        ("consumer_key", "key& id"),
+        ("consumer_secret", "sign&$"),
+        ("token", "tok/雪"),
+        ("token_secret", "t /"),
+        ("form_value", "2 q"),
+        ("tag", "é+"),
+    ] {
+        env.variables.insert(key.to_owned(), value.to_owned());
+    }
+    let runner = Runner::new(
+        ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap()),
+        SendOptions {
+            timeout: Duration::from_secs(5),
+            ..SendOptions::default()
+        },
+    );
+    let good = HttpResponse::from(runner.execute(request.resolve(Some(&env))).await);
+    assert_eq!(good.status, 200, "{:?}", good.error);
+    env.variables
+        .insert("consumer_secret".to_owned(), "wrong".to_owned());
+    let denied = HttpResponse::from(runner.execute(request.resolve(Some(&env))).await);
+    assert_eq!(denied.status, 401, "{:?}", denied.error);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn oauth1_authorization_stays_off_same_origin_and_cross_origin_redirects() {
+    let (landing, last) = serve_once(ok());
+    let (url, hops) = serve(vec![
+        redirect("307 Temporary Redirect", "/next"),
+        redirect("302 Found", &format!("{landing}/target")),
+    ]);
+    let mut request = post(format!("{url}/start"), BodyType::Text);
+    request.auth_type = AuthType::OAuth1;
+    "consumer".clone_into(&mut request.oauth1.consumer_key);
+    "signing-secret".clone_into(&mut request.oauth1.consumer_secret);
+    request.body = "value=unsigned".to_owned();
+    let response = send_to_test_server(&request).await;
+    assert_eq!(response.redirects.len(), 2);
+    let [first, next]: [Captured; 2] = hops.join().unwrap().try_into().ok().unwrap();
+    let [header] = first.header("authorization").try_into().unwrap();
+    assert_eq!(oauth_value(header, "oauth_consumer_key"), "consumer");
+    assert!(!header.contains("oauth_token"));
+    assert!(next.header("authorization").is_empty());
+    assert_eq!(next.body_text(), "value=unsigned");
+    assert!(last.join().unwrap().header("authorization").is_empty());
+}
+
+#[tokio::test]
+async fn oauth1_refuses_invalid_settings_before_opening_a_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut request = post(url.clone(), BodyType::None);
+    request.auth_type = AuthType::OAuth1;
+    "consumer".clone_into(&mut request.oauth1.consumer_key);
+    assert_eq!(
+        send(&request).await.error.as_deref(),
+        Some("OAuth 1.0 requires a consumer key and consumer secret"),
+    );
+    "signing-secret".clone_into(&mut request.oauth1.consumer_secret);
+    "orphan-secret".clone_into(&mut request.oauth1.token_secret);
+    assert_eq!(
+        send(&request).await.error.as_deref(),
+        Some("OAuth 1.0 requires a token when a token secret is supplied"),
+    );
+    request.oauth1.token_secret.clear();
+    request.url = format!("{url}?%6fauth_signature=previous");
+    assert_eq!(
+        send(&request).await.error.as_deref(),
+        Some("OAuth 1.0 authentication parameters belong in the Authorization header"),
+    );
+    request.url = url;
+    request.headers.push(KeyValue {
+        key: "Host".to_owned(),
+        value: "unrelated.test".to_owned(),
+        ..KeyValue::new_empty()
+    });
+    assert_eq!(
+        send(&request).await.error.as_deref(),
+        Some("OAuth 1.0 requires an HTTP(S) URL and a matching Host header"),
+    );
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }
 
 #[tokio::test]

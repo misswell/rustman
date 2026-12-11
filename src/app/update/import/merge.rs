@@ -204,6 +204,7 @@ fn adopt(theirs: &mut SavedRequest, mine: &SavedRequest) {
 
 fn adopt_auth(theirs: &mut SavedRequest, mine: &SavedRequest) {
     theirs.auth_type = mine.auth_type.clone();
+    theirs.oauth1.clone_from(&mine.oauth1);
     theirs.oauth_profile_id.clone_from(&mine.oauth_profile_id);
     theirs.aws_sigv4.clone_from(&mine.aws_sigv4);
     theirs.bearer_token.clone_from(&mine.bearer_token);

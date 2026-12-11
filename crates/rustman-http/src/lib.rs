@@ -8,6 +8,7 @@ mod client;
 mod client_certificate;
 mod digest;
 mod error;
+mod oauth1;
 mod redirect;
 mod request;
 mod response;

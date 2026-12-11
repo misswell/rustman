@@ -12,7 +12,7 @@ use crate::client::{TlsOptions, build_with_shared_cookies};
 use crate::client_certificate::{self, ClientCertificate};
 use crate::error::SendError;
 use crate::request::Built;
-use crate::{digest, redirect, request, response};
+use crate::{digest, oauth1, redirect, request, response};
 
 /// [`HttpTransport`] over a reqwest [`Client`], whose cookie store, pool and
 /// TLS settings every request shares.
@@ -82,6 +82,7 @@ async fn exchange(
         request: mut next,
         mut digest,
         aws_signed,
+        mut oauth1,
         has_payload,
     } = request::build(&transport.client, request)?;
     let origin = next.url().origin();
@@ -103,6 +104,12 @@ async fn exchange(
         // A signature binds the exact request. Returning the 3xx keeps both
         // credentials and signed headers at the destination the user chose.
         let again = if aws_signed { None } else { next.try_clone() };
+        // Sign only the initial request. The redirect template above has no
+        // header to replay, even when the next hop is on the same origin.
+        if let Some(credentials) = oauth1.take() {
+            let signed = oauth1::authorization(&next, &credentials)?;
+            next.headers_mut().insert(AUTHORIZATION, signed);
+        }
         *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
         let client = identity.as_ref().unwrap_or(&transport.client);
         let mut response = client.execute(next).await.map_err(SendError::Transport)?;

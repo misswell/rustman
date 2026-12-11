@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::Duration;
 
+use rustman_core::domain::model::OAuth1Credentials;
 use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -360,6 +361,8 @@ struct DraftParams {
     #[serde(default)]
     digest_pass: Option<String>,
     #[serde(default)]
+    oauth1: Option<OAuth1Credentials>,
+    #[serde(default)]
     oauth_profile_id: Option<String>,
     #[serde(default)]
     aws_sigv4: Option<rustman_core::domain::request::AwsSigV4>,
@@ -422,6 +425,7 @@ impl TryFrom<DraftParams> for RequestDraft {
             basic_pass: params.basic_pass,
             digest_user: params.digest_user,
             digest_pass: params.digest_pass,
+            oauth1: params.oauth1,
             oauth_profile_id: params.oauth_profile_id,
             aws_sigv4: params.aws_sigv4,
             api_key_name: params.api_key_name,
@@ -647,6 +651,8 @@ struct SendRawParams {
     #[serde(default)]
     digest_pass: String,
     #[serde(default)]
+    oauth1: Option<OAuth1Credentials>,
+    #[serde(default)]
     oauth_profile_id: String,
     #[serde(default)]
     aws_sigv4: rustman_core::domain::request::AwsSigV4,
@@ -700,6 +706,7 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
         basic_pass: params.basic_pass,
         digest_user: params.digest_user,
         digest_pass: params.digest_pass,
+        oauth1: params.oauth1.unwrap_or_default(),
         oauth_profile_id: params.oauth_profile_id,
         aws_sigv4: params.aws_sigv4,
         api_key_name: params.api_key_name,

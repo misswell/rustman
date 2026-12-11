@@ -5,7 +5,7 @@ use reqwest::header::{
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, Method, RequestBuilder};
 use rustman_core::domain::headers::Headers;
-use rustman_core::domain::model::Auth;
+use rustman_core::domain::model::{Auth, OAuth1Credentials};
 use rustman_core::domain::request::{HttpMethod, graphql_body};
 use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 
@@ -18,6 +18,7 @@ pub(crate) struct Built {
     pub(crate) request: reqwest::Request,
     pub(crate) digest: Option<(String, String)>,
     pub(crate) aws_signed: bool,
+    pub(crate) oauth1: Option<OAuth1Credentials>,
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
@@ -52,22 +53,27 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     )?
     .build()
     .map_err(SendError::Transport)?;
-    let (digest, aws_signed) = match auth {
+    let (digest, aws_signed, oauth1) = match auth {
         Auth::Digest { user, pass } => {
             // Neither a manual row nor Basic auth from URL userinfo can preempt the challenge.
             request.headers_mut().remove(AUTHORIZATION);
-            (Some((user, pass)), false)
+            (Some((user, pass)), false, None)
+        }
+        Auth::OAuth1(credentials) => {
+            request.headers_mut().remove(AUTHORIZATION);
+            (None, false, Some(credentials))
         }
         Auth::AwsSigV4(config) => {
             crate::aws_sigv4::sign(&mut request, &config, time::OffsetDateTime::now_utc())?;
-            (None, true)
+            (None, true, None)
         }
-        _ => (None, false),
+        _ => (None, false, None),
     };
     Ok(Built {
         request,
         aws_signed,
         digest,
+        oauth1,
         has_payload,
     })
 }

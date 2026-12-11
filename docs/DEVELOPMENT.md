@@ -91,6 +91,10 @@ HTTP Digest credentials are separate from Basic credentials and use the same var
 
 OAuth 2.0 profiles store the endpoint, grant settings, and an exact resource origin in the local session. Requests carry a profile ID. The native credential store holds client secrets and refresh tokens using a key derived from the profile ID and configuration. The service generates bearer headers only at send time. The loopback browser flow checks OAuth state and can use PKCE S256. Token endpoints use verified connections and reject redirects. The shared transport drops authorization when a redirect crosses origins.
 
+OAuth 1.0 credentials belong to the saved request or draft. After variable resolution, the HTTP transport signs the built request using RFC 5849 HMAC-SHA1. It includes duplicate query pairs and any URL-encoded form body that actually goes on the wire. Each send gets a fresh nonce and timestamp. The transport clones the request for redirects before adding the OAuth header, so even a same-origin redirect carries no signature. Default native exports and git omit literal OAuth 1.0 credentials. MCP masks them in request results, and cURL and Postman exports omit the OAuth 1.0 auth scheme.
+
+AWS Signature V4 credentials belong to the saved request or draft. The shared transport signs a fully buffered HTTP request using the explicit region and service, canonicalizes the URI, query and selected headers, and returns signed redirects instead of replaying that signature elsewhere. S3 requests send the payload hash. Multipart and streaming bodies are rejected because their final bytes cannot be signed safely. Default exports, Git and MCP mask literal access keys, secret keys and session tokens.
+
 ### Persistence
 
 There are two storage layers and they are not equals.

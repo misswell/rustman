@@ -162,6 +162,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
         AuthType::None,
         AuthType::Basic,
         AuthType::Digest,
+        AuthType::OAuth1,
         AuthType::OAuth2,
         AuthType::AwsSigV4,
         AuthType::Bearer,
@@ -174,6 +175,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
             AuthType::None
             | AuthType::Basic
             | AuthType::Digest
+            | AuthType::OAuth1
             | AuthType::OAuth2
             | AuthType::AwsSigV4
             | AuthType::Bearer
@@ -241,6 +243,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         digest_user: String::new(),
         digest_pass: String::new(),
         aws_sigv4: Default::default(),
+        oauth1: Default::default(),
         oauth_profile_id: String::new(),
         api_key_name: String::new(),
         api_key_value: String::new(),
@@ -314,6 +317,7 @@ pub fn full_saved_request() -> SavedRequest {
         digest_user: String::new(),
         digest_pass: String::new(),
         aws_sigv4: Default::default(),
+        oauth1: Default::default(),
         oauth_profile_id: String::new(),
         api_key_name: "X-Api-Key".into(),
         api_key_value: "key-456".into(),

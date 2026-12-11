@@ -322,7 +322,12 @@ fn saved_request_variants_golden_reads_back() {
     // This fixture predates server-challenged and computed auth schemes.
     for auth in every_auth_type()
         .into_iter()
-        .filter(|auth| !matches!(auth, AuthType::Digest | AuthType::OAuth2 | AuthType::AwsSigV4))
+        .filter(|auth| {
+            !matches!(
+                auth,
+                AuthType::Digest | AuthType::OAuth1 | AuthType::OAuth2 | AuthType::AwsSigV4
+            )
+        })
     {
         assert!(reqs.iter().any(|r| r.auth_type == auth), "{auth:?} missing");
     }

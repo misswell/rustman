@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::model::OAuth1Credentials;
 use super::request::{
     ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, HttpMethod, KeyValue,
 };
@@ -132,6 +133,8 @@ pub struct SavedRequest {
     pub digest_user: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "OAuth1Credentials::is_empty")]
+    pub oauth1: OAuth1Credentials,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_profile_id: String,
     #[serde(default, skip_serializing_if = "AwsSigV4::is_empty")]
@@ -200,6 +203,7 @@ impl SavedRequest {
             basic_pass: String::new(),
             digest_user: String::new(),
             digest_pass: String::new(),
+            oauth1: OAuth1Credentials::default(),
             oauth_profile_id: String::new(),
             aws_sigv4: AwsSigV4::default(),
             api_key_name: String::new(),

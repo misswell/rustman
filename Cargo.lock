@@ -5467,7 +5467,9 @@ name = "rustman-http"
 version = "0.5.2"
 dependencies = [
  "async-compression",
+ "aws-lc-rs",
  "base64 0.23.0",
+ "form_urlencoded",
  "futures-util",
  "hex",
  "hmac 0.13.0",

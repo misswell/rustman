@@ -618,6 +618,22 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.digest_pass = v;
             tab.modified = true;
         }
+        RequestMsg::OAuth1ConsumerKeyChanged(v) => {
+            tab.oauth1.consumer_key = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuth1ConsumerSecretChanged(v) => {
+            tab.oauth1.consumer_secret = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuth1TokenChanged(v) => {
+            tab.oauth1.token = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuth1TokenSecretChanged(v) => {
+            tab.oauth1.token_secret = v;
+            tab.modified = true;
+        }
         RequestMsg::AwsSigV4Changed(_, config) => {
             tab.aws_sigv4 = config;
             tab.modified = true;
@@ -1148,6 +1164,16 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::BasicPassChanged(v) => field(&tab.basic_pass, v, K::BasicPass),
         M::DigestUserChanged(v) => field(&tab.digest_user, v, K::DigestUser),
         M::DigestPassChanged(v) => field(&tab.digest_pass, v, K::DigestPass),
+        M::OAuth1ConsumerKeyChanged(v) => {
+            field(&tab.oauth1.consumer_key, v, K::OAuth1ConsumerKey)
+        }
+        M::OAuth1ConsumerSecretChanged(v) => {
+            field(&tab.oauth1.consumer_secret, v, K::OAuth1ConsumerSecret)
+        }
+        M::OAuth1TokenChanged(v) => field(&tab.oauth1.token, v, K::OAuth1Token),
+        M::OAuth1TokenSecretChanged(v) => {
+            field(&tab.oauth1.token_secret, v, K::OAuth1TokenSecret)
+        }
         M::ApiKeyNameChanged(v) => field(&tab.api_key_name, v, K::ApiKeyName),
         M::ApiKeyValueChanged(v) => field(&tab.api_key_value, v, K::ApiKeyValue),
         M::CookieStringChanged(v) => field(&tab.cookie_string, v, K::Cookie),
