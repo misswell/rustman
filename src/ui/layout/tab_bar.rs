@@ -242,7 +242,9 @@ fn tab_view<'a>(
     let label = &tab.strip_label;
     // A tooltip from this tab or a neighbor can cover the tab menu.
     let show_tooltip = menu_tab_id.is_none();
-    let method_color = t.method_color(method_text(tab));
+    // The active tab is filled with the primary button's color, so its
+    // contents switch to the text meant for that fill.
+    let method_color = if active { t.on_accent } else { t.method_color(method_text(tab)) };
     let content = |end: Element<'a, Message>| {
         row![
             on_baseline(
@@ -265,13 +267,13 @@ fn tab_view<'a>(
         .height(Length::Fill)
     };
     let rest: Element<'a, Message> = if has_unsaved_changes(tab) {
-        container(status_dot::dot(t.text_muted)).center(END_SLOT).into()
+        container(status_dot::dot(if active { t.on_accent } else { t.text_muted })).center(END_SLOT).into()
     } else if active {
-        close_button(&tab.id, show_tooltip, t)
+        close_button(&tab.id, show_tooltip, active, t)
     } else {
         Space::new().width(END_SLOT).into()
     };
-    let body = hover(content(rest), content(close_button(&tab.id, show_tooltip, t)));
+    let body = hover(content(rest), content(close_button(&tab.id, show_tooltip, active, t)));
     let card = container(body)
         .width(label.width)
         .height(TAB_STRIP_HEIGHT)
@@ -328,14 +330,22 @@ fn tab_hover_text(tab: &RequestTabState) -> String {
     }
 }
 
-fn close_button<'a>(id: &str, show_tooltip: bool, t: &'a Tokens) -> Element<'a, Message> {
+fn close_button<'a>(id: &str, show_tooltip: bool, active: bool, t: &'a Tokens) -> Element<'a, Message> {
     let x = button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
         .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
         .width(END_SLOT)
         .height(END_SLOT)
         .padding(0)
         .style(move |_, status| {
+            use iced::widget::button::Status;
             let mut style = crate::ui::components::icon_button::style(t, status, false);
+            if active {
+                // On the accent fill the muted icon and dark hover tint would
+                // disappear; use the fill's text color and a light tint.
+                let hovered = matches!(status, Status::Hovered | Status::Pressed);
+                style.background = hovered.then_some(Background::Color(Color { a: 0.16, ..t.on_accent }));
+                style.text_color = t.on_accent;
+            }
             style.border.radius = RADIUS_XS.into();
             style
         });
@@ -346,19 +356,20 @@ fn close_button<'a>(id: &str, show_tooltip: bool, t: &'a Tokens) -> Element<'a, 
     }
 }
 
-/// The active tab is a canvas-colored card with side borders whose bottom
-/// covers the strip's hairline, so it opens into the page.
+/// The active tab wears the primary button's fill, so it reads as selected
+/// in every theme; inactive tabs stay flat. Its side border shares the fill
+/// so no hairline cuts through it.
 fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
     container::Style {
-        background: active.then_some(Background::Color(t.canvas)),
-        text_color: Some(if active { t.text } else { t.text_muted }),
+        background: active.then_some(Background::Color(t.accent_fill)),
+        text_color: Some(if active { t.on_accent } else { t.text_muted }),
         border: Border::default(),
         shadow: iced::Shadow::default(),
         snap: true,
     }
     .border(if active && !first {
         Border {
-            color: t.border,
+            color: t.accent_fill,
             width: HAIRLINE,
             radius: 0.0.into(),
         }
@@ -512,6 +523,24 @@ mod tests {
         assert_eq!(reveal_offset(&widths, 0, 300.0, 200.0), Some(0.0), "off the left edge");
         assert_eq!(reveal_offset(&widths, 1, 300.0, 100.0), None, "fully inside");
         assert_eq!(reveal_offset(&widths, 9, 300.0, 0.0), None, "no such tab");
+    }
+
+    /// The selected tab has to stand out in every theme: it wears the same
+    /// fill as the Send button and the text color meant for that fill.
+    #[test]
+    fn the_active_tab_wears_the_primary_fill_in_every_theme() {
+        for idx in 0..crate::ui::theme::THEMES.len() {
+            let t = Tokens::for_theme(idx);
+            let active = tab_style(&t, true, false);
+            assert_eq!(
+                active.background,
+                Some(Background::Color(t.accent_fill)),
+                "theme {idx} background"
+            );
+            assert_eq!(active.text_color, Some(t.on_accent), "theme {idx} text");
+            assert_eq!(active.border.color, t.accent_fill, "theme {idx} side border");
+            assert_eq!(tab_style(&t, false, false).background, None, "theme {idx} idle");
+        }
     }
 
     #[test]
