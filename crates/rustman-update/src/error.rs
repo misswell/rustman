@@ -14,6 +14,8 @@ pub(crate) enum UpdateError {
         target: &'static str,
         extension: &'static str,
     },
+    #[error("the update channel has no published releases")]
+    NoRelease,
     #[error("'{0}' not found in archive")]
     NotInArchive(&'static str),
     #[error("extracted binary is too small")]

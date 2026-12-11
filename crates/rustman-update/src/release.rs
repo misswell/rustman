@@ -35,6 +35,8 @@ const ASSET_EXTENSION: &str = ".zip";
 struct GhRelease {
     tag_name: String,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
     assets: Vec<GhAsset>,
 }
 
@@ -82,17 +84,17 @@ fn repo_from(overridden: Option<String>) -> String {
         .unwrap_or_else(|| DEFAULT_REPO.to_owned())
 }
 
-fn latest_release_api() -> String {
-    latest_release_api_for(&repo())
+fn releases_api() -> String {
+    releases_api_for(&repo())
 }
 
-fn latest_release_api_for(slug: &str) -> String {
-    format!("https://api.github.com/repos/{slug}/releases/latest")
+fn releases_api_for(slug: &str) -> String {
+    format!("https://api.github.com/repos/{slug}/releases?per_page=30")
 }
 
 pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateError> {
     let target = asset_target()?;
-    let release = fetch_latest(current).await?;
+    let release = newest_release(fetch_releases(current).await?).ok_or(UpdateError::NoRelease)?;
     let latest = latest_version(&release);
     if !version_gt(&latest, current) {
         return Ok(None);
@@ -215,14 +217,24 @@ fn download_client(current: &str) -> Result<Client, UpdateError> {
         .build()?)
 }
 
-async fn fetch_latest(current: &str) -> Result<GhRelease, UpdateError> {
+async fn fetch_releases(current: &str) -> Result<Vec<GhRelease>, UpdateError> {
     Ok(api_client(current)?
-        .get(latest_release_api())
+        .get(releases_api())
         .send()
         .await?
         .error_for_status()?
-        .json::<GhRelease>()
+        .json::<Vec<GhRelease>>()
         .await?)
+}
+
+/// The highest published version, including pre-releases. GitHub's
+/// `/releases/latest` deliberately excludes pre-releases, which made every
+/// beta invisible to the app that was supposed to test it.
+fn newest_release(releases: Vec<GhRelease>) -> Option<GhRelease> {
+    releases
+        .into_iter()
+        .filter(|release| !release.draft)
+        .max_by_key(|release| parse_version(&latest_version(release)))
 }
 
 /// `url` when it is HTTPS on one of the [`DOWNLOAD_HOSTS`].
@@ -359,6 +371,8 @@ mod tests {
         assert!(!version_gt("0.3.2", "0.3.2"));
         assert!(!version_gt("0.3.1", "0.3.2"));
         assert!(!version_gt("0.3.2-dev.5", "0.3.2"));
+        assert!(version_gt("0.5.2-beta.1", "0.5.1-fork.20261210"));
+        assert!(version_gt("0.5.2", "0.5.2-beta.1"));
     }
 
     /// This channel's tags carry a `-fork.<day>` suffix on the core version
@@ -386,14 +400,14 @@ mod tests {
     fn the_channel_is_this_forks_repository() {
         assert_eq!(DEFAULT_REPO, "misswell/rustman");
         assert!(
-            !latest_release_api().contains("rust-man-org"),
+            !releases_api().contains("rust-man-org"),
             "{}",
-            latest_release_api()
+            releases_api()
         );
         assert!(
-            latest_release_api().ends_with("/repos/misswell/rustman/releases/latest"),
+            releases_api().ends_with("/repos/misswell/rustman/releases?per_page=30"),
             "{}",
-            latest_release_api()
+            releases_api()
         );
     }
 
@@ -416,8 +430,31 @@ mod tests {
         }
         assert_eq!(repo_from(None), DEFAULT_REPO);
         assert_eq!(
-            latest_release_api_for("owner/repo"),
-            "https://api.github.com/repos/owner/repo/releases/latest"
+            releases_api_for("owner/repo"),
+            "https://api.github.com/repos/owner/repo/releases?per_page=30"
+        );
+    }
+
+    fn release(tag: &str, draft: bool) -> GhRelease {
+        GhRelease {
+            tag_name: tag.to_owned(),
+            draft,
+            assets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn newest_published_release_includes_betas_and_ignores_drafts() {
+        let releases = vec![
+            release("v0.5.1-fork.20261210", false),
+            release("v0.5.2-beta.1", false),
+            release("v0.6.0", true),
+        ];
+        assert_eq!(newest_release(releases).unwrap().tag_name, "v0.5.2-beta.1");
+        assert!(newest_release(Vec::new()).is_none());
+        assert!(
+            newest_release(vec![release("v0.6.0", true)]).is_none(),
+            "drafts are never offered"
         );
     }
 

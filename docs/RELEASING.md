@@ -16,7 +16,9 @@ assets before publishing.
 For a beta, dispatch from the release commit's branch with a version such as
 `0.5.2-beta.1` and `draft: true`. Verify the draft's commit, checksums, and
 macOS tickets before publishing it as a GitHub prerelease. Publishing the
-draft creates the beta tag without triggering a second build.
+draft creates the beta tag without triggering a second build. The updater
+selects the newest published tag, so a published prerelease is offered to
+existing builds that contain this updater version.
 
 The six Actions secrets for Developer ID signing and Apple ID notarization
 were configured on December 10, 2026.

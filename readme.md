@@ -11,7 +11,7 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 - **Both installs, at once.** RustmanX has its own bundle id (`io.github.misswell.rustmanx`), its own executable (`rustmanx`), its own launcher entry and icon, so `Rustman.app` and `RustmanX.app` (or the Linux and Windows equivalents) never overwrite each other and can run side by side.
 - **One workspace.** Both apps use the same data directory (`rustman`, under the platform data dir): the same SQLite database, session and collection git trees. Save a request in either one and the other shows it; the file names inside that directory are the interop contract and stay exactly as Rustman has them.
 - **One writer at a time.** Whichever app holds `rustman.lock` writes; the other opens read-only, says so in the status bar, and follows along. That is the same rule Rustman already had — the shared directory just makes it visible.
-- **Its own update channel.** RustmanX updates from this fork's releases only, never upstream's, and only ever replaces its own binary. Point it at another repository of the same shape with `RUSTMANX_UPDATE_REPO=owner/repo`. Its log is `rustmanx.log`, beside the shared database, so the two processes don't interleave.
+- **Its own update channel.** RustmanX updates from this fork's newest published release only, including prereleases, never upstream's, and only ever replaces its own binary. Point it at another repository of the same shape with `RUSTMANX_UPDATE_REPO=owner/repo`. Its log is `rustmanx.log`, beside the shared database, so the two processes don't interleave.
 
 The sections after this describe the app both projects share.
 
