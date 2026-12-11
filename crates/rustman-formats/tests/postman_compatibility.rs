@@ -1,0 +1,148 @@
+use rustman_core::domain::request::{AuthType, HttpMethod};
+use rustman_formats::import::{
+    ExportOptions, PostmanCompatibility, import_collection, native_export, native_import, postman,
+};
+use serde_json::Value;
+
+const PRIVATE: ExportOptions = ExportOptions {
+    include_secrets: true,
+};
+const DOCUMENT: &str =
+    include_str!("../../../tests/fixtures/postman/migration.postman_collection.json");
+
+#[test]
+fn postman_metadata_round_trips_after_a_native_save() {
+    let input: Value = serde_json::from_str(DOCUMENT).unwrap();
+    let outcome = import_collection(DOCUMENT).unwrap();
+    let report = outcome.postman_report.unwrap();
+    assert_eq!(report.compatibility, PostmanCompatibility::Partial);
+    assert_eq!(
+        (report.requests, report.folders, report.variables),
+        (3, 2, 2)
+    );
+    assert_eq!(
+        (report.scripts_preserved, report.examples_preserved),
+        (4, 2)
+    );
+    assert_eq!(report.files_to_attach, 1);
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("digest auth"))
+    );
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains("local-example-secret"))
+    );
+
+    let native = native_export(&outcome.collections[0], PRIVATE);
+    let saved = native_import(&native).unwrap().remove(0);
+    let output: Value = serde_json::from_str(&postman::export(&saved, PRIVATE)).unwrap();
+    assert_eq!(input["info"]["description"], output["info"]["description"]);
+    for key in ["event", "auth", "variable"] {
+        assert_eq!(input[key], output[key], "collection {key}");
+    }
+    let actual_folder = &output["item"][1];
+    let expected_folder = &input["item"][1];
+    assert_eq!(expected_folder["event"], actual_folder["event"]);
+    let output_upload = &actual_folder["item"][0]["item"][0];
+    let input_upload = &expected_folder["item"][0]["item"][0];
+    assert_eq!(input_upload, output_upload);
+    assert_eq!(output["item"][0]["name"], "Health");
+
+    let exported = postman::export(&saved, ExportOptions::default());
+    assert!(!exported.contains("local-example-secret"));
+    assert!(!exported.contains("text/javascript"));
+    assert!(!native_export(&saved, ExportOptions::default()).contains("local-example-secret"));
+}
+
+#[test]
+fn saved_request_edits_win_over_its_original_postman_fields() {
+    let mut outcome = import_collection(DOCUMENT).unwrap();
+    let collection = &mut outcome.collections[0];
+    let request = &mut collection.groups[0].groups[0].requests[0];
+    assert_eq!(request.auth_type, AuthType::Basic);
+    assert_eq!(request.url, "{{base}}/products/sku-123#details");
+    assert_eq!(request.params.len(), 2);
+    assert!(!request.params[1].enabled);
+    assert!(request.pre_request_script.is_empty());
+    assert!(request.test_script.is_empty());
+    request.name = "Edited".to_owned();
+    request.method = HttpMethod::Put;
+    request.auth_type = AuthType::Bearer;
+    request.bearer_token = "edited-token".to_owned();
+    request.url = "{{base}}/edited".to_owned();
+    let output: Value = serde_json::from_str(&postman::export(collection, PRIVATE)).unwrap();
+    let item = &output["item"][1]["item"][0]["item"][0];
+    assert_eq!(item["name"], "Edited");
+    assert_eq!(item["request"]["method"], "PUT");
+    assert_eq!(
+        item["request"]["auth"]["bearer"][0]["value"],
+        "edited-token"
+    );
+    assert!(
+        item["request"]["url"]["raw"]
+            .as_str()
+            .unwrap()
+            .starts_with("{{base}}/edited")
+    );
+    assert_eq!(item["event"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn raw_headers_and_disabled_bodies_survive_without_sending_a_disabled_payload() {
+    let source = serde_json::json!({
+        "info": {"name": "Legacy"},
+        "item": [{"name": "Example", "request": {
+            "method": "POST",
+            "url": "https://example.test",
+            "header": "X-One: first\r\nX-Two: value:two\r\n",
+            "body": {"mode": "raw", "raw": "disabled payload", "disabled": true}
+        }}]
+    });
+    let imported = postman::import(&source.to_string()).unwrap();
+    let request = &imported.collections[0].requests[0];
+    assert_eq!(request.headers[1].value, "value:two");
+    assert_eq!(
+        request.body_type,
+        rustman_core::domain::request::BodyType::None
+    );
+    assert!(request.body.is_empty());
+    let exported: Value =
+        serde_json::from_str(&postman::export(&imported.collections[0], PRIVATE)).unwrap();
+    assert_eq!(exported["item"][0]["request"], source["item"][0]["request"]);
+}
+
+#[test]
+fn a_document_that_cannot_be_reopened_is_rejected_before_saving() {
+    let document = format!(
+        r#"{{"info":{{"name":"Deep"}},"item":[],"x-external":{}0{}}}"#,
+        "[".repeat(122),
+        "]".repeat(122)
+    );
+    assert!(
+        postman::import(&document)
+            .unwrap_err()
+            .contains("too deeply to save")
+    );
+}
+
+#[test]
+fn an_explicit_text_only_multipart_body_keeps_its_encoding_in_a_shared_export() {
+    let source = serde_json::json!({
+        "info": {"name": "Forms"},
+        "item": [{"name": "Labels", "request": {
+            "method": "POST",
+            "url": "https://example.test/labels",
+            "body": {"mode": "formdata", "formdata": [{"key": "note", "value": "restock", "type": "text"}]}
+        }}]
+    });
+    let imported = postman::import(&source.to_string()).unwrap();
+    assert!(imported.collections[0].requests[0].force_multipart);
+    let exported = postman::export(&imported.collections[0], ExportOptions::default());
+    let exported: Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(exported["item"][0]["request"]["body"]["mode"], "formdata");
+}

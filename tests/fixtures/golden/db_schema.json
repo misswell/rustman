@@ -64,6 +64,13 @@
       "not_null": true,
       "default": "0",
       "primary_key": false
+    },
+    {
+      "name": "secret_keys",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": false
     }
   ],
   "groups": [

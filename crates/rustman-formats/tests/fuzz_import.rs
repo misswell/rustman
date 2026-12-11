@@ -493,7 +493,7 @@ const FIXTURES: &[&str] = &[
 fn import_everything(text: &str) {
     let registry = FormatRegistry::standard();
     let ranked = registry.ranked(text);
-    assert_eq!(ranked.len(), 4, "every importer is ranked");
+    assert_eq!(ranked.len(), 5, "every importer is ranked");
     let check = |what: &str, result: Result<(), String>| {
         if let Err(message) = result {
             assert!(
@@ -911,6 +911,8 @@ fn random_request(rng: &mut Rng, i: usize) -> SavedRequest {
             BodyType::GraphQL,
         ])
         .clone();
+    req.force_multipart =
+        req.body_type == BodyType::FormData && (rng.chance(50) || !req.form_data_fields.is_empty());
     req.body = plain(rng);
     (*rng.pick(&["", "{\"a\": 1}", "{oops"])).clone_into(&mut req.graphql_variables);
     req.form_data_fields = (0..rng.below(4))
@@ -932,6 +934,11 @@ fn random_request(rng: &mut Rng, i: usize) -> SavedRequest {
             }
         })
         .collect();
+    req.force_multipart |= req.body_type == BodyType::FormData
+        && req
+            .form_data_fields
+            .iter()
+            .any(|field| field.field_type == FormFieldType::File);
     req.auth_type = rng
         .pick(&[
             AuthType::None,
@@ -1009,11 +1016,12 @@ fn an_empty_native_export_imports_back() {
 fn sent(req: &SavedRequest) -> String {
     let resolved = req.resolve(None);
     format!(
-        "{} {}\nheaders: {:?}\nauth: {:?}\nbody: {:?}",
+        "{} {}\nheaders: {:?}\nauth: {:?}\nmultipart: {}\nbody: {:?}",
         resolved.method,
         resolved.full_url(),
         resolved.headers,
         resolved.auth,
+        resolved.body.is_multipart(),
         resolved.body
     )
 }

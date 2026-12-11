@@ -177,12 +177,15 @@ fn resolve_body<'a>(
                 .collect(),
         ),
         Body::Form(fields) => {
-            let fields = fields
+            let fields: Vec<_> = fields
                 .iter()
                 .filter(|f| f.enabled)
                 .map(|f| resolve_field(f, env))
                 .collect();
-            if force_multipart {
+            let has_files = fields
+                .iter()
+                .any(|field| matches!(field.value, FieldValue::File { .. }));
+            if force_multipart || has_files {
                 ResolvedBody::Multipart(fields)
             } else {
                 ResolvedBody::Form(fields)
@@ -445,9 +448,11 @@ mod tests {
             matches!(req.resolve(None).body, ResolvedBody::Form(fields) if fields.len() == 1 && fields[0].name == "text")
         );
         req.body.kind = BodyKind::Form;
-        assert!(
-            matches!(req.resolve(None).body, ResolvedBody::Form(fields) if fields.len() == 2 && matches!(fields[1].value, FieldValue::File { .. }))
-        );
+        assert!(matches!(
+            req.resolve(None).body,
+            ResolvedBody::Multipart(fields)
+                if fields.len() == 2 && matches!(fields[1].value, FieldValue::File { .. })
+        ));
     }
 
     #[test]

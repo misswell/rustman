@@ -1,0 +1,57 @@
+{
+  "info": {
+    "_postman_id": "d6298249-6cb4-47e1-8067-229639101410",
+    "name": "Inventory API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {"content": "Inventory maintenance", "type": "text/markdown"}
+  },
+  "variable": [
+    {"key": "base", "value": "https://example.test"},
+    {"key": "token", "value": "", "type": "string"}
+  ],
+  "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{token}}", "type": "string"}]},
+  "event": [{"listen": "prerequest", "script": {"type": "text/javascript", "exec": ["pm.variables.set('version', 'v1');"]}}],
+  "item": [
+    {"name": "Health", "request": {"method": "GET", "url": "{{base}}/health", "auth": {"type": "noauth"}}},
+    {
+      "name": "Warehouse",
+      "event": [{"listen": "test", "disabled": true, "script": {"type": "text/javascript", "exec": ["pm.test('ok', () => pm.response.to.have.status(200));"]}}],
+      "item": [
+        {
+          "name": "Products",
+          "auth": {"type": "basic", "basic": [{"key": "username", "value": "{{user}}"}, {"key": "password", "value": "password"}]},
+          "item": [
+            {
+              "id": "a3a6cefc-13ba-4f56-ac34-c8be9af710c5",
+              "name": "Upload",
+              "x-workspace": {"owner": "inventory"},
+              "event": [
+                {"listen": "prerequest", "script": {"type": "text/javascript", "exec": ["// local-example-secret", "pm.variables.set('warehouse', 'EU');"]}},
+                {"listen": "test", "script": {"type": "text/javascript", "exec": "pm.test('created', () => pm.response.to.have.status(201));"}}
+              ],
+              "request": {
+                "method": "POST",
+                "description": {"content": "Upload product images", "type": "text/markdown"},
+                "url": {
+                  "raw": "{{base}}/products/:id?notify=yes#details",
+                  "query": [{"key": "notify", "value": "yes"}, {"key": "debug", "value": "1", "disabled": true}],
+                  "variable": [{"key": "id", "value": "sku-123"}]
+                },
+                "header": [{"key": "Accept", "value": "application/json"}, {"key": "X-Debug", "value": "1", "disabled": true}],
+                "body": {"mode": "formdata", "formdata": [
+                  {"key": "description", "value": "Product photos", "type": "text"},
+                  {"key": "images", "type": "file", "src": ["assets/front.png", "assets/back.png"], "contentType": "image/png"}
+                ]}
+              },
+              "response": [
+                {"name": "Created", "status": "Created", "code": 201, "body": "{\"id\":123,\"token\":\"local-example-secret\"}"},
+                {"name": "Rejected", "status": "Bad Request", "code": 400, "body": "{\"error\":\"invalid image\"}"}
+              ]
+            },
+            {"name": "Legacy", "request": {"method": "PROPFIND", "url": "{{base}}/legacy", "auth": {"type": "digest", "digest": [{"key": "password", "value": "local-example-secret"}]}}}
+          ]
+        }
+      ]
+    }
+  ]
+}

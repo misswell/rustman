@@ -1,6 +1,6 @@
 //! Import and export built on `rustman-formats`, plus OpenAPI export.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use rustman_core::domain::collection::{Collection, SavedRequest};
@@ -14,7 +14,30 @@ use serde_json::{Value, json};
 
 use crate::error::ServiceError;
 use crate::policy::Action;
-use crate::service::{Origin, Service};
+use crate::service::{Origin, Service, WorkspaceSnapshot};
+
+fn used_ids(snapshot: &WorkspaceSnapshot) -> HashSet<String> {
+    snapshot
+        .workspace
+        .collections
+        .iter()
+        .map(|collection| collection.id.clone())
+        .chain(
+            snapshot
+                .workspace
+                .groups
+                .iter()
+                .map(|group| group.id.clone()),
+        )
+        .chain(
+            snapshot
+                .workspace
+                .requests
+                .iter()
+                .map(|request| request.id.clone()),
+        )
+        .collect()
+}
 
 /// What an import added.
 #[derive(Debug, Clone, Serialize)]
@@ -62,14 +85,7 @@ impl Service {
         let mut requests = 0;
         let mut groups = 0;
         let existing = self.snapshot();
-        let mut used_ids: std::collections::HashSet<String> = existing
-            .workspace
-            .collections
-            .iter()
-            .map(|collection| collection.id.clone())
-            .chain(existing.workspace.groups.iter().map(|g| g.id.clone()))
-            .chain(existing.workspace.requests.iter().map(|r| r.id.clone()))
-            .collect();
+        let mut used_ids = used_ids(&existing);
 
         for environment in outcome.environments {
             let mut environment = environment;
@@ -98,24 +114,20 @@ impl Service {
             };
             let mut group_ids: HashMap<String, String> = HashMap::new();
             for group in imported.all_groups() {
-                let id = uuid::Uuid::new_v4().to_string();
-                group_ids.insert(group.id.clone(), id.clone());
-                let parent_id = if group.parent_is_collection {
-                    collection_id.clone()
-                } else {
-                    group_ids
-                        .get(&group.parent_id)
-                        .cloned()
-                        .unwrap_or_else(|| collection_id.clone())
-                };
+                group_ids.insert(group.id.clone(), uuid::Uuid::new_v4().to_string());
+            }
+            for group in imported.all_groups() {
+                let id = group_ids[&group.id].clone();
+                let (parent_id, parent_is_collection) =
+                    if let Some(parent_id) = group_ids.get(&group.parent_id) {
+                        (parent_id.clone(), false)
+                    } else {
+                        (collection_id.clone(), true)
+                    };
                 changes.push(Change::AddGroup(Group {
                     id,
                     parent_id,
-                    parent_is_collection: if group.parent_is_collection {
-                        true
-                    } else {
-                        group_ids.contains_key(&group.parent_id)
-                    },
+                    parent_is_collection,
                     name: group.name.clone(),
                     sort_order: group.sort_order,
                     postman: group.postman.clone(),

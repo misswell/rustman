@@ -4,20 +4,22 @@
       "id": "env-dev",
       "name": "Development",
       "variables": {
-        "token": "dev-token",
-        "base_url": "http://localhost:8080"
+        "base_url": "http://localhost:8080",
+        "token": "dev-token"
       },
-      "is_active": 0
+      "is_active": 0,
+      "secret_keys": null
     },
     {
       "id": "env-prod",
       "name": "Production",
       "variables": {
+        "token": "{{vault_token}}",
         "base_url": "https://api.example.com",
-        "empty": "",
-        "token": "{{vault_token}}"
+        "empty": ""
       },
-      "is_active": 1
+      "is_active": 1,
+      "secret_keys": null
     }
   ]
 }

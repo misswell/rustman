@@ -201,7 +201,11 @@ pub(crate) fn root_collection(workspace: &Workspace, group_id: &str) -> Option<S
         if group.parent_is_collection {
             return Some(group.parent_id.clone());
         }
-        current = &group.parent_id;
+        let parent = workspace
+            .groups
+            .iter()
+            .find(|candidate| candidate.id == group.parent_id)?;
+        current = &parent.id;
     }
     None
 }

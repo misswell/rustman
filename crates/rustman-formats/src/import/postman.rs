@@ -311,7 +311,7 @@ struct PostmanBody {
     raw: Option<String>,
     options: Option<PostmanBodyOptions>,
     formdata: Option<Vec<PostmanFormField>>,
-    urlencoded: Option<Vec<PostmanParam>>,
+    urlencoded: Option<Vec<PostmanFormField>>,
     graphql: Option<PostmanGraphQl>,
 }
 
@@ -534,7 +534,7 @@ fn script_count(metadata: &Map<String, Value>) -> usize {
 }
 
 /// Postman fields gain enclosing objects in Rustman's saved request and
-/// collection formats. Leave room below serde_json's 128-level limit so
+/// collection formats. Leave room below `serde_json`'s 128-level limit so
 /// metadata that imports also decodes after a save.
 fn validate_metadata_depth(collection: &ImportedCollection) -> Result<(), String> {
     const LIMIT: usize = 120;
@@ -972,7 +972,7 @@ impl ImportedBody {
                 body.urlencoded
                     .iter()
                     .flatten()
-                    .map(|p| form_field(&p.key, p.value.as_deref(), p.disabled))
+                    .map(formdata_field)
                     .collect(),
             ),
             _ => Self::new(BodyType::None, String::new()),
@@ -997,7 +997,11 @@ impl ImportedBody {
     }
 
     fn apply_to(self, req: &mut SavedRequest) {
-        req.force_multipart = self.body_type == BodyType::FormData;
+        req.force_multipart = self.body_type == BodyType::FormData
+            || self
+                .form_fields
+                .iter()
+                .any(|field| field.field_type == FormFieldType::File);
         req.body_type = self.body_type;
         req.body = self.text;
         req.graphql_variables = self.graphql_variables;
@@ -1007,7 +1011,12 @@ impl ImportedBody {
     fn matches(&self, req: &SavedRequest) -> bool {
         let fields = self.form_fields.iter().zip(&req.form_data_fields);
         self.body_type == req.body_type
-            && (self.body_type == BodyType::FormData) == req.force_multipart
+            && (self.body_type == BodyType::FormData
+                || self
+                    .form_fields
+                    .iter()
+                    .any(|field| field.field_type == FormFieldType::File))
+                == req.force_multipart
             && self.text == req.body
             && self.graphql_variables == req.graphql_variables
             && self.form_fields.len() == req.form_data_fields.len()
@@ -1407,9 +1416,8 @@ fn raw_body(text: &str, language: &str) -> Value {
     })
 }
 
-/// A form with no file field goes out as `urlencoded`, which is how Rustman
-/// sends it. Any file field, even a disabled one, makes it `formdata`, since
-/// `urlencoded` has no way to keep that field.
+/// A text-only form may go out as `urlencoded`. Any file field makes it
+/// `formdata`, since `urlencoded` has no way to keep that field.
 fn export_form(fields: &[FormField], force_multipart: bool) -> Value {
     if !force_multipart && !fields.iter().any(|f| f.field_type == FormFieldType::File) {
         let rows: Vec<Value> = fields

@@ -1516,29 +1516,59 @@ mod tests {
             serde_json::from_value(json!({"info": {"x-private": "private-collection"}})).unwrap();
         let folder = &mut imported.groups[0].groups[0];
         folder.postman = serde_json::from_value(json!({"x-private": "private-folder"})).unwrap();
-        let old_group_id = folder.id.clone();
         folder.requests[0].postman =
             serde_json::from_value(json!({"item": {"x-private": "private-request"}})).unwrap();
         let id = imported.collection.id.clone();
+        let old_group_id = imported.groups[0].groups[0].id.clone();
+        let request_id = imported.groups[0].groups[0].requests[0].id.clone();
         service
             .import_outcome(vec![imported].into(), None, Origin::Mcp)
             .await
             .unwrap();
-        let groups = service.list_groups(Some(&id));
-        let group = groups.iter().find(|group| group.postman.is_some()).unwrap();
-        assert_ne!(group.id, old_group_id);
-
         for (method, params) in [
             ("workspace.snapshot", json!({})),
             ("collections.list", json!({})),
             ("collections.get", json!({"id": id})),
             ("collections.update", json!({"id": id, "name": "Renamed"})),
             ("groups.list", json!({"collection_id": id})),
-            ("groups.update", json!({"id": group.id, "name": "Renamed"})),
         ] {
             let result = dispatch(&service, method, params).await.unwrap();
-            assert!(!result.to_string().contains("x-private"), "{method}");
+            assert!(
+                !result.to_string().contains("x-private"),
+                "{method}: {result}"
+            );
         }
+        let group_id = service
+            .list_groups(Some(&id))
+            .iter()
+            .find(|group| group.postman.is_some())
+            .map(|group| group.id.clone())
+            .unwrap()
+            .clone();
+        assert_ne!(group_id, old_group_id);
+        let new_request_id = service
+            .list_groups(Some(&id))
+            .into_iter()
+            .find(|group| group.id == group_id)
+            .and_then(|group| {
+                service
+                    .list_requests(&RequestFilter {
+                        group_id: Some(group.id),
+                        ..RequestFilter::default()
+                    })
+                    .first()
+                    .map(|request| request.id.clone())
+            })
+            .unwrap();
+        assert_ne!(new_request_id, request_id);
+        let renamed = dispatch(
+            &service,
+            "groups.update",
+            json!({"id": group_id, "name": "Renamed"}),
+        )
+        .await
+        .unwrap();
+        assert!(!renamed.to_string().contains("x-private"));
 
         let result = dispatch(
             &service,
@@ -1549,7 +1579,7 @@ mod tests {
         .unwrap()
         .to_string();
         for private in ["private-collection", "private-folder", "private-request"] {
-            assert!(result.contains(private));
+            assert!(result.contains(private), "missing {private}: {result}");
         }
     }
 

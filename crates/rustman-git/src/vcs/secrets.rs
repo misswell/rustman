@@ -9,6 +9,13 @@ use rustman_core::domain::group::{Group, ImportedCollection, ImportedGroup};
 use rustman_core::domain::request::KeyValue;
 use rustman_core::secrets::{is_secret_value, strip_secrets};
 
+fn restore_groups(groups: &mut [ImportedGroup], local: &HashMap<&str, &Group>) {
+    for group in groups {
+        group.postman = local.get(group.id.as_str()).and_then(|g| g.postman.clone());
+        restore_groups(&mut group.groups, local);
+    }
+}
+
 /// Fills the secrets an incoming (pulled, checked out or restored)
 /// collection lacks from `local`, the same collection's requests as stored
 /// now.
@@ -41,13 +48,6 @@ pub fn keep_local_postman_metadata<'a>(
         .into_iter()
         .map(|r| (r.id.as_str(), r))
         .collect();
-
-    fn restore_groups(groups: &mut [ImportedGroup], local: &HashMap<&str, &Group>) {
-        for group in groups {
-            group.postman = local.get(group.id.as_str()).and_then(|g| g.postman.clone());
-            restore_groups(&mut group.groups, local);
-        }
-    }
 
     incoming.collection.postman = local_collection
         .filter(|c| c.id == incoming.collection.id)

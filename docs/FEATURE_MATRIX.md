@@ -1,0 +1,27 @@
+# Rustman 基线功能矩阵
+
+对应 [架构基线](CURRENT_ARCHITECTURE.md)。Implemented 指现有实现与该行基础行为相符，Partial 指存在可用实现但任务书要求仍有缺口。Missing 指未找到对应入口。Broken 指现有承诺出现已复现故障。Unverified 指证据不足以做结论。源码与测试用例的存在和本机实际执行结果分别记录。
+
+| 模块 | 状态 | 代码和现有测试证据 | 基线差距 |
+| --- | --- | --- | --- |
+| HTTP | Partial | `rustman-http/src/transport.rs` 实现 `HttpTransport`；`tests/wire.rs` 覆盖实际传输、解码、限制和错误。 | 流式落盘、进度，HTTP/2 和 SSE 验收。 |
+| Auth | Partial | `rustman-core/src/domain/model.rs` 计算活动认证；`domain/resolved.rs` 构建请求；`rustman-http/tests/wire.rs` 核对线上请求。 | Digest、OAuth 生命周期、mTLS、OAuth 1.0、AWS SigV4、NTLM。 |
+| Environment | Partial | `rustman-core/src/template.rs` 替换占位符；`tests/fuzz_template.rs`；`rustman-cli/tests/cli.rs` 验证覆盖导入的 Postman 默认值。 | 完整作用域、多层引用、循环诊断和敏感类型。 |
+| Collection | Implemented | `domain/group.rs` 的 `ImportedCollection::from_parts`，GUI `app/tree.rs`，`rustman-store/tests/workspace.rs`。 | 后续集合变量、脚本、Auth 和 schema 要扩展该模型。 |
+| Import | Partial | cURL parser、`import/postman.rs`、`import/swagger.rs`、`FormatRegistry`；`rustman-formats/tests/fuzz_import.rs` 与真实格式 fixture。 | Postman 脚本、示例和保真迁移；OpenAPI 完整 schema 及 security schemes。 |
+| Export | Partial | `native_export`、`postman::export`、`curl::export`；`src/golden_tests.rs` 和 `fuzz_curl.rs`。 | Postman 附加字段、来源和脚本回写。 |
+| Script | Partial | `rustman_core::script::{prepare,run_tests}`、`rustman-script::Engine`；`rustman-service/tests/service.rs::scripts_run_the_way_the_gui_runs_them`。 | JavaScript、`pm.*`、Promise、受控异步调用。 |
+| GraphQL | Partial | `Body::GraphQl`、`resolved.rs` 编译 query 和 variables，Postman 转换测试保留二者。 | Introspection、schema 文档、完成提示和错误定位。 |
+| WebSocket | Partial | `rustman-http/src/websocket.rs`、GUI 的 `src/app/subscription.rs`；`rustman-http/tests/websocket.rs`。 | 完整认证、重连、帧交互、过滤、导出。 |
+| History | Implemented | `rustman-store` 的 `HistoryStore`，`tests/storage.rs`；`rustman-service/tests/service.rs::history_keeps_response_snapshots_for_diffing`。 | 大响应按大小策略只保留预览或略去正文。 |
+| CLI | Partial | `rustman-cli/src/source.rs` 加载集合和环境，`tests/cli.rs` 用实际二进制发送并检查退出码。 | 数据驱动 Runner 配置、报告和重试完整工作流。 |
+| MCP Server | Partial | `rustman-mcp/src/server.rs` 通过 service RPC；`tests/protocol.rs` 检查真实工具和传输协议。 | 后续功能覆盖、统一跨入口契约验收。 |
+| Git | Partial | `rustman-git/src/vcs/`，GUI Source Control；`rustman-git/tests/vcs.rs` 验证 diff、工作树、秘密保留和文件完整性。 | 结构化冲突检测与合并解决界面。 |
+| GUI | Partial | `src/ui/` 展示请求、响应与工作区；`src/app/update/request.rs`、`save_dialog/tests.rs` 驱动正常编辑与保存。 | 专业 Runner、流式显示和后续协议及编辑交互。 |
+| gRPC / MQTT / Socket.IO / MCP Client | Missing | 现有 HTTP transport 和 WebSocket 订阅，MCP 仅提供服务端入口。 | 各自协议实现与本地服务验收。 |
+
+## 验证记录
+
+在独立检出的 `21cd828` 上执行 `cargo test --locked --workspace --all-targets`，28 个测试套件共 994 项通过、0 项失败、12 项忽略。源码审计还发现 GUI/MCP 并行保存运行环境时会用旧快照覆盖其他变量修改，CLI 和 MCP 对无断言的 HTTP 失败计数不同。脚本输出在 MCP 的 RPC 层缺少与请求正文同等的脱敏检查。这些均为基线差距。
+
+旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。
