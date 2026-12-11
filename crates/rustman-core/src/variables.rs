@@ -113,14 +113,6 @@ impl Variables {
         (variables, errors)
     }
 
-    pub fn from_named_values(values: impl IntoIterator<Item = (String, String, bool)>) -> Self {
-        let mut variables = Self::default();
-        for (name, value, secret) in values {
-            variables.insert(name, value, secret);
-        }
-        variables
-    }
-
     pub fn from_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut variables = Self::default();
         for (name, value) in pairs {

@@ -153,16 +153,7 @@ pub(crate) struct StoredSession {
     #[serde(default)]
     pub mcp_denied_hosts: Vec<String>,
     #[serde(default)]
-    pub global_variables: Vec<StoredGlobalVariable>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct StoredGlobalVariable {
-    key: String,
-    #[serde(default)]
-    value: String,
-    #[serde(default)]
-    secret: bool,
+    pub global_variables_text: String,
 }
 
 fn default_timeout_ms() -> u64 {
@@ -198,13 +189,7 @@ impl StoredSession {
                 allow_public: self.mcp_allow_public,
                 denied_hosts: self.mcp_denied_hosts.clone(),
             },
-            globals: Variables::from_named_values(self.global_variables.iter().map(|variable| {
-                (
-                    variable.key.clone(),
-                    variable.value.clone(),
-                    variable.secret,
-                )
-            })),
+            globals: Variables::parse_lines(&self.global_variables_text).0,
             ..ServiceSettings::default()
         }
     }
@@ -212,4 +197,23 @@ impl StoredSession {
 
 fn default_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use rustman_core::variables::Resolver;
+
+    use super::*;
+
+    #[test]
+    fn a_headless_service_reads_the_gui_global_variable_text() {
+        let session: StoredSession = serde_json::from_str(
+            r#"{"global_variables_text":"host=example.test\nsecret:token=abc"}"#,
+        )
+        .unwrap();
+        let settings = session.settings();
+        let mut resolver = Resolver::new(None, None, &settings.globals);
+        assert_eq!(resolver.resolve("{{host}}").0, "example.test");
+        assert!(settings.globals.secrets().contains("token"));
+    }
 }

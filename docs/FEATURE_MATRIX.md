@@ -22,6 +22,6 @@
 
 ## 验证记录
 
-基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。M2 在 `master` 上执行默认与 `--no-default-features` 两套 `cargo test --workspace --all-targets`，分别有 1031 和 1024 项通过、0 项失败、12 项忽略；库 crate 的 `cargo fmt --check` 与 Clippy `-D warnings` 通过。
+基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。M2 在 `master` 上执行默认与 `--no-default-features` 两套 `cargo test --workspace --all-targets`，分别有 1032 和 1025 项通过、0 项失败、12 项忽略；库 crate 的 `cargo fmt --check` 与 Clippy `-D warnings` 通过。
 
 旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。
