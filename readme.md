@@ -67,6 +67,8 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
 - **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
+- **A URL bar that grows.** Clicking into the URL field turns it into a wrapped, multi-line textarea, so a long address reads as a whole while you edit it; it collapses back to one line when the focus leaves.
+- **New request from the clipboard.** Right-click the **+** button: a copied cURL or HTTPie command opens as its own request in a new tab, and a bare URL becomes that tab's address.
 - **Tabs you can reorder.** Drag a tab sideways along the strip and it takes the slot under the cursor; the order is saved with the session. Closing a tab with unsaved edits offers **Save changes**, **Discard changes** or **Cancel**.
 - **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar.
 - **Interface language.** Choose English or 简体中文 in Settings → General. RustmanX remembers the choice after restart.

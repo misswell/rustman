@@ -162,6 +162,9 @@ impl PickedFile {
 #[derive(Debug, Clone)]
 pub enum RequestMsg {
     UrlChanged(String),
+    /// The URL field took or gave up the focus: it grows into a wrapped
+    /// textarea while it is being edited.
+    UrlFocusChanged(bool),
     /// Actions from the URL bar editor. The bar performs nothing itself —
     /// the handler decides per action (see `handle`), which is what lets
     /// huge pastes route to import without ever entering the widget.
@@ -292,9 +295,18 @@ pub enum RequestMsg {
     OpenImportDialog,
     CloseImportDialog,
     ImportFromClipboard,
+    /// A new tab opened by the "+" button's right click: the clipboard is
+    /// read into it, a curl or HTTPie command is parsed there, and a bare
+    /// URL just becomes its address.
+    NewTabFromClipboard,
     /// The clipboard's text, for the tab that was active when the import
     /// was asked for.
     ImportClipboardText {
+        tab_id: String,
+        text: Option<String>,
+    },
+    /// The clipboard's text for the new tab the "+" button made.
+    NewTabClipboardText {
         tab_id: String,
         text: Option<String>,
     },

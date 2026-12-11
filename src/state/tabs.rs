@@ -134,6 +134,9 @@ pub struct RequestTabState {
     /// canonical value — every writer goes through `set_url` so the two can
     /// never disagree.
     pub url_editor: text_editor::Content,
+    /// The URL field is being edited, so it shows as a wrapped textarea
+    /// instead of one line. Transient: the field collapses with the tab.
+    pub url_expanded: bool,
     pub headers: Vec<KeyValue>,
     pub params: Vec<KeyValue>,
     pub body_type: BodyType,
@@ -565,6 +568,7 @@ impl RequestTabState {
             title: "New Request".to_owned(),
             method: HttpMethod::Get,
             url_editor: text_editor::Content::with_text(&text.url),
+            url_expanded: false,
             url: text.url,
             headers: Vec::new(),
             params: Vec::new(),

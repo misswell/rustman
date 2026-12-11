@@ -67,7 +67,16 @@ fn is_named(tab: &RequestTabState) -> bool {
     tab.saved_as.is_some() && !title.is_empty() && title != "New Request"
 }
 
-fn method_text(tab: &RequestTabState) -> &str {
+/// The method as the strip shows it: names longer than four characters keep
+/// their first three (`DELETE` → `DEL`), as in the collection tree's column,
+/// so tabs spend their width on the URL instead.
+fn method_text(tab: &RequestTabState) -> String {
+    crate::ui::sidebar::collections::short_method(method_name(tab))
+}
+
+/// The method as written, for the colour that belongs to it: `DEL` still
+/// means `DELETE`.
+fn method_name(tab: &RequestTabState) -> &'static str {
     if tab.is_websocket() { "WS" } else { tab.method.as_str() }
 }
 
@@ -97,7 +106,7 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
         if tab.strip_label.key == key && key != 0 {
             continue;
         }
-        let method = Measured::new(method_text(tab), TEXT_CAPTION, Face::Mono).width();
+        let method = Measured::new(&method_text(tab), TEXT_CAPTION, Face::Mono).width();
         let title = Measured::new(tab_label(tab), TEXT_SM, Face::Regular);
         let (width, budget) = tab_geometry(method, title.width());
         let fitted = title.fitted(budget);
@@ -257,7 +266,7 @@ fn tab_view<'a>(
     let show_tooltip = menu_tab_id.is_none();
     // The active tab is filled with the primary button's color, so its
     // contents switch to the text meant for that fill.
-    let method_color = if active { t.on_accent } else { t.method_color(method_text(tab)) };
+    let method_color = if active { t.on_accent } else { t.method_color(method_name(tab)) };
     let content = |end: Element<'a, Message>| {
         row![
             on_baseline(
@@ -392,10 +401,15 @@ fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
 }
 
 fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
+    // A right click reads the clipboard instead: a copied curl command
+    // opens as its own request, without a tab switch or a paste step.
+    let button = mouse_area(icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium))
+        .on_press(Message::Request(RequestMsg::NewTab))
+        .on_right_press(Message::Request(RequestMsg::NewTabFromClipboard));
     tooltip(
         t,
-        icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium).on_press(Message::Request(RequestMsg::NewTab)),
-        t.tr("New request", "新建请求"),
+        button,
+        t.tr("New request (right-click to paste from the clipboard)", "新建请求（右键从剪切板新建）"),
         Some(shortcut("T")),
     )
 }
@@ -413,9 +427,9 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             .map(|(i, tab)| {
                 let method = on_baseline(
                     method_label(
-                        method_text(tab),
+                        &method_text(tab),
                         TEXT_CAPTION,
-                        t.on_raised.methods.for_method(method_text(tab)),
+                        t.on_raised.methods.for_method(method_name(tab)),
                     ),
                     baseline_shift(TEXT_SM + 1.0, Face::Regular, TEXT_CAPTION, Face::Mono),
                 );

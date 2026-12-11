@@ -19,8 +19,8 @@ use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::{Surface, field, scroll, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
-    Tokens,
+    CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
+    Tokens, line,
 };
 
 /// Widget id of the URL editor, for Ctrl+L focus.
@@ -32,6 +32,9 @@ const METHOD_WIDTH: f32 = 92.0;
 const MENU_WIDTH: f32 = 280.0;
 /// Expanded URLs longer than this are cut for the preview line.
 const PREVIEW_MAX_BYTES: usize = 256;
+/// How tall the editing textarea may grow: past this a URL scrolls inside
+/// the field instead of pushing the request page down any further.
+const URL_MAX_HEIGHT: f32 = 120.0;
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
@@ -67,29 +70,52 @@ pub fn view<'a>(
 }
 
 fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    use crate::ui::widgets::focus_watch::focus_watch;
+    use iced_core::text::Wrapping;
+
+    // Editing grows the field into a wrapped textarea: a long address reads
+    // as a whole instead of one horizontally scrolled line, and Enter is
+    // dropped by the editor's handler either way, so it still cannot insert
+    // a line break. Losing the focus collapses it back into the strip.
+    let expanded = tab.url_expanded;
+    let focused = Message::Request(RequestMsg::UrlFocusChanged(true));
+    let blurred = Message::Request(RequestMsg::UrlFocusChanged(false));
     let viewport = responsive(move |size| {
-        let width = tab.url.lines().map(text_width).fold(0.0, f32::max) + 2.0 * SPACE_LG + 2.0;
         let editor = text_editor(&tab.url_editor)
             .id(URL_EDITOR_ID)
             .placeholder(t.tr("Enter a URL, or paste a cURL command", "输入 URL，或粘贴 cURL 命令"))
             .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
             .font(MONO)
             .size(TEXT_MD)
+            .line_height(line(LINE_MD))
             .height(Length::Shrink)
-            .padding([0.0, SPACE_LG])
-            .wrapping(iced_core::text::Wrapping::None)
+            .padding(if expanded { [SPACE_XS, SPACE_LG] } else { [0.0, SPACE_LG] })
+            .wrapping(if expanded { Wrapping::WordOrGlyph } else { Wrapping::None })
             .style(move |_, _| editor_style(t));
+        // The focus watcher wraps both shapes, so the click that starts an
+        // edit is also what grows the field.
+        if expanded {
+            let height = expanded_height(&tab.url, size.width);
+            let watched: Element<'a, Message> = focus_watch(editor, focused.clone(), blurred.clone()).into();
+            return container(watched)
+                .width(Length::Fill)
+                .height(Length::Fixed(height))
+                .center_y(Length::Fill)
+                .into();
+        }
+        let width = tab.url.lines().map(text_width).fold(0.0, f32::max) + 2.0 * SPACE_LG + 2.0;
+        let watched: Element<'a, Message> = focus_watch(editor, focused.clone(), blurred.clone()).into();
         let id = url_scroll_id(tab);
-        let content = container(editor).center_y(Length::Fill).width(width.max(size.width));
+        let content = container(watched).center_y(Length::Fill).width(width.max(size.width));
         let scrollable = scroll::horizontal(t, content).id(id.clone()).width(Length::Fill).height(Length::Fill);
         crate::ui::widgets::wheel_horizontal::editor_scroller(scrollable, id)
     });
     let field = container(
         row![lead, viewport]
-            .align_y(Alignment::Center)
-            .height(Length::Fill),
+            .align_y(if expanded { Alignment::Start } else { Alignment::Center })
+            .height(if expanded { Length::Shrink } else { Length::Fill }),
     )
-    .height(CONTROL_XL)
+    .height(if expanded { Length::Shrink } else { Length::Fixed(CONTROL_XL) })
     .width(Length::Fill);
     hover_box(field, move |hovered| container::Style {
         background: Some(Background::Color(t.surface)),
@@ -100,6 +126,17 @@ fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a To
         },
         ..Default::default()
     })
+}
+
+/// How tall the editing textarea is for `url` in a field `width` wide: one
+/// line is the strip's own height, every wrapped line adds its pitch. Past
+/// [`URL_MAX_HEIGHT`] the editor scrolls inside instead of pushing the page
+/// down further.
+fn expanded_height(url: &str, width: f32) -> f32 {
+    let available = (width - 2.0 * SPACE_LG - 2.0).max(TEXT_MD);
+    let text = url.lines().map(text_width).fold(0.0, f32::max);
+    let lines = ((text / available).ceil() as usize).max(1);
+    (LINE_MD * lines as f32 + (CONTROL_XL - LINE_MD)).min(URL_MAX_HEIGHT)
 }
 
 fn url_scroll_id(tab: &RequestTabState) -> Id {
@@ -427,6 +464,43 @@ mod tests {
         ui.update(&[moved], mouse::Cursor::Available(edge), &mut renderer, &mut clipboard::Null, &mut messages);
         ui.operate(&renderer, &mut position);
         assert!(position.offset > before_drag, "dragging a selection to the edge scrolls it further");
+    }
+
+    /// The editing textarea holds the whole address on wrapped lines and
+    /// stays bounded.
+    #[test]
+    fn the_expanded_field_grows_with_the_wrapped_url() {
+        let one_line = expanded_height("https://a.test", 600.0);
+        assert_eq!(one_line, CONTROL_XL, "a short URL keeps the strip's height");
+        let wrapped = expanded_height(&format!("https://a.test/{}", "segment/".repeat(40)), 600.0);
+        assert!(wrapped > one_line, "a long URL takes more lines: {wrapped}");
+        let absurd = expanded_height(&format!("https://a.test/{}", "x".repeat(20_000)), 600.0);
+        assert_eq!(absurd, URL_MAX_HEIGHT, "a pathological URL stops at the cap");
+    }
+
+    /// The click that starts an edit is what the field grows on: the watcher
+    /// reads the editor's focus after the same event.
+    #[test]
+    fn clicking_the_url_field_reports_the_focus() {
+        let mut tab = RequestTabState::new();
+        tab.set_url("https://example.test/".to_owned());
+        let tokens = Tokens::for_theme(0);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT, Pixels(TEXT_MD), Some("tiny-skia"),
+        )).expect("software renderer");
+        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let mut ui = UserInterface::build(view, Size::new(420.0, CONTROL_XL), Cache::default(), &mut renderer);
+        let mut messages = Vec::new();
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let point = Point::new(300.0, CONTROL_XL / 2.0);
+        ui.update(&[press], mouse::Cursor::Available(point), &mut renderer, &mut clipboard::Null, &mut messages);
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Request(RequestMsg::UrlFocusChanged(true))
+            )),
+            "the field reports the focus it just took: {messages:?}"
+        );
     }
 
     fn env(id: &str, name: &str) -> AppEnvironment {

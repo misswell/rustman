@@ -240,6 +240,11 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::Undo => walk_history(state, false),
         RequestMsg::Redo => walk_history(state, true),
         RequestMsg::Pasted(edit) => return handle(state, *edit),
+        // The URL field grows while it is edited: a wrapped textarea shows
+        // the whole address instead of one horizontally scrolled line.
+        RequestMsg::UrlFocusChanged(expanded) => {
+            tab.url_expanded = expanded;
+        }
         RequestMsg::UrlChanged(v) => {
             // The bar editor already holds this text; rebuilding it here
             // would reset the cursor on every keystroke.
@@ -747,6 +752,48 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 return Task::none();
             };
             return import_pasted_text(state, tab_id, text);
+        }
+        // Right-clicking the "+" button is a one-step import: a new tab is
+        // made first, so the clipboard's command opens as its own request
+        // instead of overwriting what the current tab holds.
+        RequestMsg::NewTabFromClipboard => {
+            state.tabs.new_tab();
+            let tab_id = state.tabs.active_tab().id.clone();
+            state.importing = true;
+            state.status_message = Some("Reading clipboard…".to_owned());
+            return iced::clipboard::read().map(move |text| {
+                Message::Request(RequestMsg::NewTabClipboardText { tab_id: tab_id.clone(), text })
+            });
+        }
+        RequestMsg::NewTabClipboardText { tab_id, text } => {
+            let text = text.unwrap_or_default();
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                state.importing = false;
+                state.status_message = Some("Clipboard is empty.".to_owned());
+                return Task::none();
+            }
+            if !matches!(
+                classify_pasted_command(&text),
+                PastedCommand::Other
+            ) {
+                return import_pasted_text(state, tab_id, text);
+            }
+            // Not a command: an address is still worth pasting, and the new
+            // tab is the natural place for it.
+            if is_address(trimmed) {
+                if let Some(tab) = state.tabs.get_mut(&tab_id) {
+                    tab.set_url(trimmed.to_owned());
+                    tab.modified = true;
+                }
+                state.importing = false;
+                state.status_message = Some("Pasted the address from the clipboard.".to_owned());
+                return Task::none();
+            }
+            state.importing = false;
+            state.status_message =
+                Some("That isn't a curl, HTTPie command or URL — nothing imported.".to_owned());
+            return Task::none();
         }
         RequestMsg::ImportFromFile => {
             let tab_id = tab.id.clone();
@@ -2267,6 +2314,17 @@ async fn parse_off_thread(
 /// Apply command text obtained without a text widget (clipboard/file import)
 /// to tab `tab_id`. Unrecognized text is reported, never stored: only
 /// commands produce tabs.
+/// Whether the clipboard holds an address rather than a command: one line
+/// starting with a scheme the URL bar accepts.
+fn is_address(text: &str) -> bool {
+    if text.lines().count() != 1 || text.contains(char::is_whitespace) {
+        return false;
+    }
+    ["https://", "http://", "wss://", "ws://"]
+        .iter()
+        .any(|scheme| text.len() > scheme.len() && text.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)))
+}
+
 fn import_pasted_text(state: &mut AppState, tab_id: String, text: String) -> Task<Message> {
     let parse: fn(&str) -> curl::ParsedCurl = match classify_pasted_command(&text) {
         PastedCommand::Curl => curl::parse,
@@ -2645,6 +2703,23 @@ fn guess_mime(name: &str) -> Option<String> {
         _ => return None,
     };
     Some(m.to_owned())
+}
+
+#[cfg(test)]
+mod url_focus_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn the_url_field_expands_only_while_it_is_edited() {
+        let dir = TempDir::new("url-focus");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        assert!(!state.tabs.active_tab().url_expanded, "one line until it is clicked");
+        let _ = handle(&mut state, RequestMsg::UrlFocusChanged(true));
+        assert!(state.tabs.active_tab().url_expanded);
+        let _ = handle(&mut state, RequestMsg::UrlFocusChanged(false));
+        assert!(!state.tabs.active_tab().url_expanded);
+    }
 }
 
 #[cfg(test)]
@@ -3104,6 +3179,58 @@ mod tab_routing_tests {
         state.tabs.new_tab();
         deliver(&mut state, with_clipboard(read, "curl https://imported.test/a"));
         assert_eq!(state.tabs.tabs[0].url, "https://imported.test/a");
+        assert!(state.tabs.active_tab().url.is_empty());
+    }
+
+    /// Right-clicking the "+" button reads the clipboard into a tab it
+    /// makes first, so a copied curl command never overwrites the current
+    /// request.
+    #[test]
+    fn a_curl_command_from_the_new_tab_button_opens_in_a_new_tab() {
+        let dir = TempDir::new("new-tab-clipboard-curl");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let before = state.tabs.tabs.len();
+        let origin = state.tabs.active_tab().id.clone();
+        let read = handle(&mut state, RequestMsg::NewTabFromClipboard);
+        assert_eq!(state.tabs.tabs.len(), before + 1, "the tab is made before the read");
+        let made = state.tabs.active_tab().id.clone();
+        deliver(&mut state, with_clipboard(read, "curl https://pasted.test/a"));
+        assert_eq!(state.tabs.tabs.iter().find(|t| t.id == made).unwrap().url, "https://pasted.test/a");
+        assert!(state.tabs.tabs.iter().find(|t| t.id == origin).unwrap().url.is_empty());
+    }
+
+    #[test]
+    fn an_address_from_the_new_tab_button_fills_the_new_tabs_url() {
+        let dir = TempDir::new("new-tab-clipboard-url");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let read = handle(&mut state, RequestMsg::NewTabFromClipboard);
+        let made = state.tabs.active_tab().id.clone();
+        deliver(&mut state, with_clipboard(read, "https://pasted.test/b?x=1"));
+        let tab = state.tabs.tabs.iter().find(|t| t.id == made).unwrap();
+        assert_eq!(tab.url, "https://pasted.test/b?x=1");
+        assert!(tab.modified, "a pasted address counts as an edit");
+        assert!(!state.importing);
+    }
+
+    #[test]
+    fn text_that_is_neither_a_command_nor_an_address_is_refused() {
+        let dir = TempDir::new("new-tab-clipboard-junk");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let read = handle(&mut state, RequestMsg::NewTabFromClipboard);
+        let made = state.tabs.active_tab().id.clone();
+        deliver(&mut state, with_clipboard(read, "hello world"));
+        assert!(state.tabs.tabs.iter().find(|t| t.id == made).unwrap().url.is_empty());
+        assert!(!state.importing);
+        assert_eq!(state.tabs.active, state.tabs.tabs.len() - 1, "the new tab stays as it is");
+    }
+
+    #[test]
+    fn an_empty_clipboard_leaves_the_new_tab_empty() {
+        let dir = TempDir::new("new-tab-clipboard-empty");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let read = handle(&mut state, RequestMsg::NewTabFromClipboard);
+        deliver(&mut state, with_clipboard(read, "   "));
+        assert!(!state.importing);
         assert!(state.tabs.active_tab().url.is_empty());
     }
 

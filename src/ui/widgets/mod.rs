@@ -1,4 +1,5 @@
 pub mod focus_nav;
+pub mod focus_watch;
 pub mod key_guard;
 pub mod keyed_list;
 pub mod kv_table;
