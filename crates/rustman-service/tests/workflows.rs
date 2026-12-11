@@ -19,6 +19,91 @@ async fn wait_for(service: &Service, run_id: &str) -> rustman_service::RunState 
 }
 
 #[tokio::test]
+async fn oauth1_credentials_work_for_saved_and_raw_rpc_sends_with_private_outputs() {
+    use rustman_formats::import::{ExportOptions, native_export, native_import};
+    use rustman_service::rpc::dispatch;
+
+    let dir = TempDir::new("service-oauth1");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service
+        .create_collection("OAuth 1.0", Origin::Mcp)
+        .await
+        .unwrap();
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let (url, saved_server) = serve_once(ok);
+    let (raw_url, raw_server) = serve_once(ok);
+    let credentials = json!({
+        "consumer_key": "{{oauth_consumer}}",
+        "consumer_secret": "fixture-oauth-consumer-secret",
+        "token": "fixture-oauth-token",
+        "token_secret": "fixture-oauth-token-secret",
+    });
+    let created = dispatch(
+        &service,
+        "requests.create",
+        json!({
+            "collection_id": collection.id,
+            "url": url,
+            "auth_type": "oauth1",
+            "oauth1": credentials,
+        }),
+    )
+    .await
+    .unwrap();
+    let id = created["id"].as_str().unwrap();
+    service.flush().await.unwrap();
+    drop(service);
+    let reopened = Service::open_owned(dir.path()).await.unwrap();
+    let stored = reopened.get_request(id).unwrap();
+    assert_eq!(serde_json::to_value(&stored.oauth1).unwrap(), credentials);
+
+    let sent = dispatch(
+        &reopened,
+        "requests.send",
+        json!({
+            "id": id, "variables": { "oauth_consumer": "saved-consumer" },
+        }),
+    )
+    .await
+    .unwrap();
+    let raw = dispatch(&reopened, "requests.send_raw", json!({
+        "url": raw_url, "method": "GET", "auth_type": "oauth1",
+        "oauth1": { "consumer_key": "raw-consumer", "consumer_secret": "fixture-oauth-raw-secret" },
+    })).await.unwrap();
+    assert_eq!(sent["response"]["status"], 200, "{sent}");
+    assert_eq!(raw["response"]["status"], 200, "{raw}");
+    let headers = [
+        (saved_server.join().unwrap(), "saved-consumer"),
+        (raw_server.join().unwrap(), "raw-consumer"),
+    ];
+    for (head, consumer) in headers {
+        assert!(head.lines().any(|line| line.starts_with(&format!(
+            "authorization: OAuth oauth_consumer_key=\"{consumer}\","
+        ))));
+    }
+    let tree = reopened.collection_tree(&collection.id).unwrap();
+    let exported = native_export(&tree, ExportOptions::default());
+    let [imported]: [_; 1] = native_import(&exported).unwrap().try_into().ok().unwrap();
+    let redacted = &imported.requests[0];
+    assert_eq!(redacted.auth_type, stored.auth_type);
+    assert_eq!(redacted.oauth1.consumer_key, "{{oauth_consumer}}");
+    assert!(redacted.oauth1.consumer_secret.is_empty());
+    assert!(redacted.oauth1.token.is_empty());
+    assert!(redacted.oauth1.token_secret.is_empty());
+    let curl = reopened.export_curl(id, None, false).unwrap();
+    for result in [
+        created.to_string(),
+        sent.to_string(),
+        raw.to_string(),
+        exported,
+        curl,
+    ] {
+        assert!(!result.contains("fixture-oauth-"));
+        assert!(!result.contains("oauth_signature"));
+    }
+}
+
+#[tokio::test]
 async fn curl_round_trips_through_a_saved_request() {
     let dir = TempDir::new("service-curl");
     let service = Service::open_owned(dir.path()).await.unwrap();

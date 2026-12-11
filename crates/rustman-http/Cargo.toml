@@ -11,7 +11,9 @@ publish.workspace = true
 rustman-core.workspace = true
 
 async-compression.workspace = true
+aws-lc-rs = { version = "1", default-features = false }
 base64.workspace = true
+form_urlencoded = "1"
 futures-util.workspace = true
 hex = "0.4"
 log.workspace = true

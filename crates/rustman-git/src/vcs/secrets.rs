@@ -66,6 +66,13 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.bearer_token, &mine.bearer_token);
     keep(&mut theirs.basic_pass, &mine.basic_pass);
     keep(&mut theirs.digest_pass, &mine.digest_pass);
+    keep(&mut theirs.oauth1.consumer_key, &mine.oauth1.consumer_key);
+    keep(
+        &mut theirs.oauth1.consumer_secret,
+        &mine.oauth1.consumer_secret,
+    );
+    keep(&mut theirs.oauth1.token, &mine.oauth1.token);
+    keep(&mut theirs.oauth1.token_secret, &mine.oauth1.token_secret);
     keep(&mut theirs.api_key_value, &mine.api_key_value);
     keep(&mut theirs.jwt_secret, &mine.jwt_secret);
     keep(&mut theirs.cookie_string, &mine.cookie_string);

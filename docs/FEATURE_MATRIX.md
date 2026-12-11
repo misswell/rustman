@@ -5,7 +5,7 @@
 | 模块 | 状态 | 代码和现有测试证据 | 基线差距 |
 | --- | --- | --- | --- |
 | HTTP | Partial | `rustman-http/src/transport.rs` 实现 `HttpTransport`；`tests/wire.rs` 覆盖实际传输、解码、限制和错误。 | 流式落盘、进度，HTTP/2 和 SSE 验收。 |
-| Auth | Partial | `rustman-core/src/domain/model.rs` 计算活动认证；`domain/resolved.rs` 构建请求；`rustman-http/tests/wire.rs` 核对线上请求。 | Digest 已接入共享发送流程，支持 SHA-256、MD5、`qop=auth` 和旧服务器的无 `qop` 质询。OAuth 生命周期、mTLS、OAuth 1.0、AWS SigV4、NTLM 待完成。 |
+| Auth | Partial | `rustman-core/src/domain/model.rs` 计算活动认证；`domain/resolved.rs` 构建请求；`rustman-http/tests/wire.rs` 核对线上请求。 | Digest 已接入共享发送流程，支持 SHA-256、MD5、`qop=auth` 和旧服务器的无 `qop` 质询。OAuth 1.0 已接入共享发送流程，支持使用已有凭据通过 HMAC-SHA1 签名。OAuth 生命周期、mTLS、AWS SigV4、NTLM 待完成。 |
 | Environment | Implemented | `variables.rs` 实现局部、迭代、环境、集合、全局和请求覆盖；支持递归、循环/未定义/深度诊断及常用动态变量。GUI、CLI、MCP 共用 service；单测和 `service::variable_scopes_resolve_once_through_the_shared_send_pipeline` 验证优先级及原值不变。 | 脚本宿主在解析后写入集合或全局作用域仍待 M7；GUI 尚无专门编辑 Local/Iteration 的 Runner 界面。 |
 | Collection | Implemented | `domain/group.rs` 的 `ImportedCollection::from_parts`，GUI `app/tree.rs`，`rustman-store/tests/workspace.rs`。 | 后续集合变量、脚本、Auth 和 schema 要扩展该模型。 |
 | Import | Partial | cURL parser、`import/postman.rs`、`import/swagger.rs`、`FormatRegistry`；`rustman-formats/tests/fuzz_import.rs` 与真实格式 fixture。 | Postman 脚本、示例和保真迁移；OpenAPI 完整 schema 及 security schemes。 |

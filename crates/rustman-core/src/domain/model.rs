@@ -116,6 +116,7 @@ pub enum AuthKind {
     None,
     Basic,
     Digest,
+    OAuth1,
     OAuth2,
     Bearer,
     ApiKey,
@@ -129,6 +130,7 @@ pub struct AuthSettings {
     pub active: AuthKind,
     pub basic: BasicAuth,
     pub digest: BasicAuth,
+    pub oauth1: OAuth1Credentials,
     pub oauth_profile_id: String,
     pub bearer: BearerAuth,
     pub api_key: ApiKeyAuth,
@@ -141,6 +143,44 @@ pub struct AuthSettings {
 pub struct BasicAuth {
     pub user: String,
     pub pass: String,
+}
+
+/// Existing credentials for signing OAuth 1.0 resource requests.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, bound(deserialize = "S: Deserialize<'de> + Default"))]
+pub struct OAuth1Credentials<S = String> {
+    pub consumer_key: S,
+    pub consumer_secret: S,
+    pub token: S,
+    pub token_secret: S,
+}
+
+impl<S> std::fmt::Debug for OAuth1Credentials<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OAuth1Credentials(..)")
+    }
+}
+
+impl OAuth1Credentials {
+    pub fn is_empty(&self) -> bool {
+        [
+            &self.consumer_key,
+            &self.consumer_secret,
+            &self.token,
+            &self.token_secret,
+        ]
+        .into_iter()
+        .all(String::is_empty)
+    }
+
+    fn as_ref(&self) -> OAuth1Credentials<&str> {
+        OAuth1Credentials {
+            consumer_key: &self.consumer_key,
+            consumer_secret: &self.consumer_secret,
+            token: &self.token,
+            token_secret: &self.token_secret,
+        }
+    }
 }
 
 /// A bearer token, sent as `Authorization: Bearer …`.
@@ -182,6 +222,7 @@ pub enum Auth<S> {
         user: S,
         pass: S,
     },
+    OAuth1(OAuth1Credentials<S>),
     OAuth2 {
         profile_id: S,
     },
@@ -216,6 +257,12 @@ impl<S> Auth<S> {
                 user: f(user),
                 pass: f(pass),
             },
+            Self::OAuth1(fields) => Auth::OAuth1(OAuth1Credentials {
+                consumer_key: f(fields.consumer_key),
+                consumer_secret: f(fields.consumer_secret),
+                token: f(fields.token),
+                token_secret: f(fields.token_secret),
+            }),
             Self::OAuth2 { profile_id } => Auth::OAuth2 {
                 profile_id: f(profile_id),
             },
@@ -244,7 +291,7 @@ impl Auth<String> {
     /// The header this auth sends, as `(name, value)`. Auth whose fields are
     /// empty sends none, rather than an empty `Bearer `; Basic auth with only
     /// a password (`curl -u :token`) still sends one. A query API key goes in
-    /// the URL instead. Digest waits for a server challenge.
+    /// the URL instead. Digest and OAuth 1.0 build their headers in the transport.
     pub fn header(&self) -> Option<(&str, String)> {
         Some(match self {
             Self::Bearer { token } if !token.is_empty() => {
@@ -279,6 +326,7 @@ impl AuthSettings {
                 pass: &self.basic.pass,
                 digest_user: &self.digest.user,
                 digest_pass: &self.digest.pass,
+                oauth1: self.oauth1.as_ref(),
                 oauth_profile_id: &self.oauth_profile_id,
                 token: &self.bearer.token,
                 key_name: &self.api_key.name,
@@ -299,7 +347,7 @@ struct AuthFields<'a> {
     pass: &'a str,
     digest_user: &'a str,
     digest_pass: &'a str,
-    #[serde(skip_serializing_if = "str::is_empty")]
+    oauth1: OAuth1Credentials<&'a str>,
     oauth_profile_id: &'a str,
     token: &'a str,
     key_name: &'a str,
@@ -321,6 +369,7 @@ fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
             user: f.digest_user,
             pass: f.digest_pass,
         },
+        AuthKind::OAuth1 => Auth::OAuth1(f.oauth1),
         AuthKind::OAuth2 => Auth::OAuth2 {
             profile_id: f.oauth_profile_id,
         },
@@ -348,6 +397,7 @@ impl SavedRequest {
                 pass: &self.basic_pass,
                 digest_user: &self.digest_user,
                 digest_pass: &self.digest_pass,
+                oauth1: self.oauth1.as_ref(),
                 oauth_profile_id: &self.oauth_profile_id,
                 token: &self.bearer_token,
                 key_name: &self.api_key_name,
@@ -377,6 +427,7 @@ impl Default for AuthSettings {
             active: AuthKind::None,
             basic: BasicAuth::default(),
             digest: BasicAuth::default(),
+            oauth1: OAuth1Credentials::default(),
             oauth_profile_id: String::new(),
             bearer: BearerAuth::default(),
             api_key: ApiKeyAuth {
@@ -422,6 +473,7 @@ impl From<AuthType> for AuthKind {
             AuthType::None => Self::None,
             AuthType::Basic => Self::Basic,
             AuthType::Digest => Self::Digest,
+            AuthType::OAuth1 => Self::OAuth1,
             AuthType::OAuth2 => Self::OAuth2,
             AuthType::Bearer => Self::Bearer,
             AuthType::ApiKey => Self::ApiKey,
@@ -437,6 +489,7 @@ impl From<AuthKind> for AuthType {
             AuthKind::None => Self::None,
             AuthKind::Basic => Self::Basic,
             AuthKind::Digest => Self::Digest,
+            AuthKind::OAuth1 => Self::OAuth1,
             AuthKind::OAuth2 => Self::OAuth2,
             AuthKind::Bearer => Self::Bearer,
             AuthKind::ApiKey => Self::ApiKey,
@@ -475,6 +528,7 @@ impl From<SavedRequest> for Request {
                     user: r.digest_user,
                     pass: r.digest_pass,
                 },
+                oauth1: r.oauth1,
                 oauth_profile_id: r.oauth_profile_id,
                 bearer: BearerAuth {
                     token: r.bearer_token,
@@ -508,6 +562,7 @@ impl From<Request> for SavedRequest {
             active,
             basic,
             digest,
+            oauth1,
             oauth_profile_id,
             bearer,
             api_key,
@@ -533,6 +588,7 @@ impl From<Request> for SavedRequest {
             basic_pass: basic.pass,
             digest_user: digest.user,
             digest_pass: digest.pass,
+            oauth1,
             oauth_profile_id,
             api_key_name: api_key.name,
             api_key_value: api_key.value,
@@ -576,6 +632,8 @@ struct SavedRequestRef<'a> {
     digest_user: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     digest_pass: &'a str,
+    #[serde(skip_serializing_if = "OAuth1Credentials::is_empty")]
+    oauth1: &'a OAuth1Credentials,
     #[serde(skip_serializing_if = "str::is_empty")]
     oauth_profile_id: &'a str,
     api_key_name: &'a str,
@@ -617,6 +675,7 @@ impl Serialize for Request {
             basic_pass: &auth.basic.pass,
             digest_user: &auth.digest.user,
             digest_pass: &auth.digest.pass,
+            oauth1: &auth.oauth1,
             oauth_profile_id: &auth.oauth_profile_id,
             api_key_name: &auth.api_key.name,
             api_key_value: &auth.api_key.value,
@@ -711,6 +770,12 @@ mod tests {
                 user: "digest-user".into(),
                 pass: "digest-pass".into(),
             },
+            oauth1: OAuth1Credentials {
+                consumer_key: "consumer".into(),
+                consumer_secret: "consumer-secret".into(),
+                token: "access-token".into(),
+                token_secret: "access-secret".into(),
+            },
             oauth_profile_id: "oauth-profile".into(),
             bearer: BearerAuth { token: "t".into() },
             api_key: ApiKeyAuth {
@@ -746,6 +811,15 @@ mod tests {
                     user: "digest-user",
                     pass: "digest-pass",
                 },
+            ),
+            (
+                AuthKind::OAuth1,
+                Auth::OAuth1(OAuth1Credentials {
+                    consumer_key: "consumer",
+                    consumer_secret: "consumer-secret",
+                    token: "access-token",
+                    token_secret: "access-secret",
+                }),
             ),
             (
                 AuthKind::OAuth2,

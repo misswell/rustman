@@ -89,6 +89,8 @@ GUI code does not rerun scripts in the reducer. `AppMsg::HttpResponse` applies t
 
 HTTP Digest credentials are separate from Basic credentials and use the same variable resolver. The transport sends the Digest header after a supported 401 challenge at the original origin. It retries once within the request timeout when the request body can be replayed. Git and default collection exports omit literal Digest passwords. MCP masks them in default request and cURL output.
 
+OAuth 1.0 credentials belong to the saved request or draft. After variable resolution, the HTTP transport signs the built request using RFC 5849 HMAC-SHA1. It includes duplicate query pairs and any URL-encoded form body that actually goes on the wire. Each send gets a fresh nonce and timestamp. The transport clones the request for redirects before adding the OAuth header, so even a same-origin redirect carries no signature. Default native exports and git omit literal OAuth 1.0 credentials. MCP masks them in request results, and cURL and Postman exports omit the OAuth 1.0 auth scheme.
+
 ### Persistence
 
 There are two storage layers and they are not equals.

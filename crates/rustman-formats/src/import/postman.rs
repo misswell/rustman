@@ -370,6 +370,7 @@ struct PostmanAuth {
     bearer: Option<AuthSettings>,
     basic: Option<AuthSettings>,
     digest: Option<AuthSettings>,
+    oauth1: Option<AuthSettings>,
     apikey: Option<AuthSettings>,
     jwt: Option<AuthSettings>,
 }
@@ -1085,6 +1086,12 @@ enum Auth {
         user: String,
         pass: String,
     },
+    OAuth1 {
+        consumer_key: String,
+        consumer_secret: String,
+        token: String,
+        token_secret: String,
+    },
     ApiKey {
         name: String,
         value: String,
@@ -1128,6 +1135,7 @@ impl Auth {
                 user: setting(&auth.digest, "username"),
                 pass: setting(&auth.digest, "password"),
             }),
+            "oauth1" => oauth1_from_postman(auth.oauth1.as_ref()),
             "apikey" => Some(Self::ApiKey {
                 name: setting(&auth.apikey, "key"),
                 value: setting(&auth.apikey, "value"),
@@ -1159,6 +1167,18 @@ impl Auth {
                 req.digest_pass = pass;
                 AuthType::Digest
             }
+            Self::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                token,
+                token_secret,
+            } => {
+                req.oauth1.consumer_key = consumer_key;
+                req.oauth1.consumer_secret = consumer_secret;
+                req.oauth1.token = token;
+                req.oauth1.token_secret = token_secret;
+                AuthType::OAuth1
+            }
             Self::ApiKey {
                 name,
                 value,
@@ -1176,6 +1196,36 @@ impl Auth {
             }
         };
     }
+}
+
+/// OAuth 1.0 settings Rustman can sign directly. Postman can also delegate
+/// signing to a pre-request script or use another signature method. Keeping
+/// those requests as no-auth is safer than sending different credentials or
+/// silently changing the signature method.
+fn oauth1_from_postman(settings: Option<&AuthSettings>) -> Option<Auth> {
+    let settings = settings?;
+    let signature_method = settings
+        .get("signatureMethod")
+        .unwrap_or_else(|| "HMAC-SHA1".to_owned());
+    let add_to_header = settings
+        .get("addParamsToHeader")
+        .unwrap_or_else(|| "true".to_owned());
+    let body_hash = settings.get("includeBodyHash").unwrap_or_default();
+    if !signature_method.is_empty() && signature_method != "HMAC-SHA1" {
+        return None;
+    }
+    if !add_to_header.is_empty() && !matches!(add_to_header.to_ascii_lowercase().as_str(), "true") {
+        return None;
+    }
+    if matches!(body_hash.to_ascii_lowercase().as_str(), "true") {
+        return None;
+    }
+    Some(Auth::OAuth1 {
+        consumer_key: settings.get("consumerKey").unwrap_or_default(),
+        consumer_secret: settings.get("consumerSecret").unwrap_or_default(),
+        token: settings.get("token").unwrap_or_default(),
+        token_secret: settings.get("tokenSecret").unwrap_or_default(),
+    })
 }
 
 /// Postman's "JWT Bearer" scheme, when it is in the one shape Rustman signs:
@@ -1491,7 +1541,20 @@ fn export_auth(req: &SavedRequest) -> Value {
     let setting = |key: &str, value: &str| json!({ "key": key, "value": value, "type": "string" });
     match req.auth_type {
         // Cookie auth travels as a header; see `export_request`.
-        AuthType::None | AuthType::Cookie | AuthType::OAuth2 => json!({ "type": "noauth" }),
+        AuthType::None | AuthType::Cookie | AuthType::OAuth2 => {
+            json!({ "type": "noauth" })
+        }
+        AuthType::OAuth1 => json!({
+            "type": "oauth1",
+            "oauth1": [
+                setting("consumerKey", &req.oauth1.consumer_key),
+                setting("consumerSecret", &req.oauth1.consumer_secret),
+                setting("token", &req.oauth1.token),
+                setting("tokenSecret", &req.oauth1.token_secret),
+                setting("signatureMethod", "HMAC-SHA1"),
+                { "key": "addParamsToHeader", "value": true, "type": "boolean" },
+            ],
+        }),
         AuthType::Bearer => json!({
             "type": "bearer",
             "bearer": [setting("token", &req.bearer_token)],
@@ -2167,6 +2230,12 @@ mod import_export_tests {
     fn active_auth(r: &SavedRequest) -> (AuthType, Vec<&str>) {
         let settings = match r.auth_type {
             AuthType::None | AuthType::OAuth2 => vec![],
+            AuthType::OAuth1 => vec![
+                r.oauth1.consumer_key.as_str(),
+                r.oauth1.consumer_secret.as_str(),
+                r.oauth1.token.as_str(),
+                r.oauth1.token_secret.as_str(),
+            ],
             AuthType::Bearer => vec![r.bearer_token.as_str()],
             AuthType::Basic => vec![r.basic_user.as_str(), r.basic_pass.as_str()],
             AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],
@@ -2200,6 +2269,7 @@ mod import_export_tests {
             AuthType::None,
             AuthType::Bearer,
             AuthType::Basic,
+            AuthType::OAuth1,
             AuthType::ApiKey,
             AuthType::JwtUser,
         ] {
@@ -2212,6 +2282,45 @@ mod import_export_tests {
             .collect();
         assert!(locations.contains(&ApiKeyLocation::Header));
         assert!(locations.contains(&ApiKeyLocation::Query));
+    }
+
+    #[test]
+    fn oauth1_credentials_round_trip_and_unsupported_flows_stay_noauth() {
+        let mut want = request_variants()
+            .into_iter()
+            .find(|request| request.auth_type == AuthType::OAuth1)
+            .unwrap();
+        want.oauth1.consumer_key = "{{consumer_key}}".to_owned();
+        want.oauth1.consumer_secret = "consumer-secret".to_owned();
+        want.oauth1.token = "{{token}}".to_owned();
+        want.oauth1.token_secret = "token-secret".to_owned();
+        let got = round_trip(want.clone());
+        assert_eq!(active_auth(&got), active_auth(&want));
+
+        let unsupported = r#"{
+            "info": {
+                "name": "OAuth 1 scripts",
+                "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+            },
+            "item": [{
+                "name": "Unsupported",
+                "request": {
+                    "url": "https://example.invalid/oauth",
+                    "auth": {
+                        "type": "oauth1",
+                        "oauth1": [
+                            {"key": "consumerKey", "value": "key"},
+                            {"key": "consumerSecret", "value": "secret"},
+                            {"key": "signatureMethod", "value": "HMAC-SHA256"}
+                        ]
+                    }
+                }
+            }]
+        }"#;
+        assert_eq!(
+            import_one(unsupported).requests[0].auth_type,
+            AuthType::None
+        );
     }
 
     #[test]

@@ -104,6 +104,13 @@ tab generations and presentation. Test parity is covered by service tests whose
 local HTTP server asserts wire bytes and whose scripts assert the same results
 the GUI displays.
 
+For OAuth 1.0, set `auth_type` to `oauth1` and supply an `oauth1` object
+with `consumer_key` and `consumer_secret`. The optional `token` and
+`token_secret` fields accept existing token credentials. The same object works
+when creating or updating a saved request and when sending a raw request. An
+update that specifies `oauth1` replaces the entire credential object. All four
+fields can reference variables.
+
 Runs report results in original request order via `sequence` and use distinct
 terminal states: `completed`, `failed`, `cancelled` and `stopped_on_error`.
 `cancel_run` leaves a finished run's state alone. Collection and Group runs are

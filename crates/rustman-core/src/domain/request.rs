@@ -81,6 +81,7 @@ pub enum AuthType {
     None,
     Basic,
     Digest,
+    OAuth1,
     OAuth2,
     Bearer,
     ApiKey,
@@ -95,6 +96,7 @@ impl AuthType {
             Self::None => "none",
             Self::Basic => "basic",
             Self::Digest => "digest",
+            Self::OAuth1 => "oauth1",
             Self::OAuth2 => "oauth2",
             Self::Bearer => "bearer",
             Self::ApiKey => "apikey",
@@ -112,6 +114,7 @@ impl FromStr for AuthType {
         Ok(match s {
             "basic" => Self::Basic,
             "digest" => Self::Digest,
+            "oauth1" => Self::OAuth1,
             "oauth2" => Self::OAuth2,
             "bearer" => Self::Bearer,
             "apikey" => Self::ApiKey,

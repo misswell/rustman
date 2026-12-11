@@ -23,7 +23,7 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         ));
     }
     let auth = req.auth.header();
-    let auth_name = if matches!(req.auth, Auth::Digest { .. }) {
+    let auth_name = if matches!(req.auth, Auth::Digest { .. } | Auth::OAuth1(_)) {
         Some("Authorization")
     } else {
         auth.as_ref().map(|&(name, _)| name)

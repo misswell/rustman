@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::model::OAuth1Credentials;
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 
 fn default_jwt_algo() -> String {
@@ -130,6 +131,8 @@ pub struct SavedRequest {
     pub digest_user: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "OAuth1Credentials::is_empty")]
+    pub oauth1: OAuth1Credentials,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_profile_id: String,
     pub api_key_name: String,
@@ -196,6 +199,7 @@ impl SavedRequest {
             basic_pass: String::new(),
             digest_user: String::new(),
             digest_pass: String::new(),
+            oauth1: OAuth1Credentials::default(),
             oauth_profile_id: String::new(),
             api_key_name: String::new(),
             api_key_value: String::new(),

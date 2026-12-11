@@ -22,6 +22,16 @@ pub struct KeyValueInput {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OAuth1Input {
+    pub consumer_key: String,
+    pub consumer_secret: String,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub token_secret: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DraftInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -51,6 +61,8 @@ pub struct DraftInput {
     pub digest_user: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest_pass: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth1: Option<OAuth1Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_profile_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +198,8 @@ pub struct SendRawRequestInput {
     pub digest_user: String,
     #[serde(default)]
     pub digest_pass: String,
+    #[serde(default)]
+    pub oauth1: Option<OAuth1Input>,
     #[serde(default)]
     pub oauth_profile_id: String,
     #[serde(default)]

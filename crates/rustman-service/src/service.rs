@@ -9,6 +9,7 @@ use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_core::domain::history::{HistoryEntry, HistorySummary};
+use rustman_core::domain::model::OAuth1Credentials;
 use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
 use rustman_core::store::{Change, StoreError, Workspace, WorkspaceStore};
 use rustman_http::{ReqwestTransport, TlsOptions};
@@ -72,6 +73,7 @@ pub struct RequestDraft {
     pub basic_pass: Option<String>,
     pub digest_user: Option<String>,
     pub digest_pass: Option<String>,
+    pub oauth1: Option<OAuth1Credentials>,
     pub oauth_profile_id: Option<String>,
     pub api_key_name: Option<String>,
     pub api_key_value: Option<String>,
@@ -110,6 +112,7 @@ impl RequestDraft {
             basic_pass,
             digest_user,
             digest_pass,
+            oauth1,
             oauth_profile_id,
             api_key_name,
             api_key_value,
@@ -200,6 +203,7 @@ pub struct RawRequest {
     pub basic_pass: String,
     pub digest_user: String,
     pub digest_pass: String,
+    pub oauth1: OAuth1Credentials,
     pub oauth_profile_id: String,
     pub api_key_name: String,
     pub api_key_value: String,
@@ -221,6 +225,7 @@ impl Default for RawRequest {
             basic_pass: String::new(),
             digest_user: String::new(),
             digest_pass: String::new(),
+            oauth1: OAuth1Credentials::default(),
             oauth_profile_id: String::new(),
             api_key_name: String::new(),
             api_key_value: String::new(),

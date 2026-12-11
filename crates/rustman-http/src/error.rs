@@ -32,6 +32,8 @@ pub(crate) enum SendError {
     )]
     InsecureRedirect,
     #[error(transparent)]
+    OAuth1(#[from] crate::oauth1::SigningError),
+    #[error(transparent)]
     ClientCertificate(#[from] crate::client_certificate::ClientCertificateError),
     #[error("{0}")]
     Blocked(String),
