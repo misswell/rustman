@@ -28,6 +28,7 @@ pub(crate) struct Loaded {
     /// Saved globals, below collection and environment scope.
     pub(crate) globals: Variables,
     pub(crate) local_settings: ServiceSettings,
+    pub(crate) data_dir: PathBuf,
 }
 
 pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
@@ -84,6 +85,7 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         overrides,
         globals,
         local_settings,
+        data_dir,
     })
 }
 

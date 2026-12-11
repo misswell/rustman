@@ -7,6 +7,7 @@ use super::AppState;
 mod app_msg;
 mod git;
 mod import;
+mod oauth;
 mod palette;
 mod request;
 mod response;
@@ -100,6 +101,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         | Message::Response(crate::message::ResponseMsg::FailureDetailsToggled)
         | Message::Git(crate::message::GitMsg::BranchLoaded { .. })
         | Message::ModifiersChanged(_)
+        | Message::Settings(crate::message::SettingsMsg::OAuth(_))
         // Pressing, dragging over and right-clicking tree rows is transient
         // UI; only the outcome (a click that opens a tab, a drop that moves
         // a row — both via ItemDragEnd) touches anything persisted.

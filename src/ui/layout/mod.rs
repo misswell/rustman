@@ -390,7 +390,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
         RequestTab::Params | RequestTab::Settings => request::params::view(tab, t),
         RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t),
         RequestTab::Body => request::body::view(tab, t),
-        RequestTab::Auth => request::auth::view(tab),
+        RequestTab::Auth => request::auth::view(tab, &state.oauth.profiles),
         RequestTab::Scripts => request::scripts::view(tab),
         RequestTab::WebSocket => request::websocket::view(tab),
     };

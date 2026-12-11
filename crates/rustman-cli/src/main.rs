@@ -151,10 +151,12 @@ async fn service_for(loaded: &source::Loaded, options: &RunOptions) -> Result<Se
         globals: loaded.globals.clone(),
         tls: loaded.local_settings.tls,
         client_certificates: loaded.local_settings.client_certificates.clone(),
+        oauth_profiles: loaded.local_settings.oauth_profiles.clone(),
         ..ServiceSettings::default()
     };
     settings.tls.accept_invalid_certs = options.insecure;
-    let service = Service::in_memory(settings).map_err(|error| error.to_string())?;
+    let service = Service::in_memory_for_workspace(settings, &loaded.data_dir)
+        .map_err(|error| error.to_string())?;
 
     let mut changes = Vec::new();
     for imported in &loaded.collections {

@@ -72,6 +72,7 @@ pub struct RequestDraft {
     pub basic_pass: Option<String>,
     pub digest_user: Option<String>,
     pub digest_pass: Option<String>,
+    pub oauth_profile_id: Option<String>,
     pub api_key_name: Option<String>,
     pub api_key_value: Option<String>,
     pub api_key_location: Option<ApiKeyLocation>,
@@ -109,6 +110,7 @@ impl RequestDraft {
             basic_pass,
             digest_user,
             digest_pass,
+            oauth_profile_id,
             api_key_name,
             api_key_value,
             api_key_location,
@@ -198,6 +200,7 @@ pub struct RawRequest {
     pub basic_pass: String,
     pub digest_user: String,
     pub digest_pass: String,
+    pub oauth_profile_id: String,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -218,6 +221,7 @@ impl Default for RawRequest {
             basic_pass: String::new(),
             digest_user: String::new(),
             digest_pass: String::new(),
+            oauth_profile_id: String::new(),
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
@@ -231,6 +235,7 @@ pub(crate) struct Inner {
     pub(crate) revision: AtomicU64,
     pub(crate) settings: RwLock<ServiceSettings>,
     client: RwLock<Option<(TlsOptions, ReqwestTransport)>>,
+    pub(crate) oauth: crate::oauth_profiles::OAuthState,
     pub(crate) events: broadcast::Sender<ServiceEvent>,
     pub(crate) responses: RwLock<HashMap<String, rustman_core::domain::response::HttpResponse>>,
     pub(crate) runs: Mutex<HashMap<String, crate::run::RunState>>,
@@ -295,19 +300,29 @@ impl Service {
 
     /// An empty in-memory workspace, for tests and dry runs.
     pub fn in_memory(settings: ServiceSettings) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, true)
+        Self::in_memory_with_writable(settings, true, Path::new("."))
+    }
+
+    /// CLI runs use an in-memory database but coordinate OAuth refresh with
+    /// the desktop process in the same data directory.
+    pub fn in_memory_for_workspace(
+        settings: ServiceSettings,
+        data_dir: &Path,
+    ) -> Result<Self, ServiceError> {
+        Self::in_memory_with_writable(settings, true, data_dir)
     }
 
     /// An in-memory workspace that can send but cannot persist. The GUI uses
     /// this when its database is unavailable, so Send still works without
     /// pretending a second workspace is the durable one.
     pub fn ephemeral(settings: ServiceSettings) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, false)
+        Self::in_memory_with_writable(settings, false, Path::new("."))
     }
 
     fn in_memory_with_writable(
         settings: ServiceSettings,
         writable: bool,
+        data_dir: &Path,
     ) -> Result<Self, ServiceError> {
         let store =
             SqliteStore::open_in_memory().map_err(|e| ServiceError::Store(e.to_string()))?;
@@ -319,7 +334,7 @@ impl Service {
             settings,
             None,
             writable,
-            Path::new("."),
+            data_dir,
         ))
     }
 
@@ -358,6 +373,7 @@ impl Service {
                 revision: AtomicU64::new(0),
                 settings: RwLock::new(settings),
                 client: RwLock::new(None),
+                oauth: crate::oauth_profiles::OAuthState::default(),
                 events,
                 responses: RwLock::new(HashMap::new()),
                 runs: Mutex::new(HashMap::new()),

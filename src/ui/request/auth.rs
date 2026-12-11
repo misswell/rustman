@@ -5,14 +5,18 @@ use iced::{
 
 use crate::{
     domain::request::AuthType,
-    message::{Message, RequestMsg},
+    message::{Message, RequestMsg, SettingsMsg},
+    state::oauth::OAuthMsg,
     state::tabs::RequestTabState,
     ui::{
         icons::{self, eye, eye_closed},
+        settings::oauth::ProfileChoice,
         styles::{self, tip},
         theme::{ICON_SM, Palette, TEXT_CAPTION, TEXT_MD, TEXT_SM},
     },
 };
+
+use rustman_service::OAuthProfile;
 
 /// Width of the label column, so every field lines up.
 const LABEL_WIDTH: f32 = 96.0;
@@ -52,6 +56,10 @@ const AUTH_TYPES: &[Choice] = &[
     Choice {
         id: "apikey",
         label: "API Key",
+    },
+    Choice {
+        id: "oauth2",
+        label: "OAuth 2.0",
     },
     Choice {
         id: "jwt-user",
@@ -94,7 +102,7 @@ fn localized_choices(list: &[Choice]) -> Vec<Choice> {
     }).collect()
 }
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<'a, Message> {
     let t = Palette::tokens();
     let auth_types = localized_choices(AUTH_TYPES);
     let key_locations = localized_choices(KEY_LOCATIONS);
@@ -260,12 +268,47 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .spacing(6)
         .into(),
 
+        AuthType::OAuth2 => oauth_fields(tab, profiles),
         AuthType::None => no_auth(),
     };
 
     let col = column![type_picker, fields].spacing(10);
 
     container(col).padding([12, 14]).width(Length::Fill).into()
+}
+
+fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'static, Message> {
+    use crate::ui::components::button::{Size, Variant, button};
+
+    let t = Palette::tokens();
+    let mut choices = ProfileChoice::options(profiles, t);
+    choices.insert(0, ProfileChoice::none(t));
+    let selected = choices.iter().find(|choice| choice.id == tab.oauth_profile_id).cloned();
+    let needs_profile = selected.is_none() || tab.oauth_profile_id.is_empty();
+    let picker = pick_list(choices, selected, |choice| {
+        Message::Request(RequestMsg::OAuthProfileChanged(choice.id))
+    })
+    .placeholder(t.tr("Profile unavailable", "配置不可用"))
+    .text_size(TEXT_SM)
+    .padding([5, 10])
+    .style(styles::pick_list)
+    .width(Length::Fill);
+    let settings = button(t, t.tr("OAuth Settings", "OAuth 设置"), Variant::Secondary, Size::Regular)
+        .on_press(Message::Settings(SettingsMsg::OAuth(OAuthMsg::Open(tab.oauth_profile_id.clone()))));
+    let mut fields = column![
+        row![field_label(t.tr("Profile", "配置")), picker, settings]
+            .spacing(8)
+            .align_y(Alignment::Center)
+    ].spacing(6);
+    if profiles.is_empty() {
+        fields = fields.push(hint(t.tr("Add a profile in OAuth Settings.", "请在 OAuth 设置中添加配置。")));
+    } else if needs_profile {
+        fields = fields.push(hint(t.tr(
+            "Choose a local profile for this request.",
+            "请为此请求选择本地 OAuth 配置。",
+        )));
+    }
+    fields.into()
 }
 
 /// The "No Auth" state: a short explanation instead of a blank panel.
@@ -277,7 +320,7 @@ fn no_auth() -> Element<'static, Message> {
             text(Palette::tokens().tr("This request does not use authorization", "此请求不使用认证"))
                 .size(TEXT_MD)
                 .color(Palette::text_muted()),
-            text(Palette::tokens().tr("Pick a type above to add a bearer token, basic auth, an API key, a signed JWT or a cookie.", "在上方选择类型，添加 Bearer 令牌、Basic 认证、API Key、签名 JWT 或 Cookie。"))
+            text(Palette::tokens().tr("Pick an authentication type above to configure this request.", "在上方选择认证类型来配置此请求。"))
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle())
                 .align_x(Alignment::Center),

@@ -1491,7 +1491,7 @@ fn export_auth(req: &SavedRequest) -> Value {
     let setting = |key: &str, value: &str| json!({ "key": key, "value": value, "type": "string" });
     match req.auth_type {
         // Cookie auth travels as a header; see `export_request`.
-        AuthType::None | AuthType::Cookie => json!({ "type": "noauth" }),
+        AuthType::None | AuthType::Cookie | AuthType::OAuth2 => json!({ "type": "noauth" }),
         AuthType::Bearer => json!({
             "type": "bearer",
             "bearer": [setting("token", &req.bearer_token)],
@@ -2166,7 +2166,7 @@ mod import_export_tests {
     /// A request's auth type and the settings that type sends.
     fn active_auth(r: &SavedRequest) -> (AuthType, Vec<&str>) {
         let settings = match r.auth_type {
-            AuthType::None => vec![],
+            AuthType::None | AuthType::OAuth2 => vec![],
             AuthType::Bearer => vec![r.bearer_token.as_str()],
             AuthType::Basic => vec![r.basic_user.as_str(), r.basic_pass.as_str()],
             AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],

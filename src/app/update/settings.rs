@@ -10,8 +10,19 @@ const MAX_ZOOM: f64 = 2.0;
 
 pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
     match msg {
-        SettingsMsg::PageSelected(page) => state.settings_page = Some(page),
-        SettingsMsg::Closed => state.settings_page = None,
+        SettingsMsg::PageSelected(page) => {
+            state.settings_page = Some(page);
+            if page == crate::ui::settings::Page::OAuth {
+                super::oauth::enter(state);
+            } else {
+                state.oauth.secret = Default::default();
+            }
+        }
+        SettingsMsg::Closed => {
+            state.settings_page = None;
+            state.oauth.secret = Default::default();
+        }
+        SettingsMsg::OAuth(msg) => return super::oauth::handle(state, msg),
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);

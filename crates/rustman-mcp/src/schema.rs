@@ -52,6 +52,8 @@ pub struct DraftInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest_pass: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_value: Option<String>,
@@ -184,6 +186,8 @@ pub struct SendRawRequestInput {
     pub digest_user: String,
     #[serde(default)]
     pub digest_pass: String,
+    #[serde(default)]
+    pub oauth_profile_id: String,
     #[serde(default)]
     pub api_key_name: String,
     #[serde(default)]

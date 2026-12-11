@@ -3,7 +3,7 @@
 use rustman_core::domain::collection::SavedRequest;
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::history::HistoryEntry;
-use rustman_core::domain::model::Request;
+use rustman_core::domain::model::{Auth, Request};
 use rustman_core::domain::response::HttpResponse;
 use rustman_core::run::{Runner, SendOptions as TransportOptions};
 use rustman_core::script::{prepare, run_tests};
@@ -79,6 +79,7 @@ impl Service {
         saved.basic_pass = raw.basic_pass;
         saved.digest_user = raw.digest_user;
         saved.digest_pass = raw.digest_pass;
+        saved.oauth_profile_id = raw.oauth_profile_id;
         saved.api_key_name = raw.api_key_name;
         saved.api_key_value = raw.api_key_value;
         saved.api_key_location = raw.api_key_location;
@@ -133,7 +134,7 @@ impl Service {
 
         let (variables, variable_issues) =
             variables_for_send(self, &model, env.as_ref(), &options, &settings.globals);
-        let resolved = model.resolve(Some(&variables));
+        let mut resolved = model.resolve(Some(&variables));
         let url = resolved.full_url();
         let response = match check_url(&settings.network, &url, true).await {
             Err(error) => HttpResponse {
@@ -141,6 +142,10 @@ impl Service {
                 ..HttpResponse::default()
             },
             Ok(_) => {
+                if let Auth::OAuth2 { profile_id } = &resolved.auth {
+                    let token = self.oauth_bearer(profile_id, &url, &cancel).await?;
+                    resolved.auth = Auth::Bearer { token };
+                }
                 let timeout = settings.clamped_timeout(options.timeout);
                 let body_limit = settings.clamped_body_limit(options.body_limit);
                 let runner = Runner::new(

@@ -13,7 +13,10 @@ pub(crate) fn auth_header(
     let name = HeaderName::from_bytes(name.as_bytes())
         .map_err(|_| SendError::ApiKeyHeader(name.to_owned()))?;
     match HeaderValue::try_from(value) {
-        Ok(value) => Ok(Some((name, value))),
+        Ok(mut value) => {
+            value.set_sensitive(true);
+            Ok(Some((name, value)))
+        }
         Err(_) => Err(SendError::HeaderValue(name.as_str().to_owned())),
     }
 }

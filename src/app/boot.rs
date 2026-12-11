@@ -260,6 +260,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         palette_selected: 0,
         palette_results: Default::default(),
         settings_page: None,
+        oauth: Default::default(),
         creator_taps: 0,
         creator_unlocked: false,
         export_dialog_collection: None,

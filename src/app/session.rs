@@ -82,6 +82,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         mcp_allow_private: state.mcp_allow_private,
         mcp_allow_public: state.mcp_allow_public,
         mcp_denied_hosts: denied_hosts(&state.mcp_denied_hosts_text),
+        oauth_profiles: state.oauth.profiles.clone(),
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
@@ -147,6 +148,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state
         .client_certificates
         .clone_from(&sess.client_certificates);
+    state.oauth.profiles.clone_from(&sess.oauth_profiles);
     state.mcp_enabled = sess.mcp_enabled;
     state.mcp_permission_mode = if matches!(
         sess.mcp_permission_mode.as_str(),

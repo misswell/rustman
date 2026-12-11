@@ -153,6 +153,7 @@ pub struct RequestTabState {
     /// tab, and stale ids are harmless (looked up per render).
     pub form_viewers: std::collections::HashMap<String, FormValueEditor>,
     pub auth_type: AuthType,
+    pub oauth_profile_id: String,
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
@@ -289,6 +290,7 @@ pub struct EditSnapshot {
     params: Vec<KeyValue>,
     headers: Vec<KeyValue>,
     auth_type: AuthType,
+    oauth_profile_id: String,
     bearer_token: String,
     basic_user: String,
     basic_pass: String,
@@ -326,6 +328,7 @@ impl EditSnapshot {
         let rows = |rows: &[KeyValue]| rows.iter().map(|r| r.key.len() + r.value.len()).sum::<usize>();
         let fields = [
             &self.url,
+            &self.oauth_profile_id,
             &self.bearer_token,
             &self.basic_user,
             &self.basic_pass,
@@ -381,7 +384,7 @@ impl RequestTabState {
     /// table; the JWT scheme's per-request token is shown as a placeholder.
     pub fn auth_header_row(&self) -> Option<(String, String)> {
         Some(match self.auth_type {
-            AuthType::None | AuthType::Digest => return None,
+            AuthType::None | AuthType::Digest | AuthType::OAuth2 => return None,
             AuthType::Bearer => ("Authorization".to_owned(), format!("Bearer {}", self.bearer_token)),
             AuthType::Basic => {
                 let encoded = base64::engine::general_purpose::STANDARD
@@ -499,6 +502,7 @@ impl RequestTabState {
             force_multipart: self.force_multipart,
             auth: AuthSettings {
                 active: self.auth_type.clone().into(),
+                oauth_profile_id: self.oauth_profile_id.clone(),
                 basic: BasicAuth {
                     user: self.basic_user.clone(),
                     pass: self.basic_pass.clone(),
@@ -597,6 +601,7 @@ impl RequestTabState {
             force_multipart: false,
             form_viewers: std::collections::HashMap::new(),
             auth_type: AuthType::None,
+            oauth_profile_id: String::new(),
             bearer_token: String::new(),
             basic_user: String::new(),
             basic_pass: String::new(),
@@ -670,6 +675,7 @@ impl RequestTabState {
             params: self.params.clone(),
             headers: self.headers.clone(),
             auth_type: self.auth_type.clone(),
+            oauth_profile_id: self.oauth_profile_id.clone(),
             bearer_token: self.bearer_token.clone(),
             basic_user: self.basic_user.clone(),
             basic_pass: self.basic_pass.clone(),
@@ -714,6 +720,7 @@ impl RequestTabState {
             params: replace(&mut self.params, s.params),
             headers: replace(&mut self.headers, s.headers),
             auth_type: replace(&mut self.auth_type, s.auth_type),
+            oauth_profile_id: replace(&mut self.oauth_profile_id, s.oauth_profile_id),
             bearer_token: replace(&mut self.bearer_token, s.bearer_token),
             basic_user: replace(&mut self.basic_user, s.basic_user),
             basic_pass: replace(&mut self.basic_pass, s.basic_pass),
@@ -1018,6 +1025,7 @@ impl RequestTabState {
             form_fields: req.form_data_fields.clone(),
             force_multipart: req.force_multipart,
             auth_type: req.auth_type.clone(),
+            oauth_profile_id: req.oauth_profile_id.clone(),
             bearer_token: req.bearer_token.clone(),
             basic_user: req.basic_user.clone(),
             basic_pass: req.basic_pass.clone(),
@@ -1096,6 +1104,7 @@ impl RequestTabState {
             form_fields: snap.form_fields,
             force_multipart: snap.force_multipart,
             auth_type: snap.auth_type,
+            oauth_profile_id: snap.oauth_profile_id,
             bearer_token: snap.bearer_token,
             basic_user: snap.basic_user,
             basic_pass: snap.basic_pass,
@@ -1618,6 +1627,8 @@ pub struct TabSnapshot {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub force_multipart: bool,
     pub auth_type: AuthType,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_profile_id: String,
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
@@ -1669,6 +1680,7 @@ impl From<&RequestTabState> for TabSnapshot {
             form_fields: t.form_fields.clone(),
             force_multipart: t.force_multipart,
             auth_type: t.auth_type.clone(),
+            oauth_profile_id: t.oauth_profile_id.clone(),
             bearer_token: t.bearer_token.clone(),
             basic_user: t.basic_user.clone(),
             basic_pass: t.basic_pass.clone(),

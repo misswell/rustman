@@ -6,6 +6,7 @@ mod general;
 mod git;
 mod mcp;
 pub mod network;
+pub(crate) mod oauth;
 mod shortcuts;
 
 use iced::widget::{Space, Text, column, container, row, text, toggler};
@@ -33,6 +34,7 @@ pub enum Page {
     General,
     Appearance,
     Network,
+    OAuth,
     Mcp,
     Git,
     Shortcuts,
@@ -40,10 +42,11 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 8] = [
         Page::General,
         Page::Appearance,
         Page::Network,
+        Page::OAuth,
         Page::Mcp,
         Page::Git,
         Page::Shortcuts,
@@ -55,6 +58,7 @@ impl Page {
             Page::General => t.tr("General", "通用"),
             Page::Appearance => t.tr("Appearance", "外观"),
             Page::Network => t.tr("Network & TLS", "网络与 TLS"),
+            Page::OAuth => t.tr("OAuth 2.0", "OAuth 2.0"),
             Page::Mcp => t.tr("MCP", "MCP"),
             Page::Git => t.tr("Git", "Git"),
             Page::Shortcuts => t.tr("Shortcuts", "快捷键"),
@@ -67,6 +71,7 @@ impl Page {
             Page::General => icons::settings(),
             Page::Appearance => icons::palette(),
             Page::Network => icons::network(),
+            Page::OAuth => icons::lock(),
             Page::Mcp => icons::settings(),
             Page::Git => icons::git_branch(),
             Page::Shortcuts => icons::keyboard(),
@@ -185,6 +190,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         Page::General => general::view(state, t),
         Page::Appearance => appearance::view(state, t),
         Page::Network => network::view(state, t),
+        Page::OAuth => oauth::view(state, t),
         Page::Mcp => mcp::view(state, t),
         Page::Git => git::view(state, t),
         Page::Shortcuts => shortcuts::view(t),

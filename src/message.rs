@@ -218,6 +218,7 @@ pub enum RequestMsg {
     OversizedUrlRejected(usize),
     // Auth
     AuthTypeChanged(String),
+    OAuthProfileChanged(String),
     BearerTokenChanged(String),
     BasicUserChanged(String),
     BasicPassChanged(String),
@@ -804,6 +805,7 @@ pub enum SettingsMsg {
     ClientCertificateSave,
     ClientCertificateRemove(usize),
     ClientCertificateCancel,
+    OAuth(crate::state::oauth::OAuthMsg),
     /// Offer the local MCP endpoint to AI clients.
     McpEnabledToggled(bool),
     /// One of "read_only", "read_write", "full_access".

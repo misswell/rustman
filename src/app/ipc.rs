@@ -304,6 +304,7 @@ pub(crate) fn sync_service_settings(state: &crate::app::AppState) {
     settings
         .client_certificates
         .clone_from(&state.client_certificates);
+    settings.oauth_profiles.clone_from(&state.oauth.profiles);
     if let Ok(permission) = state.mcp_permission_mode.parse() {
         settings.permission = permission;
     }

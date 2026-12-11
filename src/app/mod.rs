@@ -154,6 +154,7 @@ pub struct AppState {
     pub palette_results: crate::ui::command_palette::Results,
     /// The open Settings page; `None` when Settings is closed.
     pub settings_page: Option<crate::ui::settings::Page>,
+    pub(crate) oauth: crate::state::oauth::OAuthSettings,
     /// Footer taps toward the creator easter egg (resets on unlock).
     pub creator_taps: u8,
     /// Triple-tapped footer: show the hidden creator card.
@@ -270,6 +271,10 @@ pub(crate) fn scratch_state(data_dir: PathBuf) -> AppState {
 }
 
 impl AppState {
+    pub(crate) fn oauth_profiles_writable(&self) -> bool {
+        self.store.as_ref().is_some_and(store::Store::writable)
+    }
+
     /// Replaces the workspace shown by the tree and environment picker with
     /// one re-read after MCP changed it. Open tabs are left alone.
     pub(crate) fn replace_workspace(&mut self, workspace: rustman_core::store::Workspace) {

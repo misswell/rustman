@@ -116,6 +116,7 @@ pub enum AuthKind {
     None,
     Basic,
     Digest,
+    OAuth2,
     Bearer,
     ApiKey,
     Cookie,
@@ -128,6 +129,7 @@ pub struct AuthSettings {
     pub active: AuthKind,
     pub basic: BasicAuth,
     pub digest: BasicAuth,
+    pub oauth_profile_id: String,
     pub bearer: BearerAuth,
     pub api_key: ApiKeyAuth,
     pub cookie: CookieAuth,
@@ -180,6 +182,9 @@ pub enum Auth<S> {
         user: S,
         pass: S,
     },
+    OAuth2 {
+        profile_id: S,
+    },
     Bearer {
         token: S,
     },
@@ -210,6 +215,9 @@ impl<S> Auth<S> {
             Self::Digest { user, pass } => Auth::Digest {
                 user: f(user),
                 pass: f(pass),
+            },
+            Self::OAuth2 { profile_id } => Auth::OAuth2 {
+                profile_id: f(profile_id),
             },
             Self::Bearer { token } => Auth::Bearer { token: f(token) },
             Self::ApiKey {
@@ -271,6 +279,7 @@ impl AuthSettings {
                 pass: &self.basic.pass,
                 digest_user: &self.digest.user,
                 digest_pass: &self.digest.pass,
+                oauth_profile_id: &self.oauth_profile_id,
                 token: &self.bearer.token,
                 key_name: &self.api_key.name,
                 key_value: &self.api_key.value,
@@ -290,6 +299,8 @@ struct AuthFields<'a> {
     pass: &'a str,
     digest_user: &'a str,
     digest_pass: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    oauth_profile_id: &'a str,
     token: &'a str,
     key_name: &'a str,
     key_value: &'a str,
@@ -309,6 +320,9 @@ fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
         AuthKind::Digest => Auth::Digest {
             user: f.digest_user,
             pass: f.digest_pass,
+        },
+        AuthKind::OAuth2 => Auth::OAuth2 {
+            profile_id: f.oauth_profile_id,
         },
         AuthKind::Bearer => Auth::Bearer { token: f.token },
         AuthKind::ApiKey => Auth::ApiKey {
@@ -334,6 +348,7 @@ impl SavedRequest {
                 pass: &self.basic_pass,
                 digest_user: &self.digest_user,
                 digest_pass: &self.digest_pass,
+                oauth_profile_id: &self.oauth_profile_id,
                 token: &self.bearer_token,
                 key_name: &self.api_key_name,
                 key_value: &self.api_key_value,
@@ -362,6 +377,7 @@ impl Default for AuthSettings {
             active: AuthKind::None,
             basic: BasicAuth::default(),
             digest: BasicAuth::default(),
+            oauth_profile_id: String::new(),
             bearer: BearerAuth::default(),
             api_key: ApiKeyAuth {
                 name: String::new(),
@@ -406,6 +422,7 @@ impl From<AuthType> for AuthKind {
             AuthType::None => Self::None,
             AuthType::Basic => Self::Basic,
             AuthType::Digest => Self::Digest,
+            AuthType::OAuth2 => Self::OAuth2,
             AuthType::Bearer => Self::Bearer,
             AuthType::ApiKey => Self::ApiKey,
             AuthType::Cookie => Self::Cookie,
@@ -420,6 +437,7 @@ impl From<AuthKind> for AuthType {
             AuthKind::None => Self::None,
             AuthKind::Basic => Self::Basic,
             AuthKind::Digest => Self::Digest,
+            AuthKind::OAuth2 => Self::OAuth2,
             AuthKind::Bearer => Self::Bearer,
             AuthKind::ApiKey => Self::ApiKey,
             AuthKind::Cookie => Self::Cookie,
@@ -457,6 +475,7 @@ impl From<SavedRequest> for Request {
                     user: r.digest_user,
                     pass: r.digest_pass,
                 },
+                oauth_profile_id: r.oauth_profile_id,
                 bearer: BearerAuth {
                     token: r.bearer_token,
                 },
@@ -489,6 +508,7 @@ impl From<Request> for SavedRequest {
             active,
             basic,
             digest,
+            oauth_profile_id,
             bearer,
             api_key,
             cookie,
@@ -513,6 +533,7 @@ impl From<Request> for SavedRequest {
             basic_pass: basic.pass,
             digest_user: digest.user,
             digest_pass: digest.pass,
+            oauth_profile_id,
             api_key_name: api_key.name,
             api_key_value: api_key.value,
             api_key_location: api_key.location,
@@ -555,6 +576,8 @@ struct SavedRequestRef<'a> {
     digest_user: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     digest_pass: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    oauth_profile_id: &'a str,
     api_key_name: &'a str,
     api_key_value: &'a str,
     api_key_location: &'a ApiKeyLocation,
@@ -594,6 +617,7 @@ impl Serialize for Request {
             basic_pass: &auth.basic.pass,
             digest_user: &auth.digest.user,
             digest_pass: &auth.digest.pass,
+            oauth_profile_id: &auth.oauth_profile_id,
             api_key_name: &auth.api_key.name,
             api_key_value: &auth.api_key.value,
             api_key_location: &auth.api_key.location,
@@ -687,6 +711,7 @@ mod tests {
                 user: "digest-user".into(),
                 pass: "digest-pass".into(),
             },
+            oauth_profile_id: "oauth-profile".into(),
             bearer: BearerAuth { token: "t".into() },
             api_key: ApiKeyAuth {
                 name: "k".into(),
@@ -720,6 +745,12 @@ mod tests {
                 Auth::Digest {
                     user: "digest-user",
                     pass: "digest-pass",
+                },
+            ),
+            (
+                AuthKind::OAuth2,
+                Auth::OAuth2 {
+                    profile_id: "oauth-profile",
                 },
             ),
             (AuthKind::Bearer, Auth::Bearer { token: "t" }),

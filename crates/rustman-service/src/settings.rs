@@ -9,6 +9,7 @@ use rustman_core::variables::Variables;
 use rustman_http::{ClientCertificate, TlsOptions};
 
 use crate::error::ServiceError;
+use crate::oauth_profiles::OAuthProfile;
 
 /// The largest body any caller may keep, matching `SendOptions::default`.
 pub const HARD_BODY_LIMIT: usize = 10_000_000;
@@ -91,6 +92,7 @@ pub struct ServiceSettings {
     pub network: NetworkPolicy,
     /// Values shared by every entry point below environment scope.
     pub globals: Variables,
+    pub oauth_profiles: Vec<OAuthProfile>,
 }
 
 impl Default for ServiceSettings {
@@ -105,6 +107,7 @@ impl Default for ServiceSettings {
             permission: PermissionMode::default(),
             network: NetworkPolicy::default(),
             globals: Variables::default(),
+            oauth_profiles: Vec::new(),
         }
     }
 }
@@ -166,6 +169,8 @@ pub(crate) struct StoredSession {
     pub mcp_denied_hosts: Vec<String>,
     #[serde(default)]
     pub global_variables_text: String,
+    #[serde(default)]
+    pub oauth_profiles: Vec<OAuthProfile>,
 }
 
 fn default_timeout_ms() -> u64 {
@@ -203,6 +208,7 @@ impl StoredSession {
                 denied_hosts: self.mcp_denied_hosts.clone(),
             },
             globals: Variables::parse_lines(&self.global_variables_text).0,
+            oauth_profiles: self.oauth_profiles.clone(),
             ..ServiceSettings::default()
         }
     }

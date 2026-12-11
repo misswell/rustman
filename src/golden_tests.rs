@@ -319,8 +319,8 @@ fn saved_request_variants_golden_reads_back() {
     let reqs: Vec<SavedRequest> = decode(name);
     let methods: Vec<&HttpMethod> = reqs.iter().map(|r| &r.method).collect();
     assert_eq!(methods, HttpMethod::all().iter().collect::<Vec<_>>());
-    // This fixture covers the auth kinds supported before Digest was added.
-    for auth in every_auth_type().into_iter().filter(|auth| *auth != AuthType::Digest) {
+    // This fixture predates Digest and OAuth 2.0.
+    for auth in every_auth_type().into_iter().filter(|auth| !matches!(auth, AuthType::Digest | AuthType::OAuth2)) {
         assert!(reqs.iter().any(|r| r.auth_type == auth), "{auth:?} missing");
     }
     for body in every_body_type() {

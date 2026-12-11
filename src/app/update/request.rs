@@ -633,6 +633,12 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     tab.modified = true;
                 }
         }
+        RequestMsg::OAuthProfileChanged(id) => {
+            if tab.auth_type == crate::domain::request::AuthType::OAuth2 && tab.oauth_profile_id != id {
+                tab.oauth_profile_id = id;
+                tab.modified = true;
+            }
+        }
         RequestMsg::CookieStringChanged(v) => {
             tab.cookie_string = v;
             tab.modified = true;
@@ -1144,6 +1150,10 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::JwtSecretChanged(v) => field(&tab.jwt_secret, v, K::JwtSecret),
         M::JwtSubjectChanged(v) => field(&tab.jwt_subject, v, K::JwtSubject),
         M::JwtAlgoChanged(v) => picked(tab.jwt_algo != *v, Keeps::Fields),
+        M::OAuthProfileChanged(id) => picked(
+            tab.auth_type == AuthType::OAuth2 && tab.oauth_profile_id != *id,
+            Keeps::Fields,
+        ),
         M::AuthTypeChanged(v) => picked(v.parse::<AuthType>().is_ok_and(|a| a != tab.auth_type), Keeps::Fields),
         M::ApiKeyLocationChanged(v) => {
             picked(v.parse::<ApiKeyLocation>().is_ok_and(|l| l != tab.api_key_location), Keeps::Fields)

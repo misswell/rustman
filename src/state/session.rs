@@ -114,6 +114,9 @@ pub struct AppSession {
     /// Host names or IPs MCP may never contact, one per entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_denied_hosts: Vec<String>,
+    /// Local OAuth configuration. Credentials are managed separately by the service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oauth_profiles: Vec<rustman_service::OAuthProfile>,
 }
 
 #[derive(Default)]
