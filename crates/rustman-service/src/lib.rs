@@ -7,6 +7,7 @@
 mod diagnostics;
 mod error;
 mod imports;
+pub mod oauth;
 mod policy;
 mod redact;
 pub mod rpc;

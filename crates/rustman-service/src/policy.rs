@@ -191,7 +191,7 @@ pub(crate) fn redirect_guard(policy: NetworkPolicy) -> UrlGuard {
     })
 }
 
-fn check_host(policy: &NetworkPolicy, host: &str) -> Result<(), ServiceError> {
+pub(crate) fn check_host(policy: &NetworkPolicy, host: &str) -> Result<(), ServiceError> {
     let host = host.trim_matches(['[', ']']);
     let lowered = host.to_ascii_lowercase();
     if is_metadata_host(&lowered) {
@@ -212,7 +212,7 @@ fn check_host(policy: &NetworkPolicy, host: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-fn check_ip(policy: &NetworkPolicy, ip: IpAddr) -> Result<(), ServiceError> {
+pub(crate) fn check_ip(policy: &NetworkPolicy, ip: IpAddr) -> Result<(), ServiceError> {
     if is_metadata_ip(ip) {
         return Err(ServiceError::Blocked(format!(
             "{ip} is a cloud metadata service"

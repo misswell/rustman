@@ -14,15 +14,21 @@ rustman-http.workspace = true
 rustman-script.workspace = true
 rustman-store.workspace = true
 
+base64.workspace = true
+getrandom = "0.4"
+httparse = "1"
 log.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
+sha2.workspace = true
+subtle = "2"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util.workspace = true
+url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
