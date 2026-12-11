@@ -5,7 +5,7 @@ use iced::{
 
 use crate::{
     domain::request::AuthType,
-    message::{Message, RequestMsg, SettingsMsg},
+    message::{AwsSigV4Field, Message, RequestMsg, SettingsMsg},
     state::oauth::OAuthMsg,
     state::tabs::RequestTabState,
     ui::{
@@ -60,6 +60,10 @@ const AUTH_TYPES: &[Choice] = &[
     Choice {
         id: "oauth2",
         label: "OAuth 2.0",
+    },
+    Choice {
+        id: "aws-sigv4",
+        label: "AWS Signature V4",
     },
     Choice {
         id: "jwt-user",
@@ -269,12 +273,73 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
         .into(),
 
         AuthType::OAuth2 => oauth_fields(tab, profiles),
+        AuthType::AwsSigV4 => aws_sigv4_fields(tab),
         AuthType::None => no_auth(),
     };
 
     let col = column![type_picker, fields].spacing(10);
 
     container(col).padding([12, 14]).width(Length::Fill).into()
+}
+
+fn aws_sigv4_fields(tab: &RequestTabState) -> Element<'_, Message> {
+    use AwsSigV4Field::{AccessKey, Region, SecretKey, Service, SessionToken};
+
+    let t = Palette::tokens();
+    let config = &tab.aws_sigv4;
+    let labels = [
+        (
+            AccessKey,
+            t.tr("Access key", "访问密钥 ID"),
+            "AKIA…",
+            &config.access_key,
+            true,
+        ),
+        (
+            SecretKey,
+            t.tr("Secret key", "访问密钥"),
+            "",
+            &config.secret_key,
+            true,
+        ),
+        (
+            SessionToken,
+            t.tr("Session token", "会话令牌"),
+            t.tr("Optional", "可选"),
+            &config.session_token,
+            true,
+        ),
+        (
+            Region,
+            t.tr("Region", "区域"),
+            "us-east-1",
+            &config.region,
+            false,
+        ),
+        (
+            Service,
+            t.tr("Service", "服务"),
+            "execute-api",
+            &config.service,
+            false,
+        ),
+    ];
+    let inputs = labels
+        .into_iter()
+        .map(|(field, label, placeholder, value, secure)| {
+            labeled_input_secure(label, placeholder, value, secure, move |value| {
+                let mut changed = config.clone();
+                *match field {
+                    AccessKey => &mut changed.access_key,
+                    SecretKey => &mut changed.secret_key,
+                    SessionToken => &mut changed.session_token,
+                    Region => &mut changed.region,
+                    Service => &mut changed.service,
+                } = value;
+                Message::Request(RequestMsg::AwsSigV4Changed(field, changed))
+            })
+        });
+    iced::widget::Column::with_children(inputs).spacing(6).into()
 }
 
 fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'static, Message> {

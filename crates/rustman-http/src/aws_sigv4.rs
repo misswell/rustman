@@ -296,10 +296,11 @@ fn hmac(key: &[u8], text: &str) -> [u8; 32] {
 mod tests {
     use super::*;
     use reqwest::{Body, Method};
-    use time::{Date, Month, Time};
+    use time::{Date, Month};
 
     const EMPTY_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const DOC_SECRET: &str = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+    const S3_DOC_SECRET: &str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
 
     fn at(year: i32, month: Month, day: u8, hour: u8, minute: u8, second: u8) -> OffsetDateTime {
         Date::from_calendar_date(year, month, day)
@@ -321,13 +322,13 @@ mod tests {
         request
     }
 
-    fn config(access_key: &str, secret_key: &str, service: &str) -> AwsSigV4<&str> {
+    fn config(access_key: &str, secret_key: &str, service: &str) -> AwsSigV4 {
         AwsSigV4 {
-            access_key,
-            secret_key,
-            session_token: "",
-            region: "us-east-1",
-            service,
+            access_key: access_key.to_owned(),
+            secret_key: secret_key.to_owned(),
+            session_token: String::new(),
+            region: "us-east-1".to_owned(),
+            service: service.to_owned(),
         }
     }
 
@@ -360,7 +361,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                request.headers()[AUTHORIZATION],
+                request.headers()[AUTHORIZATION].to_str().unwrap(),
                 format!(
                     "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature={signature}"
                 )
@@ -371,7 +372,7 @@ mod tests {
     #[test]
     fn aws_sigv4_s3_document_vectors_match_published_examples() {
         let s3_at = at(2013, Month::May, 24, 0, 0, 0);
-        let config = config("AKIAIOSFODNN7EXAMPLE", DOC_SECRET, "s3");
+        let config = config("AKIAIOSFODNN7EXAMPLE", S3_DOC_SECRET, "s3");
         let cases: [(&str, Method, &str, &[(&str, &str)], Option<&str>, &str); 4] = [
             (
                 "s3 GET object",
@@ -416,7 +417,11 @@ mod tests {
         for (name, method, url, headers, body, expected) in cases {
             let mut request = request(method, url, headers, body);
             sign(&mut request, &config, s3_at).unwrap();
-            assert_eq!(request.headers()[AUTHORIZATION], expected, "{name}");
+            assert_eq!(
+                request.headers()[AUTHORIZATION].to_str().unwrap(),
+                expected,
+                "{name}"
+            );
         }
     }
 }

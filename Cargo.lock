@@ -5470,6 +5470,7 @@ dependencies = [
  "base64 0.23.0",
  "futures-util",
  "hex",
+ "hmac 0.13.0",
  "http",
  "log",
  "md-5",

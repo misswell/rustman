@@ -95,7 +95,7 @@ async fn aws_sigv4_saved_and_raw_sends_share_signing_and_private_outputs() {
             "collection_id": collection.id,
             "name": "signed",
             "url": saved_url,
-            "auth_type": "aws-sig-v4",
+            "auth_type": "aws-sigv4",
             "aws_sigv4": credentials,
         }),
     )
@@ -111,10 +111,10 @@ async fn aws_sigv4_saved_and_raw_sends_share_signing_and_private_outputs() {
         json!({
             "url": raw_url,
             "method": "GET",
-            "auth_type": "aws-sig-v4",
+            "auth_type": "aws-sigv4",
             "aws_sigv4": {
-                "access_key": "raw-access",
-                "secret_key": "raw-secret",
+                "access_key": "rawaccessid",
+                "secret_key": "rawsecret",
                 "session_token": "raw-token",
                 "region": "eu-west-1",
                 "service": "s3",
@@ -144,8 +144,8 @@ async fn aws_sigv4_saved_and_raw_sends_share_signing_and_private_outputs() {
             "AKIDEXAMPLE",
             "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
             "session-token",
-            "raw-access",
-            "raw-secret",
+            "rawaccessid",
+            "rawsecret",
             "raw-token",
         ] {
             assert!(

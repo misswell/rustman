@@ -618,6 +618,10 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.digest_pass = v;
             tab.modified = true;
         }
+        RequestMsg::AwsSigV4Changed(_, config) => {
+            tab.aws_sigv4 = config;
+            tab.modified = true;
+        }
         RequestMsg::ApiKeyNameChanged(v) => {
             tab.api_key_name = v;
             tab.modified = true;
@@ -1150,6 +1154,13 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::JwtSecretChanged(v) => field(&tab.jwt_secret, v, K::JwtSecret),
         M::JwtSubjectChanged(v) => field(&tab.jwt_subject, v, K::JwtSubject),
         M::JwtAlgoChanged(v) => picked(tab.jwt_algo != *v, Keeps::Fields),
+        M::AwsSigV4Changed(field, config) => {
+            if tab.aws_sigv4 == *config {
+                Skip
+            } else {
+                Coalesce(K::AwsSigV4(*field), Keeps::Fields)
+            }
+        }
         M::OAuthProfileChanged(id) => picked(
             tab.auth_type == AuthType::OAuth2 && tab.oauth_profile_id != *id,
             Keeps::Fields,

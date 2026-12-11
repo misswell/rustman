@@ -2199,11 +2199,11 @@ mod import_export_tests {
             AuthType::Basic => vec![r.basic_user.as_str(), r.basic_pass.as_str()],
             AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],
             AuthType::AwsSigV4 => vec![
-                &r.aws_sigv4.access_key,
-                &r.aws_sigv4.secret_key,
-                &r.aws_sigv4.session_token,
-                &r.aws_sigv4.region,
-                &r.aws_sigv4.service,
+                r.aws_sigv4.access_key.as_str(),
+                r.aws_sigv4.secret_key.as_str(),
+                r.aws_sigv4.session_token.as_str(),
+                r.aws_sigv4.region.as_str(),
+                r.aws_sigv4.service.as_str(),
             ],
             AuthType::ApiKey => vec![
                 r.api_key_name.as_str(),

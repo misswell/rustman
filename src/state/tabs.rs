@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use crate::consts::{BODY_PASTE_LIMIT, VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
 use crate::domain::{
     collection::{PostmanRequestMetadata, SavedRequest},
-    request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue},
+    request::{ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, HttpMethod, KeyValue},
     response::HttpResponse,
 };
 use crate::jobs::{JobKind, JobManager};
@@ -154,6 +154,7 @@ pub struct RequestTabState {
     pub form_viewers: std::collections::HashMap<String, FormValueEditor>,
     pub auth_type: AuthType,
     pub oauth_profile_id: String,
+    pub aws_sigv4: AwsSigV4,
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
@@ -256,6 +257,7 @@ pub enum EditKind {
     BasicPass,
     DigestUser,
     DigestPass,
+    AwsSigV4(crate::message::AwsSigV4Field),
     ApiKeyName,
     ApiKeyValue,
     Cookie,
@@ -291,6 +293,7 @@ pub struct EditSnapshot {
     headers: Vec<KeyValue>,
     auth_type: AuthType,
     oauth_profile_id: String,
+    aws_sigv4: AwsSigV4,
     bearer_token: String,
     basic_user: String,
     basic_pass: String,
@@ -329,6 +332,11 @@ impl EditSnapshot {
         let fields = [
             &self.url,
             &self.oauth_profile_id,
+            &self.aws_sigv4.access_key,
+            &self.aws_sigv4.secret_key,
+            &self.aws_sigv4.session_token,
+            &self.aws_sigv4.region,
+            &self.aws_sigv4.service,
             &self.bearer_token,
             &self.basic_user,
             &self.basic_pass,
@@ -384,7 +392,7 @@ impl RequestTabState {
     /// table; the JWT scheme's per-request token is shown as a placeholder.
     pub fn auth_header_row(&self) -> Option<(String, String)> {
         Some(match self.auth_type {
-            AuthType::None | AuthType::Digest | AuthType::OAuth2 => return None,
+            AuthType::None | AuthType::Digest | AuthType::OAuth2 | AuthType::AwsSigV4 => return None,
             AuthType::Bearer => ("Authorization".to_owned(), format!("Bearer {}", self.bearer_token)),
             AuthType::Basic => {
                 let encoded = base64::engine::general_purpose::STANDARD
@@ -503,6 +511,7 @@ impl RequestTabState {
             auth: AuthSettings {
                 active: self.auth_type.clone().into(),
                 oauth_profile_id: self.oauth_profile_id.clone(),
+                aws_sigv4: self.aws_sigv4.clone(),
                 basic: BasicAuth {
                     user: self.basic_user.clone(),
                     pass: self.basic_pass.clone(),
@@ -602,6 +611,7 @@ impl RequestTabState {
             form_viewers: std::collections::HashMap::new(),
             auth_type: AuthType::None,
             oauth_profile_id: String::new(),
+            aws_sigv4: AwsSigV4::default(),
             bearer_token: String::new(),
             basic_user: String::new(),
             basic_pass: String::new(),
@@ -676,6 +686,7 @@ impl RequestTabState {
             headers: self.headers.clone(),
             auth_type: self.auth_type.clone(),
             oauth_profile_id: self.oauth_profile_id.clone(),
+            aws_sigv4: self.aws_sigv4.clone(),
             bearer_token: self.bearer_token.clone(),
             basic_user: self.basic_user.clone(),
             basic_pass: self.basic_pass.clone(),
@@ -721,6 +732,7 @@ impl RequestTabState {
             headers: replace(&mut self.headers, s.headers),
             auth_type: replace(&mut self.auth_type, s.auth_type),
             oauth_profile_id: replace(&mut self.oauth_profile_id, s.oauth_profile_id),
+            aws_sigv4: replace(&mut self.aws_sigv4, s.aws_sigv4),
             bearer_token: replace(&mut self.bearer_token, s.bearer_token),
             basic_user: replace(&mut self.basic_user, s.basic_user),
             basic_pass: replace(&mut self.basic_pass, s.basic_pass),
@@ -1026,6 +1038,7 @@ impl RequestTabState {
             force_multipart: req.force_multipart,
             auth_type: req.auth_type.clone(),
             oauth_profile_id: req.oauth_profile_id.clone(),
+            aws_sigv4: req.aws_sigv4.clone(),
             bearer_token: req.bearer_token.clone(),
             basic_user: req.basic_user.clone(),
             basic_pass: req.basic_pass.clone(),
@@ -1105,6 +1118,7 @@ impl RequestTabState {
             force_multipart: snap.force_multipart,
             auth_type: snap.auth_type,
             oauth_profile_id: snap.oauth_profile_id,
+            aws_sigv4: snap.aws_sigv4,
             bearer_token: snap.bearer_token,
             basic_user: snap.basic_user,
             basic_pass: snap.basic_pass,
@@ -1629,6 +1643,8 @@ pub struct TabSnapshot {
     pub auth_type: AuthType,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_profile_id: String,
+    #[serde(default, skip_serializing_if = "AwsSigV4::is_empty")]
+    pub aws_sigv4: AwsSigV4,
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
@@ -1681,6 +1697,7 @@ impl From<&RequestTabState> for TabSnapshot {
             force_multipart: t.force_multipart,
             auth_type: t.auth_type.clone(),
             oauth_profile_id: t.oauth_profile_id.clone(),
+            aws_sigv4: t.aws_sigv4.clone(),
             bearer_token: t.bearer_token.clone(),
             basic_user: t.basic_user.clone(),
             basic_pass: t.basic_pass.clone(),
@@ -2078,6 +2095,62 @@ mod start_tests {
 #[cfg(test)]
 mod session_round_trip_tests {
     use super::*;
+
+    #[test]
+    fn aws_sigv4_credentials_survive_session_save_and_resolve() {
+        use crate::domain::environment::AppEnvironment;
+        use rustman_core::domain::model::Auth;
+
+        let mut tab = RequestTabState::new();
+        tab.auth_type = AuthType::AwsSigV4;
+        tab.aws_sigv4 = AwsSigV4 {
+            access_key: "{{access_key}}".into(),
+            secret_key: "{{secret_key}}".into(),
+            session_token: "{{session_token}}".into(),
+            region: "{{region}}".into(),
+            service: "{{service}}".into(),
+        };
+        assert!(tab.auth_header_row().is_none());
+
+        let saved = SavedRequest::from(tab.to_request());
+        let reopened = RequestTabState::from_saved(&saved);
+        assert_eq!(reopened.auth_type, AuthType::AwsSigV4);
+        assert_eq!(reopened.aws_sigv4, tab.aws_sigv4);
+
+        let encoded = serde_json::to_value(TabSnapshot::from(&reopened)).unwrap();
+        let snapshot = serde_json::from_value(encoded).unwrap();
+        let restored = RequestTabState::from_snapshot(snapshot);
+        assert_eq!(restored.aws_sigv4, tab.aws_sigv4);
+
+        let env = AppEnvironment {
+            id: "env".into(),
+            name: "env".into(),
+            variables: [
+                ("access_key".into(), "AKIDEXAMPLE".into()),
+                ("secret_key".into(), "secret".into()),
+                ("session_token".into(), "token".into()),
+                ("region".into(), "us-east-1".into()),
+                ("service".into(), "execute-api".into()),
+            ]
+            .into_iter()
+            .collect(),
+            secret_keys: Default::default(),
+            is_active: true,
+        };
+        let request = restored.to_request();
+        let resolved = request.resolve(Some(&env));
+        assert_eq!(
+            resolved.auth,
+            Auth::AwsSigV4(AwsSigV4 {
+                access_key: "AKIDEXAMPLE".into(),
+                secret_key: "secret".into(),
+                session_token: "token".into(),
+                region: "us-east-1".into(),
+                service: "execute-api".into(),
+            })
+        );
+        assert!(resolved.headers.get("authorization").is_none());
+    }
 
     #[test]
     fn digest_credentials_survive_saved_session_and_undo_without_preview() {
