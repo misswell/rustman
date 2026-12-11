@@ -321,9 +321,10 @@ fn pick_asset<'a>(
 }
 
 /// Whether version `a` is newer than `b`. Release order for one core
-/// version is: pre-releases (`-dev.7`, `-rc.1`), then the release itself,
-/// then date-stamped fork builds, newest day first —
-/// `0.4.1-dev.7 < 0.4.1 < 0.4.1-fork.20261209 < 0.4.1-fork.20261210`.
+/// version is: development previews, then betas, then release candidates,
+/// then the release itself, then date-stamped fork builds, newest day first —
+/// `0.4.1-dev.7 < 0.4.1-beta.1 < 0.4.1-beta.2 < 0.4.1-rc.1 < 0.4.1
+/// < 0.4.1-fork.20261209 < 0.4.1-fork.20261210`.
 ///
 /// The fork builds matter here: this channel cuts `v<version>-fork.<day>`
 /// tags, which share the core version of the upstream release they were
@@ -341,22 +342,41 @@ fn parse_version(v: &str) -> (u64, u64, u64, i64) {
 }
 
 /// Where a build sits among builds of the same core version: `0` is the
-/// release, `fork.<YYYYMMDD>[.<n>]` sorts after it by day, and every other
-/// suffix (`dev.7`, `rc.1`) sorts before it.
+/// release, `fork.<YYYYMMDD>[.<n>]` sorts after it by day, prerelease stages
+/// sort before it, and the numeric suffix orders `beta.1 < beta.2`.
 fn build_rank(suffix: &str) -> i64 {
-    let Some(rest) = suffix.strip_prefix("fork.") else {
-        return if suffix.is_empty() { 0 } else { -1 };
+    const STAGE_SCALE: i64 = 1_000_000_000;
+
+    if suffix.is_empty() {
+        return 0;
+    }
+    if let Some(rest) = suffix.strip_prefix("fork.") {
+        let mut parts = rest.split('.');
+        let day = parts
+            .next()
+            .and_then(|d| d.parse::<i64>().ok())
+            .unwrap_or(0);
+        let nth = parts
+            .next()
+            .and_then(|n| n.parse::<i64>().ok())
+            .unwrap_or(0);
+        return day.saturating_mul(1_000).saturating_add(nth);
+    }
+
+    let mut parts = suffix.split('.');
+    let stage = parts.next().unwrap_or_default();
+    let stage_rank: i64 = match stage {
+        "dev" => -5,
+        "alpha" => -4,
+        "beta" => -3,
+        "rc" => -2,
+        _ => -6,
     };
-    let mut parts = rest.split('.');
-    let day = parts
-        .next()
-        .and_then(|d| d.parse::<i64>().ok())
-        .unwrap_or(0);
     let nth = parts
         .next()
         .and_then(|n| n.parse::<i64>().ok())
         .unwrap_or(0);
-    day.saturating_mul(1_000).saturating_add(nth)
+    stage_rank.saturating_mul(STAGE_SCALE).saturating_add(nth)
 }
 
 #[cfg(test)]
@@ -372,7 +392,10 @@ mod tests {
         assert!(!version_gt("0.3.1", "0.3.2"));
         assert!(!version_gt("0.3.2-dev.5", "0.3.2"));
         assert!(version_gt("0.5.2-beta.1", "0.5.1-fork.20261210"));
-        assert!(version_gt("0.5.2", "0.5.2-beta.1"));
+        assert!(version_gt("0.5.2-beta.2", "0.5.2-beta.1"));
+        assert!(!version_gt("0.5.2-beta.1", "0.5.2-beta.2"));
+        assert!(version_gt("0.5.2-rc.1", "0.5.2-beta.2"));
+        assert!(version_gt("0.5.2", "0.5.2-rc.1"));
     }
 
     /// This channel's tags carry a `-fork.<day>` suffix on the core version
@@ -448,9 +471,10 @@ mod tests {
         let releases = vec![
             release("v0.5.1-fork.20261210", false),
             release("v0.5.2-beta.1", false),
+            release("v0.5.2-beta.2", false),
             release("v0.6.0", true),
         ];
-        assert_eq!(newest_release(releases).unwrap().tag_name, "v0.5.2-beta.1");
+        assert_eq!(newest_release(releases).unwrap().tag_name, "v0.5.2-beta.2");
         assert!(newest_release(Vec::new()).is_none());
         assert!(
             newest_release(vec![release("v0.6.0", true)]).is_none(),
