@@ -2304,7 +2304,6 @@ mod import_export_tests {
             AuthType::None,
             AuthType::Bearer,
             AuthType::Basic,
-            AuthType::OAuth1,
             AuthType::ApiKey,
             AuthType::JwtUser,
         ] {

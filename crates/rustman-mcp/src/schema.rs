@@ -87,7 +87,7 @@ pub struct DraftInput {
     pub test_script: Option<String>,
 }
 
-/// Used when auth_type is "aws-sigv4". Each field can contain variable references.
+/// Used when `auth_type` is "aws-sigv4". Each field can contain variable references.
 #[derive(Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct AwsSigV4Input {

@@ -1,5 +1,5 @@
-//! Header-based AWS SigV4 for fully buffered HTTP requests.
-//! https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html
+//! Header-based AWS `SigV4` for fully buffered HTTP requests.
+//! <https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html>
 
 use std::fmt::Write as _;
 
@@ -370,6 +370,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)]
     fn aws_sigv4_s3_document_vectors_match_published_examples() {
         let s3_at = at(2013, Month::May, 24, 0, 0, 0);
         let config = config("AKIAIOSFODNN7EXAMPLE", S3_DOC_SECRET, "s3");
