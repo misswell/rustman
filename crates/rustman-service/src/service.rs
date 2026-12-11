@@ -9,7 +9,9 @@ use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_core::domain::history::{HistoryEntry, HistorySummary};
-use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
+use rustman_core::domain::request::{
+    ApiKeyLocation, AuthType, AwsSigV4, BodyType, HttpMethod, KeyValue,
+};
 use rustman_core::store::{Change, StoreError, Workspace, WorkspaceStore};
 use rustman_http::{ReqwestTransport, TlsOptions};
 use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
@@ -73,6 +75,7 @@ pub struct RequestDraft {
     pub digest_user: Option<String>,
     pub digest_pass: Option<String>,
     pub oauth_profile_id: Option<String>,
+    pub aws_sigv4: Option<AwsSigV4>,
     pub api_key_name: Option<String>,
     pub api_key_value: Option<String>,
     pub api_key_location: Option<ApiKeyLocation>,
@@ -111,6 +114,7 @@ impl RequestDraft {
             digest_user,
             digest_pass,
             oauth_profile_id,
+            aws_sigv4,
             api_key_name,
             api_key_value,
             api_key_location,
@@ -201,6 +205,7 @@ pub struct RawRequest {
     pub digest_user: String,
     pub digest_pass: String,
     pub oauth_profile_id: String,
+    pub aws_sigv4: AwsSigV4,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -225,6 +230,7 @@ impl Default for RawRequest {
             digest_user: String::new(),
             digest_pass: String::new(),
             oauth_profile_id: String::new(),
+            aws_sigv4: AwsSigV4::default(),
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,

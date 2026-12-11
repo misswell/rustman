@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
+use super::request::{
+    ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, HttpMethod, KeyValue,
+};
 
 fn default_jwt_algo() -> String {
     "HS256".to_owned()
@@ -132,6 +134,8 @@ pub struct SavedRequest {
     pub digest_pass: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_profile_id: String,
+    #[serde(default, skip_serializing_if = "AwsSigV4::is_empty")]
+    pub aws_sigv4: AwsSigV4,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -197,6 +201,7 @@ impl SavedRequest {
             digest_user: String::new(),
             digest_pass: String::new(),
             oauth_profile_id: String::new(),
+            aws_sigv4: AwsSigV4::default(),
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,

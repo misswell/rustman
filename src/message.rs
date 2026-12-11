@@ -159,6 +159,15 @@ impl PickedFile {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AwsSigV4Field {
+    AccessKey,
+    SecretKey,
+    SessionToken,
+    Region,
+    Service,
+}
+
 #[derive(Debug, Clone)]
 pub enum RequestMsg {
     UrlChanged(String),
@@ -219,6 +228,7 @@ pub enum RequestMsg {
     // Auth
     AuthTypeChanged(String),
     OAuthProfileChanged(String),
+    AwsSigV4Changed(AwsSigV4Field, crate::domain::request::AwsSigV4),
     BearerTokenChanged(String),
     BasicUserChanged(String),
     BasicPassChanged(String),

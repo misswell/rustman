@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::collection::{PostmanRequestMetadata, SavedRequest};
 use super::ids::{CollectionId, GroupId, RequestId};
-use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
+use super::request::{
+    ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, HttpMethod, KeyValue,
+};
 use crate::jwt::make_jwt;
 
 /// The only JWT algorithm Rustman signs with.
@@ -117,6 +119,7 @@ pub enum AuthKind {
     Basic,
     Digest,
     OAuth2,
+    AwsSigV4,
     Bearer,
     ApiKey,
     Cookie,
@@ -130,6 +133,7 @@ pub struct AuthSettings {
     pub basic: BasicAuth,
     pub digest: BasicAuth,
     pub oauth_profile_id: String,
+    pub aws_sigv4: AwsSigV4,
     pub bearer: BearerAuth,
     pub api_key: ApiKeyAuth,
     pub cookie: CookieAuth,
@@ -185,6 +189,7 @@ pub enum Auth<S> {
     OAuth2 {
         profile_id: S,
     },
+    AwsSigV4(AwsSigV4<S>),
     Bearer {
         token: S,
     },
@@ -219,6 +224,7 @@ impl<S> Auth<S> {
             Self::OAuth2 { profile_id } => Auth::OAuth2 {
                 profile_id: f(profile_id),
             },
+            Self::AwsSigV4(config) => Auth::AwsSigV4(config.map(f)),
             Self::Bearer { token } => Auth::Bearer { token: f(token) },
             Self::ApiKey {
                 name,
@@ -280,6 +286,7 @@ impl AuthSettings {
                 digest_user: &self.digest.user,
                 digest_pass: &self.digest.pass,
                 oauth_profile_id: &self.oauth_profile_id,
+                aws_sigv4: (&self.aws_sigv4).into(),
                 token: &self.bearer.token,
                 key_name: &self.api_key.name,
                 key_value: &self.api_key.value,
@@ -300,6 +307,7 @@ struct AuthFields<'a> {
     digest_user: &'a str,
     digest_pass: &'a str,
     oauth_profile_id: &'a str,
+    aws_sigv4: AwsSigV4<&'a str>,
     token: &'a str,
     key_name: &'a str,
     key_value: &'a str,
@@ -323,6 +331,7 @@ fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
         AuthKind::OAuth2 => Auth::OAuth2 {
             profile_id: f.oauth_profile_id,
         },
+        AuthKind::AwsSigV4 => Auth::AwsSigV4(f.aws_sigv4),
         AuthKind::Bearer => Auth::Bearer { token: f.token },
         AuthKind::ApiKey => Auth::ApiKey {
             name: f.key_name,
@@ -348,6 +357,7 @@ impl SavedRequest {
                 digest_user: &self.digest_user,
                 digest_pass: &self.digest_pass,
                 oauth_profile_id: &self.oauth_profile_id,
+                aws_sigv4: (&self.aws_sigv4).into(),
                 token: &self.bearer_token,
                 key_name: &self.api_key_name,
                 key_value: &self.api_key_value,
@@ -377,6 +387,7 @@ impl Default for AuthSettings {
             basic: BasicAuth::default(),
             digest: BasicAuth::default(),
             oauth_profile_id: String::new(),
+            aws_sigv4: AwsSigV4::default(),
             bearer: BearerAuth::default(),
             api_key: ApiKeyAuth {
                 name: String::new(),
@@ -422,6 +433,7 @@ impl From<AuthType> for AuthKind {
             AuthType::Basic => Self::Basic,
             AuthType::Digest => Self::Digest,
             AuthType::OAuth2 => Self::OAuth2,
+            AuthType::AwsSigV4 => Self::AwsSigV4,
             AuthType::Bearer => Self::Bearer,
             AuthType::ApiKey => Self::ApiKey,
             AuthType::Cookie => Self::Cookie,
@@ -437,6 +449,7 @@ impl From<AuthKind> for AuthType {
             AuthKind::Basic => Self::Basic,
             AuthKind::Digest => Self::Digest,
             AuthKind::OAuth2 => Self::OAuth2,
+            AuthKind::AwsSigV4 => Self::AwsSigV4,
             AuthKind::Bearer => Self::Bearer,
             AuthKind::ApiKey => Self::ApiKey,
             AuthKind::Cookie => Self::Cookie,
@@ -475,6 +488,7 @@ impl From<SavedRequest> for Request {
                     pass: r.digest_pass,
                 },
                 oauth_profile_id: r.oauth_profile_id,
+                aws_sigv4: r.aws_sigv4,
                 bearer: BearerAuth {
                     token: r.bearer_token,
                 },
@@ -508,6 +522,7 @@ impl From<Request> for SavedRequest {
             basic,
             digest,
             oauth_profile_id,
+            aws_sigv4,
             bearer,
             api_key,
             cookie,
@@ -533,6 +548,7 @@ impl From<Request> for SavedRequest {
             digest_user: digest.user,
             digest_pass: digest.pass,
             oauth_profile_id,
+            aws_sigv4,
             api_key_name: api_key.name,
             api_key_value: api_key.value,
             api_key_location: api_key.location,
@@ -577,6 +593,8 @@ struct SavedRequestRef<'a> {
     digest_pass: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     oauth_profile_id: &'a str,
+    #[serde(skip_serializing_if = "AwsSigV4::is_empty")]
+    aws_sigv4: &'a AwsSigV4,
     api_key_name: &'a str,
     api_key_value: &'a str,
     api_key_location: &'a ApiKeyLocation,
@@ -617,6 +635,7 @@ impl Serialize for Request {
             digest_user: &auth.digest.user,
             digest_pass: &auth.digest.pass,
             oauth_profile_id: &auth.oauth_profile_id,
+            aws_sigv4: &auth.aws_sigv4,
             api_key_name: &auth.api_key.name,
             api_key_value: &auth.api_key.value,
             api_key_location: &auth.api_key.location,
@@ -711,6 +730,7 @@ mod tests {
                 pass: "digest-pass".into(),
             },
             oauth_profile_id: "oauth-profile".into(),
+            aws_sigv4: AwsSigV4::default(),
             bearer: BearerAuth { token: "t".into() },
             api_key: ApiKeyAuth {
                 name: "k".into(),

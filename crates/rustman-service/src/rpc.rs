@@ -362,6 +362,8 @@ struct DraftParams {
     #[serde(default)]
     oauth_profile_id: Option<String>,
     #[serde(default)]
+    aws_sigv4: Option<rustman_core::domain::request::AwsSigV4>,
+    #[serde(default)]
     api_key_name: Option<String>,
     #[serde(default)]
     api_key_value: Option<String>,
@@ -421,6 +423,7 @@ impl TryFrom<DraftParams> for RequestDraft {
             digest_user: params.digest_user,
             digest_pass: params.digest_pass,
             oauth_profile_id: params.oauth_profile_id,
+            aws_sigv4: params.aws_sigv4,
             api_key_name: params.api_key_name,
             api_key_value: params.api_key_value,
             api_key_location,
@@ -646,6 +649,8 @@ struct SendRawParams {
     #[serde(default)]
     oauth_profile_id: String,
     #[serde(default)]
+    aws_sigv4: rustman_core::domain::request::AwsSigV4,
+    #[serde(default)]
     api_key_name: String,
     #[serde(default)]
     api_key_value: String,
@@ -696,6 +701,7 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
         digest_user: params.digest_user,
         digest_pass: params.digest_pass,
         oauth_profile_id: params.oauth_profile_id,
+        aws_sigv4: params.aws_sigv4,
         api_key_name: params.api_key_name,
         api_key_value: params.api_key_value,
         api_key_location: params

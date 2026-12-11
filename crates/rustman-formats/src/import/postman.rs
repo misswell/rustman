@@ -8,8 +8,8 @@ use rustman_core::domain::{
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
-        ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
-        reconcile_url_params,
+        ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, FormFieldType, HttpMethod,
+        KeyValue, reconcile_url_params,
     },
 };
 use rustman_core::text::is_json_document;
@@ -370,6 +370,7 @@ struct PostmanAuth {
     bearer: Option<AuthSettings>,
     basic: Option<AuthSettings>,
     digest: Option<AuthSettings>,
+    awsv4: Option<AuthSettings>,
     apikey: Option<AuthSettings>,
     jwt: Option<AuthSettings>,
 }
@@ -1085,6 +1086,7 @@ enum Auth {
         user: String,
         pass: String,
     },
+    AwsSigV4(AwsSigV4),
     ApiKey {
         name: String,
         value: String,
@@ -1107,7 +1109,7 @@ impl Auth {
         }
     }
     /// `auth` as Rustman sends it, or `None` for a scheme it can't send
-    /// (oauth2, awsv4, …).
+    /// (OAuth 2.0, presigned AWS URLs, …).
     fn from_postman(auth: &PostmanAuth) -> Option<Self> {
         let setting = |settings: &Option<AuthSettings>, key: &str| {
             settings
@@ -1128,6 +1130,17 @@ impl Auth {
                 user: setting(&auth.digest, "username"),
                 pass: setting(&auth.digest, "password"),
             }),
+            "awsv4"
+                if auth.awsv4.is_some() && setting(&auth.awsv4, "addAuthDataToQuery") != "true" =>
+            {
+                Some(Self::AwsSigV4(AwsSigV4 {
+                    access_key: setting(&auth.awsv4, "accessKey"),
+                    secret_key: setting(&auth.awsv4, "secretKey"),
+                    session_token: setting(&auth.awsv4, "sessionToken"),
+                    region: setting(&auth.awsv4, "region"),
+                    service: setting(&auth.awsv4, "service"),
+                }))
+            }
             "apikey" => Some(Self::ApiKey {
                 name: setting(&auth.apikey, "key"),
                 value: setting(&auth.apikey, "value"),
@@ -1158,6 +1171,10 @@ impl Auth {
                 req.digest_user = user;
                 req.digest_pass = pass;
                 AuthType::Digest
+            }
+            Self::AwsSigV4(config) => {
+                req.aws_sigv4 = config;
+                AuthType::AwsSigV4
             }
             Self::ApiKey {
                 name,
@@ -1508,6 +1525,17 @@ fn export_auth(req: &SavedRequest) -> Value {
             "digest": [
                 setting("username", &req.digest_user),
                 setting("password", &req.digest_pass),
+            ],
+        }),
+        AuthType::AwsSigV4 => json!({
+            "type": "awsv4",
+            "awsv4": [
+                setting("accessKey", &req.aws_sigv4.access_key),
+                setting("secretKey", &req.aws_sigv4.secret_key),
+                setting("sessionToken", &req.aws_sigv4.session_token),
+                setting("region", &req.aws_sigv4.region),
+                setting("service", &req.aws_sigv4.service),
+                { "key": "addAuthDataToQuery", "value": false, "type": "boolean" },
             ],
         }),
         AuthType::ApiKey => json!({
@@ -2170,6 +2198,13 @@ mod import_export_tests {
             AuthType::Bearer => vec![r.bearer_token.as_str()],
             AuthType::Basic => vec![r.basic_user.as_str(), r.basic_pass.as_str()],
             AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],
+            AuthType::AwsSigV4 => vec![
+                &r.aws_sigv4.access_key,
+                &r.aws_sigv4.secret_key,
+                &r.aws_sigv4.session_token,
+                &r.aws_sigv4.region,
+                &r.aws_sigv4.service,
+            ],
             AuthType::ApiKey => vec![
                 r.api_key_name.as_str(),
                 r.api_key_value.as_str(),
@@ -2212,6 +2247,47 @@ mod import_export_tests {
             .collect();
         assert!(locations.contains(&ApiKeyLocation::Header));
         assert!(locations.contains(&ApiKeyLocation::Query));
+    }
+
+    #[test]
+    fn aws_sigv4_round_trips_and_query_presigning_stays_noauth() {
+        let mut want = blank_request("req-aws", "Signed AWS call");
+        want.url = "https://execute-api.us-east-1.amazonaws.com/prod".into();
+        want.auth_type = AuthType::AwsSigV4;
+        want.aws_sigv4 = AwsSigV4 {
+            access_key: "{{access_key}}".into(),
+            secret_key: "secret".into(),
+            session_token: "session".into(),
+            region: "us-east-1".into(),
+            service: "execute-api".into(),
+        };
+        let got = round_trip(want.clone());
+        assert_eq!(active_auth(&got), active_auth(&want));
+
+        let unsupported = r#"{
+            "info": {
+                "name": "Presigned AWS",
+                "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+            },
+            "item": [{
+                "name": "Query signature",
+                "request": {
+                    "url": "https://example.invalid/object",
+                    "auth": {
+                        "type": "awsv4",
+                        "awsv4": [
+                            {"key": "accessKey", "value": "key"},
+                            {"key": "secretKey", "value": "secret"},
+                            {"key": "addAuthDataToQuery", "value": "true"}
+                        ]
+                    }
+                }
+            }]
+        }"#;
+        assert_eq!(
+            import_one(unsupported).requests[0].auth_type,
+            AuthType::None
+        );
     }
 
     #[test]

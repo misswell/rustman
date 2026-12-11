@@ -81,6 +81,7 @@ async fn exchange(
     let Built {
         request: mut next,
         mut digest,
+        aws_signed,
         has_payload,
     } = request::build(&transport.client, request)?;
     let origin = next.url().origin();
@@ -99,7 +100,9 @@ async fn exchange(
     loop {
         // A streamed body (a multipart upload) can't be sent twice, so its
         // redirect is returned rather than followed.
-        let again = next.try_clone();
+        // A signature binds the exact request. Returning the 3xx keeps both
+        // credentials and signed headers at the destination the user chose.
+        let again = if aws_signed { None } else { next.try_clone() };
         *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
         let client = identity.as_ref().unwrap_or(&transport.client);
         let mut response = client.execute(next).await.map_err(SendError::Transport)?;

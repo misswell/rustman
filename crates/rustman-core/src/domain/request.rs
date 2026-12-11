@@ -75,6 +75,68 @@ pub enum BodyType {
     GraphQL,
 }
 
+/// Explicit credentials and signing scope for an AWS Signature Version 4 request.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, bound(deserialize = "S: Deserialize<'de> + Default"))]
+pub struct AwsSigV4<S = String> {
+    pub access_key: S,
+    pub secret_key: S,
+    pub session_token: S,
+    pub region: S,
+    pub service: S,
+}
+
+impl<S> fmt::Debug for AwsSigV4<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AwsSigV4").finish_non_exhaustive()
+    }
+}
+
+impl<S> AwsSigV4<S> {
+    /// Applies the variable resolver (or another text conversion) to all fields.
+    pub fn map<T>(self, mut f: impl FnMut(S) -> T) -> AwsSigV4<T> {
+        AwsSigV4 {
+            access_key: f(self.access_key),
+            secret_key: f(self.secret_key),
+            session_token: f(self.session_token),
+            region: f(self.region),
+            service: f(self.service),
+        }
+    }
+}
+
+impl<'a> From<&'a AwsSigV4> for AwsSigV4<&'a str> {
+    fn from(config: &'a AwsSigV4) -> Self {
+        Self {
+            access_key: &config.access_key,
+            secret_key: &config.secret_key,
+            session_token: &config.session_token,
+            region: &config.region,
+            service: &config.service,
+        }
+    }
+}
+
+impl AwsSigV4 {
+    /// An empty configuration can be omitted from older-compatible saved files.
+    pub fn is_empty(&self) -> bool {
+        self.access_key.is_empty()
+            && self.secret_key.is_empty()
+            && self.session_token.is_empty()
+            && self.region.is_empty()
+            && self.service.is_empty()
+    }
+
+    /// Fields to redact when sharing an auth configuration.
+    pub fn credentials_mut(&mut self) -> [&mut String; 3] {
+        [
+            &mut self.access_key,
+            &mut self.secret_key,
+            &mut self.session_token,
+        ]
+    }
+}
+
 /// How a request authenticates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthType {
@@ -82,6 +144,7 @@ pub enum AuthType {
     Basic,
     Digest,
     OAuth2,
+    AwsSigV4,
     Bearer,
     ApiKey,
     JwtUser,
@@ -96,6 +159,7 @@ impl AuthType {
             Self::Basic => "basic",
             Self::Digest => "digest",
             Self::OAuth2 => "oauth2",
+            Self::AwsSigV4 => "aws-sigv4",
             Self::Bearer => "bearer",
             Self::ApiKey => "apikey",
             Self::JwtUser => "jwt-user",
@@ -113,6 +177,7 @@ impl FromStr for AuthType {
             "basic" => Self::Basic,
             "digest" => Self::Digest,
             "oauth2" => Self::OAuth2,
+            "aws-sigv4" => Self::AwsSigV4,
             "bearer" => Self::Bearer,
             "apikey" => Self::ApiKey,
             "jwt-user" => Self::JwtUser,
