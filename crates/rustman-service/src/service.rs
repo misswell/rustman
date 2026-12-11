@@ -204,6 +204,9 @@ pub struct RawRequest {
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
+    pub cookie_string: String,
+    pub jwt_secret: String,
+    pub jwt_subject: String,
 }
 
 impl Default for RawRequest {
@@ -225,6 +228,9 @@ impl Default for RawRequest {
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
+            cookie_string: String::new(),
+            jwt_secret: String::new(),
+            jwt_subject: String::new(),
         }
     }
 }
@@ -241,7 +247,7 @@ pub(crate) struct Inner {
     pub(crate) runs: Mutex<HashMap<String, crate::run::RunState>>,
     pub(crate) run_cancels: Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
     pub(crate) writable: bool,
-    pub(crate) data_dir: PathBuf,
+    pub(crate) data_dir: Option<PathBuf>,
     _lock: Mutex<Option<DataDirLock>>,
 }
 
@@ -273,7 +279,7 @@ impl Service {
             settings,
             Some(data.lock),
             true,
-            data_dir,
+            Some(data_dir),
         ))
     }
 
@@ -294,13 +300,13 @@ impl Service {
             settings,
             Some(data.lock),
             writable,
-            data_dir,
+            Some(data_dir),
         ))
     }
 
     /// An empty in-memory workspace, for tests and dry runs.
     pub fn in_memory(settings: ServiceSettings) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, true, Path::new("."))
+        Self::in_memory_with_writable(settings, true, None)
     }
 
     /// CLI runs use an in-memory database but coordinate OAuth refresh with
@@ -309,20 +315,20 @@ impl Service {
         settings: ServiceSettings,
         data_dir: &Path,
     ) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, true, data_dir)
+        Self::in_memory_with_writable(settings, true, Some(data_dir))
     }
 
     /// An in-memory workspace that can send but cannot persist. The GUI uses
     /// this when its database is unavailable, so Send still works without
     /// pretending a second workspace is the durable one.
     pub fn ephemeral(settings: ServiceSettings) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, false, Path::new("."))
+        Self::in_memory_with_writable(settings, false, None)
     }
 
     fn in_memory_with_writable(
         settings: ServiceSettings,
         writable: bool,
-        data_dir: &Path,
+        data_dir: Option<&Path>,
     ) -> Result<Self, ServiceError> {
         let store =
             SqliteStore::open_in_memory().map_err(|e| ServiceError::Store(e.to_string()))?;
@@ -348,7 +354,7 @@ impl Service {
         data_dir: &Path,
         writable: bool,
     ) -> Self {
-        Self::build(store, workspace, settings, None, writable, data_dir)
+        Self::build(store, workspace, settings, None, writable, Some(data_dir))
     }
 
     /// The store thread this service writes through, for the process that
@@ -363,7 +369,7 @@ impl Service {
         settings: ServiceSettings,
         lock: Option<DataDirLock>,
         writable: bool,
-        data_dir: &Path,
+        data_dir: Option<&Path>,
     ) -> Self {
         let (events, _) = broadcast::channel(64);
         Self {
@@ -379,7 +385,7 @@ impl Service {
                 runs: Mutex::new(HashMap::new()),
                 run_cancels: Mutex::new(HashMap::new()),
                 writable,
-                data_dir: data_dir.to_path_buf(),
+                data_dir: data_dir.map(Path::to_path_buf),
                 _lock: Mutex::new(lock),
             }),
         }
@@ -390,7 +396,10 @@ impl Service {
     }
 
     pub fn data_dir(&self) -> &Path {
-        &self.inner.data_dir
+        self.inner
+            .data_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new("."))
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServiceEvent> {

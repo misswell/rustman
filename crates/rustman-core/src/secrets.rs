@@ -97,6 +97,11 @@ pub fn strip_secrets(request: &mut SavedRequest) {
 /// `url` safe to print: the password in its `user:password@` and the value
 /// of each query param [`is_credential_name`] flags are masked.
 pub fn redact_url(url: &str) -> String {
+    redact_url_with_query_key(url, None)
+}
+
+/// Also masks the named query parameter when a request uses query API-key auth.
+pub fn redact_url_with_query_key(url: &str, query_key: Option<&str>) -> String {
     const MASK: &str = "***";
     let (before, fragment) = split_fragment(url);
     let (base, query) = match before.split_once('?') {
@@ -115,14 +120,16 @@ pub fn redact_url(url: &str) -> String {
     if let Some(query) = query {
         let pairs: Vec<String> = query
             .split('&')
-            .map(|pair| match pair.split_once('=') {
-                Some((name, value))
-                    if is_credential_name(&decode_query_component(name))
-                        && is_secret_value(value) =>
-                {
-                    format!("{name}={MASK}")
+            .map(|pair| {
+                if let Some((name, value)) = pair.split_once('=') {
+                    let decoded = decode_query_component(name);
+                    if (query_key == Some(decoded.as_ref()) || is_credential_name(&decoded))
+                        && is_secret_value(value)
+                    {
+                        return format!("{name}={MASK}");
+                    }
                 }
-                _ => pair.to_owned(),
+                pair.to_owned()
             })
             .collect();
         out.push('?');

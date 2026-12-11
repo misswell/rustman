@@ -299,7 +299,6 @@ struct AuthFields<'a> {
     pass: &'a str,
     digest_user: &'a str,
     digest_pass: &'a str,
-    #[serde(skip_serializing_if = "str::is_empty")]
     oauth_profile_id: &'a str,
     token: &'a str,
     key_name: &'a str,

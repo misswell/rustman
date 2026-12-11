@@ -89,6 +89,8 @@ GUI code does not rerun scripts in the reducer. `AppMsg::HttpResponse` applies t
 
 HTTP Digest credentials are separate from Basic credentials and use the same variable resolver. The transport sends the Digest header after a supported 401 challenge at the original origin. It retries once within the request timeout when the request body can be replayed. Git and default collection exports omit literal Digest passwords. MCP masks them in default request and cURL output.
 
+OAuth 2.0 profiles store the endpoint, grant settings, and an exact resource origin in the local session. Requests carry a profile ID. The native credential store holds client secrets and refresh tokens using a key derived from the profile ID and configuration. The service generates bearer headers only at send time. The loopback browser flow checks OAuth state and can use PKCE S256. Token endpoints use verified connections and reject redirects. The shared transport drops authorization when a redirect crosses origins.
+
 ### Persistence
 
 There are two storage layers and they are not equals.

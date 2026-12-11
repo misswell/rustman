@@ -652,6 +652,12 @@ struct SendRawParams {
     #[serde(default)]
     api_key_location: Option<String>,
     #[serde(default)]
+    cookie_string: String,
+    #[serde(default)]
+    jwt_secret: String,
+    #[serde(default)]
+    jwt_subject: String,
+    #[serde(default)]
     environment_id: Option<String>,
     #[serde(default)]
     timeout_ms: Option<u64>,
@@ -698,6 +704,9 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
             .map_or(Ok(ApiKeyLocation::Header), |location| {
                 ApiKeyLocation::from_str(location).map_err(ServiceError::Invalid)
             })?,
+        cookie_string: params.cookie_string,
+        jwt_secret: params.jwt_secret,
+        jwt_subject: params.jwt_subject,
     };
     let outcome = service
         .send_raw(

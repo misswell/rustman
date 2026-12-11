@@ -84,13 +84,17 @@ async fn exchange(
         has_payload,
     } = request::build(&transport.client, request)?;
     let origin = next.url().origin();
-    let mut identity = client_certificate::for_request(
-        &transport.client_certificates,
-        next.url(),
-        transport.tls,
-        transport.cookies.clone(),
+    let mut identity = tokio::time::timeout_at(
+        deadline.into(),
+        client_certificate::for_request(
+            &transport.client_certificates,
+            next.url(),
+            transport.tls,
+            transport.cookies.clone(),
+        ),
     )
-    .await?;
+    .await
+    .map_err(|_| SendError::ClientCertificateTimeout)??;
     let mut redirects = Vec::new();
     loop {
         // A streamed body (a multipart upload) can't be sent twice, so its

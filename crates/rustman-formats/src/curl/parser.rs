@@ -131,7 +131,7 @@ struct Builder {
     referer: Option<String>,
     basic: Option<String>,
     digest: bool,
-    /// Unsupported auth schemes, which import as Basic auth if at all.
+    /// Unsupported schemes can change how curl uses `--user`.
     unsupported_auth: Option<String>,
     bearer: Option<String>,
     body: Option<String>,
@@ -223,10 +223,9 @@ impl Builder {
             }
             "cert" | "key" => self.note("Client certificates (--cert/--key) aren't supported.".to_owned()),
             "digest" => self.digest = true,
-            "ntlm" | "ntlm-wb" | "negotiate" | "anyauth" => {
+            "ntlm" | "ntlm-wb" | "negotiate" | "anyauth" | "aws-sigv4" => {
                 self.unsupported_auth.get_or_insert(name);
             }
-            "aws-sigv4" => self.note("AWS SigV4 signing isn't supported.".to_owned()),
             "config" => self.note(format!("Options in config file {value} weren't read.")),
             "unix-socket" | "abstract-unix-socket" => {
                 self.note(format!("Unix socket {value} isn't supported; the request goes over TCP."));
@@ -383,12 +382,13 @@ impl Builder {
     fn finish(mut self) -> ParsedCurl {
         let mut url = self.url();
         if let Some(scheme) = self.unsupported_auth.take() {
-            let fallback = if self.basic.is_some() && !self.digest {
-                "; the credentials were imported as Basic auth"
+            let credentials = if self.basic.take().is_some() {
+                "; configure credentials before sending"
             } else {
                 ""
             };
-            self.note(format!("--{scheme} auth isn't supported{fallback}."));
+            self.digest = false;
+            self.note(format!("--{scheme} auth isn't supported{credentials}."));
         }
 
         // Digest must never be converted into a preemptive Basic header.
@@ -711,7 +711,14 @@ mod tests {
             parse("curl --digest -u me https://x.io").digest,
             Some(("me".into(), String::new()))
         );
-        assert!(parse("curl --ntlm -u me:pw https://x.io").notes[0].contains("Basic auth"));
+        for command in [
+            "curl --ntlm -u me:pw https://x.io",
+            "curl --aws-sigv4 aws:amz:us-east-1:s3 -u id:secret https://x.io",
+        ] {
+            let parsed = parse(command);
+            assert_eq!(parsed.header.get("authorization"), None);
+            assert!(parsed.notes[0].contains("configure credentials"));
+        }
     }
 
     #[test]

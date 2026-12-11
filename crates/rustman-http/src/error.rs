@@ -33,6 +33,8 @@ pub(crate) enum SendError {
     InsecureRedirect,
     #[error(transparent)]
     ClientCertificate(#[from] crate::client_certificate::ClientCertificateError),
+    #[error("Request timed out while loading the client certificate")]
+    ClientCertificateTimeout,
     #[error("{0}")]
     Blocked(String),
 }

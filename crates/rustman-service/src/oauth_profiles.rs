@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::SystemTime;
 
 use reqwest::Url;
+use rustman_core::domain::response::HttpResponse;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 
 use crate::oauth::{
@@ -17,7 +18,7 @@ use crate::oauth::{
     client_credentials, refresh,
 };
 use crate::oauth_vault::{Credential, Vault, VaultError};
-use crate::{Action, Service, ServiceError};
+use crate::{Action, NetworkPolicy, Service, ServiceError, ServiceSettings};
 
 /// Trusted local configuration. Issued credentials live in the OS vault or memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +108,7 @@ struct Cached {
 }
 
 type Slot = Arc<Mutex<Option<Cached>>>;
+type CacheGuard = OwnedMutexGuard<Option<Cached>>;
 
 #[derive(Default)]
 pub(crate) struct OAuthState {
@@ -224,7 +226,7 @@ impl Service {
         let state = &self.inner.oauth;
         let slot = state.slot(id);
         let mut cache = slot.lock().await;
-        let _lock = rotation_lock(self.data_dir()).await?;
+        let _lock = rotation_lock(self.inner.data_dir.as_deref()).await?;
         *cache = None;
         state
             .vault
@@ -268,7 +270,7 @@ impl Service {
             .complete(secret.as_deref(), cancel)
             .await
             .map_err(protocol_error)?;
-        let _lock = rotation_lock(self.data_dir()).await?;
+        let _lock = rotation_lock(self.inner.data_dir.as_deref()).await?;
         // An authorization without a refresh token supersedes a previous login.
         if tokens.refresh_token().is_none() {
             state
@@ -288,28 +290,35 @@ impl Service {
         self.authorize(Action::Send, false)?;
         let profile = self.oauth_profile(id)?;
         let slot = self.inner.oauth.slot(id);
-        let mut cache = tokio::select! {
+        let cache = tokio::select! {
             () = cancel.cancelled() => return Err(ServiceError::Cancelled),
-            cache = slot.lock() => cache,
+            cache = slot.lock_owned() => cache,
         };
-        let status = self.acquire(&profile, &mut cache).await?;
+        let (_, status) = self
+            .acquire_owned(profile, self.settings().network, cache)
+            .await?;
         Ok(status)
     }
 
     pub(crate) async fn oauth_bearer(
         &self,
+        settings: &ServiceSettings,
         id: &str,
         url: &str,
         cancel: &CancellationToken,
     ) -> Result<String, ServiceError> {
-        let profile = self.oauth_profile(id)?;
+        let profile = settings
+            .oauth_profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .ok_or_else(|| invalid("Choose a local OAuth 2.0 profile for this request"))?;
         let url = Url::parse(url).map_err(|_| invalid("OAuth request URL is invalid"))?;
         if !trusted_resource(&url) || url.origin() != profile.origin()?.origin() {
             return Err(invalid(
                 "The request URL must use the OAuth profile’s resource origin",
             ));
         }
-        if url.scheme() == "https" && self.settings().tls.accept_invalid_certs {
+        if url.scheme() == "https" && settings.tls.accept_invalid_certs {
             return Err(invalid(
                 "Turn on TLS certificate validation to send requests with OAuth",
             ));
@@ -318,13 +327,15 @@ impl Service {
         let slot = self.inner.oauth.slot(id);
         let mut cache = tokio::select! {
             () = cancel.cancelled() => return Err(ServiceError::Cancelled),
-            cache = slot.lock() => cache,
+            cache = slot.lock_owned() => cache,
         };
         let usable = cache.as_ref().is_some_and(|cache| {
             cache.key == key && !cache.tokens.is_expired_at(SystemTime::now())
         });
         if !usable {
-            self.acquire(&profile, &mut cache).await?;
+            (cache, _) = self
+                .acquire_owned(profile.clone(), settings.network.clone(), cache)
+                .await?;
         }
         cache
             .as_ref()
@@ -333,19 +344,64 @@ impl Service {
             .ok_or_else(|| invalid("OAuth access token is unavailable"))
     }
 
-    /// Run refresh through the vault as one transition. Once submitted, finish
-    /// writing any rotated refresh token even if the caller cancels its send.
+    pub(crate) fn observe_oauth_response(&self, id: &str, token: &str, response: &HttpResponse) {
+        if response.status != 401 || !response.redirects.is_empty() {
+            return;
+        }
+        let rejected = response
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("WWW-Authenticate"))
+            .and_then(|(_, value)| value.split_once(' '))
+            .is_some_and(|(scheme, parameters)| {
+                scheme.eq_ignore_ascii_case("Bearer")
+                    && parameters.split(',').any(|parameter| {
+                        matches!(
+                            parameter.trim(),
+                            "error=\"invalid_token\"" | "error=invalid_token"
+                        )
+                    })
+            });
+        if rejected {
+            let slot = self.inner.oauth.slot(id);
+            if let Ok(mut cache) = slot.try_lock()
+                && cache
+                    .as_ref()
+                    .is_some_and(|cached| cached.tokens.access_token() == token)
+            {
+                *cache = None;
+            }
+        }
+    }
+
+    async fn acquire_owned(
+        &self,
+        profile: OAuthProfile,
+        network: NetworkPolicy,
+        mut cache: CacheGuard,
+    ) -> Result<(CacheGuard, OAuthStatus), ServiceError> {
+        let service = self.clone();
+        // A caller can drop its future after the provider rotates a refresh
+        // token. The task retains the lock until the new token is saved.
+        tokio::spawn(async move {
+            let status = service.acquire(&profile, &network, &mut cache).await?;
+            Ok((cache, status))
+        })
+        .await
+        .map_err(|_| invalid("OAuth token refresh did not finish"))?
+    }
+
     async fn acquire(
         &self,
         profile: &OAuthProfile,
+        network: &NetworkPolicy,
         cache: &mut Option<Cached>,
     ) -> Result<OAuthStatus, ServiceError> {
         let state = &self.inner.oauth;
         let key = profile.key()?;
-        let settings = self.settings();
         let secret = state.secret(profile, &key).await?;
         let finish = CancellationToken::new();
-        let _lock = rotation_lock(self.data_dir()).await?;
+        let _lock = rotation_lock(self.inner.data_dir.as_deref()).await?;
         let tokens = match profile.config.grant {
             OAuthGrant::AuthorizationCode { .. } => {
                 let previous = state
@@ -358,7 +414,7 @@ impl Service {
                     })?;
                 match refresh(
                     &profile.config,
-                    &settings.network,
+                    network,
                     secret.as_deref(),
                     &previous,
                     &finish,
@@ -385,14 +441,11 @@ impl Service {
                     result => result.map_err(protocol_error)?,
                 }
             }
-            OAuthGrant::ClientCredentials => client_credentials(
-                &profile.config,
-                &settings.network,
-                secret.as_deref(),
-                &finish,
-            )
-            .await
-            .map_err(protocol_error)?,
+            OAuthGrant::ClientCredentials => {
+                client_credentials(&profile.config, network, secret.as_deref(), &finish)
+                    .await
+                    .map_err(protocol_error)?
+            }
         };
         state.cache(cache, key, profile, tokens).await
     }
@@ -421,10 +474,10 @@ fn protocol_error(error: OAuthError) -> ServiceError {
     }
 }
 
-async fn rotation_lock(directory: &Path) -> Result<Option<File>, ServiceError> {
-    if directory == Path::new(".") {
+async fn rotation_lock(directory: Option<&Path>) -> Result<Option<File>, ServiceError> {
+    let Some(directory) = directory else {
         return Ok(None);
-    }
+    };
     let path = directory.join("oauth-refresh.lock");
     tokio::task::spawn_blocking(move || {
         let mut options = OpenOptions::new();
@@ -483,7 +536,10 @@ mod tests {
             r#"{"access_token":"fixture-expired","token_type":"Bearer","expires_in":0}"#,
         ));
         let expired = refresh(
-            &OAuthConfig { token_url: expired_url, ..profile.config.clone() },
+            &OAuthConfig {
+                token_url: expired_url,
+                ..profile.config.clone()
+            },
             &crate::NetworkPolicy::default(),
             None,
             "fixture-original",
@@ -577,7 +633,12 @@ mod tests {
             .unwrap();
 
         let wrong_origin = service
-            .oauth_bearer(&id, "https://other.test/", &CancellationToken::new())
+            .oauth_bearer(
+                &service.settings(),
+                &id,
+                "https://other.test/",
+                &CancellationToken::new(),
+            )
             .await
             .unwrap_err();
         assert!(wrong_origin.to_string().contains("resource origin"));

@@ -194,6 +194,12 @@ pub struct SendRawRequestInput {
     pub api_key_value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_location: Option<String>,
+    #[serde(default)]
+    pub cookie_string: String,
+    #[serde(default)]
+    pub jwt_secret: String,
+    #[serde(default)]
+    pub jwt_subject: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

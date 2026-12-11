@@ -4,6 +4,8 @@ use rustman_core::domain::collection::SavedRequest;
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::history::HistoryEntry;
 use rustman_core::domain::model::{Auth, Request};
+use rustman_core::domain::request::ApiKeyLocation;
+use rustman_core::domain::resolved::ResolvedRequest;
 use rustman_core::domain::response::HttpResponse;
 use rustman_core::run::{Runner, SendOptions as TransportOptions};
 use rustman_core::script::{prepare, run_tests};
@@ -12,6 +14,7 @@ use rustman_core::variables::{Resolver, Scope};
 use rustman_script::Engine;
 use tokio_util::sync::CancellationToken;
 
+use crate::ServiceSettings;
 use crate::error::ServiceError;
 use crate::policy::{Action, check_url, redirect_guard};
 use crate::service::{Origin, RawRequest, SendOutcome, SendRequestOptions, Service};
@@ -83,6 +86,9 @@ impl Service {
         saved.api_key_name = raw.api_key_name;
         saved.api_key_value = raw.api_key_value;
         saved.api_key_location = raw.api_key_location;
+        saved.cookie_string = raw.cookie_string;
+        saved.jwt_secret = raw.jwt_secret;
+        saved.jwt_subject = raw.jwt_subject;
         let environment = match options.environment_id.as_deref() {
             Some(id) => Some(self.get_environment(id)?),
             None => self.active_environment(),
@@ -134,33 +140,24 @@ impl Service {
 
         let (variables, variable_issues) =
             variables_for_send(self, &model, env.as_ref(), &options, &settings.globals);
-        let mut resolved = model.resolve(Some(&variables));
+        let resolved = model.resolve(Some(&variables));
         let url = resolved.full_url();
+        let display_url = match &resolved.auth {
+            Auth::ApiKey {
+                name,
+                location: ApiKeyLocation::Query,
+                ..
+            } => rustman_core::secrets::redact_url_with_query_key(&url, Some(name)),
+            _ => url.clone(),
+        };
         let response = match check_url(&settings.network, &url, true).await {
             Err(error) => HttpResponse {
                 error: Some(error.to_string()),
                 ..HttpResponse::default()
             },
             Ok(_) => {
-                if let Auth::OAuth2 { profile_id } = &resolved.auth {
-                    let token = self.oauth_bearer(profile_id, &url, &cancel).await?;
-                    resolved.auth = Auth::Bearer { token };
-                }
-                let timeout = settings.clamped_timeout(options.timeout);
-                let body_limit = settings.clamped_body_limit(options.body_limit);
-                let runner = Runner::new(
-                    self.transport(&settings)?,
-                    TransportOptions {
-                        timeout,
-                        body_limit,
-                        guard: Some(redirect_guard(settings.network.clone())),
-                    },
-                );
-                let execution = tokio::select! {
-                    () = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                    execution = runner.execute(resolved) => execution,
-                };
-                HttpResponse::from(execution)
+                self.execute_resolved(resolved, &url, &settings, &options, &cancel)
+                    .await?
             }
         };
         let tests = run_tests(
@@ -190,7 +187,7 @@ impl Service {
 
         Ok(SendOutcome {
             request_id,
-            url,
+            url: display_url,
             request: sent,
             environment: env,
             response,
@@ -201,6 +198,41 @@ impl Service {
             history_id: history.as_ref().map(|entry| entry.id.clone()),
             history,
         })
+    }
+
+    async fn execute_resolved(
+        &self,
+        mut resolved: ResolvedRequest<'_>,
+        url: &str,
+        settings: &ServiceSettings,
+        options: &SendRequestOptions,
+        cancel: &CancellationToken,
+    ) -> Result<HttpResponse, ServiceError> {
+        let oauth = if let Auth::OAuth2 { profile_id } = &resolved.auth {
+            let token = self.oauth_bearer(settings, profile_id, url, cancel).await?;
+            let credentials = (profile_id.clone(), token.clone());
+            resolved.auth = Auth::Bearer { token };
+            Some(credentials)
+        } else {
+            None
+        };
+        let runner = Runner::new(
+            self.transport(settings)?,
+            TransportOptions {
+                timeout: settings.clamped_timeout(options.timeout),
+                body_limit: settings.clamped_body_limit(options.body_limit),
+                guard: Some(redirect_guard(settings.network.clone())),
+            },
+        );
+        let execution = tokio::select! {
+            () = cancel.cancelled() => return Err(ServiceError::Cancelled),
+            execution = runner.execute(resolved) => execution,
+        };
+        let response = HttpResponse::from(execution);
+        if let Some((profile_id, token)) = oauth {
+            self.observe_oauth_response(&profile_id, &token, &response);
+        }
+        Ok(response)
     }
 
     async fn persist_env(

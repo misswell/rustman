@@ -3,9 +3,14 @@ use rustman_core::domain::request::{HttpMethod, graphql_body};
 use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 use rustman_core::url::percent_encode;
 
-/// The request as a multi-line `curl` command, one option per line. Fails
-/// only on GraphQL variables that aren't a JSON object.
+/// The request as a multi-line `curl` command, one option per line.
 pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
+    if matches!(req.auth, Auth::OAuth2 { .. }) {
+        return Err(
+            "cURL export requires an auth mode that can run without a local OAuth profile"
+                .to_owned(),
+        );
+    }
     let body = body_args(&req.body)?;
     let mut parts = Vec::new();
     match (&req.method, body.is_empty()) {
