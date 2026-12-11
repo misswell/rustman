@@ -5,20 +5,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use reqwest::Client;
 use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_core::domain::history::{HistoryEntry, HistorySummary};
 use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
-use rustman_core::store::{Change, SessionStore, StoreError, Workspace, WorkspaceStore};
+use rustman_core::store::{Change, StoreError, Workspace, WorkspaceStore};
+use rustman_http::{ReqwestTransport, TlsOptions};
 use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
 use tokio::sync::broadcast;
 
 use crate::error::ServiceError;
 use crate::policy::{Action, authorize};
 use crate::redact;
-use crate::settings::{ServiceSettings, StoredSession};
+use crate::settings::ServiceSettings;
 use crate::workspace as tree;
 
 /// Who asked for a write. The GUI ignores its own echoes; MCP and headless
@@ -230,7 +230,7 @@ pub(crate) struct Inner {
     pub(crate) workspace: RwLock<Workspace>,
     pub(crate) revision: AtomicU64,
     pub(crate) settings: RwLock<ServiceSettings>,
-    pub(crate) client: RwLock<Option<Client>>,
+    client: RwLock<Option<(TlsOptions, ReqwestTransport)>>,
     pub(crate) events: broadcast::Sender<ServiceEvent>,
     pub(crate) responses: RwLock<HashMap<String, rustman_core::domain::response::HttpResponse>>,
     pub(crate) runs: Mutex<HashMap<String, crate::run::RunState>>,
@@ -255,11 +255,7 @@ impl Service {
             return Err(ServiceError::WorkspaceInUse(read_only.to_string()));
         }
         let store = SqliteStore::from_connection(data.conn);
-        let settings = store
-            .load_session::<StoredSession>()
-            .ok()
-            .flatten()
-            .map_or_else(ServiceSettings::default, |session| session.settings());
+        let settings = ServiceSettings::load_session(&store).unwrap_or_default();
         let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
         let workspace = thread
@@ -447,25 +443,41 @@ impl Service {
         Ok(())
     }
 
-    pub(crate) fn client(&self) -> Result<Client, ServiceError> {
-        if let Some(client) = self
+    pub(crate) fn transport(
+        &self,
+        settings: &ServiceSettings,
+    ) -> Result<ReqwestTransport, ServiceError> {
+        let transport = self
             .inner
             .client
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-        {
-            return Ok(client.clone());
-        }
-        let settings = self.settings();
-        let client =
-            rustman_http::build_client_with(settings.tls).map_err(ServiceError::Transport)?;
-        *self
-            .inner
-            .client
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(client.clone());
-        Ok(client)
+            .filter(|(tls, _)| *tls == settings.tls)
+            .map(|(_, transport)| transport.clone());
+        let transport = match transport {
+            Some(transport) => transport,
+            None => {
+                let transport =
+                    ReqwestTransport::with_tls(settings.tls).map_err(ServiceError::Transport)?;
+                let mut cached = self
+                    .inner
+                    .client
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                // Parallel sends can both build the first client. Use its
+                // cookie jar once either has put it in the cache.
+                if let Some((tls, existing)) = cached.as_ref()
+                    && *tls == settings.tls
+                {
+                    existing.clone()
+                } else {
+                    *cached = Some((settings.tls, transport.clone()));
+                    transport
+                }
+            }
+        };
+        Ok(transport.with_client_certificates(settings.client_certificates.clone()))
     }
 
     /// Applies `changes` to the snapshot at once and to SQLite in order,

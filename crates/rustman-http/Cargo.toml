@@ -18,6 +18,7 @@ log.workspace = true
 md-5 = "0.11"
 reqwest.workspace = true
 rustls.workspace = true
+serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
@@ -25,8 +26,14 @@ tokio-tungstenite.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 http = "1"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustman-testkit.workspace = true
+time = "0.3"
 tokio = { workspace = true, features = ["macros", "net", "rt"] }
 
 [lints]

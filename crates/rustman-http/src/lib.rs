@@ -4,6 +4,7 @@
 
 mod auth;
 mod client;
+mod client_certificate;
 mod digest;
 mod error;
 mod redirect;
@@ -13,5 +14,6 @@ mod transport;
 pub mod websocket;
 
 pub use client::{TlsOptions, TlsPin, build_client_with, try_build_client};
+pub use client_certificate::{ClientCertificate, ClientCertificateConfigError};
 pub use rustman_core::jwt::{make_jwt, make_jwt_at};
 pub use transport::ReqwestTransport;

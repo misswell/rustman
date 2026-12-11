@@ -74,6 +74,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         tls_http1_only: state.tls_options.http1_only,
         tls_force_tls12: state.tls_options.pin == TlsPin::Tls12,
         tls_force_tls13: state.tls_options.pin == TlsPin::Tls13,
+        client_certificates: state.client_certificates.clone(),
         mcp_enabled: state.mcp_enabled,
         mcp_permission_mode: state.mcp_permission_mode.clone(),
         mcp_http_enabled: state.mcp_http_enabled,
@@ -143,6 +144,9 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
             _ => TlsPin::Any,
         },
     };
+    state
+        .client_certificates
+        .clone_from(&sess.client_certificates);
     state.mcp_enabled = sess.mcp_enabled;
     state.mcp_permission_mode = if matches!(
         sess.mcp_permission_mode.as_str(),
@@ -204,7 +208,10 @@ fn window_prefs(sess: &AppSession) -> crate::app::WindowPrefs {
 #[cfg(test)]
 mod round_trip_tests {
     use super::*;
-    use crate::message::{LayoutMsg, Message, SettingsMsg, SidebarMsg, SidebarPanel, TlsOption};
+    use crate::message::{
+        ClientCertificateField, LayoutMsg, LocalSettingInput, Message, SettingsMsg, SidebarMsg,
+        SidebarPanel, TlsOption,
+    };
     use crate::test_support::TempDir;
 
     /// Every setting a user can change, changed through the same messages
@@ -246,6 +253,34 @@ mod round_trip_tests {
         send(
             &mut state,
             Message::Settings(SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13)),
+        );
+        let certificate_path = dir.path().join("client.pem");
+        let private_key_path = dir.path().join("client-key.pem");
+        for (field, value) in [
+            (
+                ClientCertificateField::Origin,
+                "HTTPS://API.Example.test:8443/".to_owned(),
+            ),
+            (
+                ClientCertificateField::Certificate,
+                certificate_path.display().to_string(),
+            ),
+            (
+                ClientCertificateField::PrivateKey,
+                private_key_path.display().to_string(),
+            ),
+        ] {
+            send(
+                &mut state,
+                Message::Settings(SettingsMsg::ClientCertificateInput(
+                    field,
+                    LocalSettingInput(value),
+                )),
+            );
+        }
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::ClientCertificateSave),
         );
         #[cfg(feature = "self-update")]
         send(
@@ -296,6 +331,21 @@ mod round_trip_tests {
         assert!(restored.tls_options.accept_invalid_certs);
         assert!(restored.tls_options.http1_only);
         assert_eq!(restored.tls_options.pin, TlsPin::Tls13);
+        let [certificate] = restored.client_certificates.as_slice() else {
+            panic!("expected one saved client certificate");
+        };
+        assert_eq!(certificate.origin(), "https://api.example.test:8443");
+        assert_eq!(certificate.certificate(), certificate_path);
+        assert_eq!(certificate.private_key(), private_key_path);
+        assert_eq!(
+            restored
+                .service
+                .as_ref()
+                .unwrap()
+                .settings()
+                .client_certificates,
+            restored.client_certificates,
+        );
         #[cfg(feature = "self-update")]
         assert!(restored.auto_check_updates);
         assert_eq!(

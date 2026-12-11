@@ -799,6 +799,11 @@ pub enum SettingsMsg {
     GlobalVariablesEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).
     TlsOptionToggled(TlsOption),
+    ClientCertificateInput(ClientCertificateField, LocalSettingInput),
+    ClientCertificateEdit(usize),
+    ClientCertificateSave,
+    ClientCertificateRemove(usize),
+    ClientCertificateCancel,
     /// Offer the local MCP endpoint to AI clients.
     McpEnabledToggled(bool),
     /// One of "read_only", "read_write", "full_access".
@@ -814,6 +819,24 @@ pub enum SettingsMsg {
     CreatorTapped,
     #[cfg(feature = "self-update")]
     AutoCheckUpdatesToggled,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ClientCertificateField {
+    Origin,
+    Certificate,
+    PrivateKey,
+    RootCa,
+}
+
+/// File paths in settings messages stay out of debug output.
+#[derive(Clone)]
+pub struct LocalSettingInput(pub String);
+
+impl std::fmt::Debug for LocalSettingInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[local setting]")
+    }
 }
 
 /// The individual TLS/connection settings, for `SettingsMsg::TlsOptionToggled`.

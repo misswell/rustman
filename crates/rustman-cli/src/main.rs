@@ -149,6 +149,8 @@ async fn service_for(loaded: &source::Loaded, options: &RunOptions) -> Result<Se
             String::new()
         },
         globals: loaded.globals.clone(),
+        tls: loaded.local_settings.tls,
+        client_certificates: loaded.local_settings.client_certificates.clone(),
         ..ServiceSettings::default()
     };
     settings.tls.accept_invalid_certs = options.insecure;

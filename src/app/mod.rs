@@ -228,6 +228,8 @@ pub struct AppState {
     /// (self-signed certs, HTTP/2-hostile servers, TLS-version pinning).
     /// See `services::http::TlsOptions` and issue #40.
     pub tls_options: crate::services::http::TlsOptions,
+    pub client_certificates: Vec<rustman_http::ClientCertificate>,
+    pub client_certificate_draft: crate::state::session::ClientCertificateDraft,
 
     /// The session has changes not yet handed to the store.
     pub session_dirty: bool,

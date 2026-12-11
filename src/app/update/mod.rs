@@ -92,6 +92,11 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::WindowMsg::Resized(_)
                 | crate::message::WindowMsg::MaximizedChanged(_)
         )
+        | Message::Settings(
+            crate::message::SettingsMsg::ClientCertificateInput(..)
+                | crate::message::SettingsMsg::ClientCertificateEdit(_)
+                | crate::message::SettingsMsg::ClientCertificateCancel
+        )
         | Message::Response(crate::message::ResponseMsg::FailureDetailsToggled)
         | Message::Git(crate::message::GitMsg::BranchLoaded { .. })
         | Message::ModifiersChanged(_)

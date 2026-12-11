@@ -31,6 +31,8 @@ pub(crate) enum SendError {
         "Refused a redirect from HTTPS to plain HTTP, which would expose the request's headers, auth or body"
     )]
     InsecureRedirect,
+    #[error(transparent)]
+    ClientCertificate(#[from] crate::client_certificate::ClientCertificateError),
     #[error("{0}")]
     Blocked(String),
 }

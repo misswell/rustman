@@ -1,14 +1,15 @@
-use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Background, Border, Element, Padding};
+use iced::widget::{button, column, container, row, text, text_input};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::message::{Message, SettingsMsg, TlsOption};
+use crate::message::{ClientCertificateField, LocalSettingInput, Message, SettingsMsg, TlsOption};
 use crate::services::http::TlsPin;
 use crate::ui::components::tooltip::tooltip;
+use crate::ui::components::{Surface, field};
 use crate::ui::icons;
 use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
 
-use super::{Page, rows, setting_row, switch};
+use super::{Page, rows, section, setting_row, switch};
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let tls = state.tls_options;
@@ -27,7 +28,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 ),
                 toggle(
                     t.tr("Ignore certificate errors", "忽略证书错误"),
-                    t.tr("Accept self-signed, internal-CA and mismatched certificates on every request, like curl -k, until you turn this off. The status bar warns while it's on.", "在关闭此选项前，所有请求都会接受自签名、内部 CA 和不匹配的证书，类似 curl -k。启用时状态栏会显示警告。"),
+                    t.tr("Accept self-signed, internal-CA and mismatched certificates on ordinary requests, like curl -k. Client certificate connections always verify the server.", "普通请求会接受自签名、内部 CA 和不匹配的证书，类似 curl -k。使用客户端证书的连接始终验证服务器。"),
                     tls.accept_invalid_certs,
                     TlsOption::AcceptInvalidCerts,
                 ),
@@ -35,14 +36,108 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 toggle(t.tr("Force TLS 1.3", "强制使用 TLS 1.3"), t.tr("Pin the handshake to TLS 1.3.", "将握手固定为 TLS 1.3。"), tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
             ],
         ),
-        text(t.tr("Changes apply to the next request; open connections are dropped.", "更改从下次请求开始生效；已有连接会断开。")).size(TEXT_SM).color(t.on_raised.text_muted),
+        text(t.tr("TLS options apply to the next request.", "TLS 选项从下次请求开始生效。")).size(TEXT_SM).color(t.on_raised.text_muted),
+        client_certificates(state, t),
     ]
     .spacing(SPACE_XL)
     .into()
 }
 
+fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    use ClientCertificateField::{Certificate, Origin, PrivateKey, RootCa};
+
+    let draft = &state.client_certificate_draft;
+    let input = |placeholder: &'static str, value: &str, kind, editable: bool| {
+        let input = text_input(placeholder, value)
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .style(move |_, status| field::field_on(t, status, Surface::Raised));
+        if editable {
+            input.on_input(move |value| {
+                Message::Settings(SettingsMsg::ClientCertificateInput(
+                    kind,
+                    LocalSettingInput(value),
+                ))
+            })
+        } else {
+            input
+        }
+    };
+    let mut content = column![].spacing(SPACE_MD);
+    for (index, item) in state.client_certificates.iter().enumerate() {
+        content = content.push(
+            row![
+                text(item.origin()).size(TEXT_SM).width(Length::Fill),
+                button(text(t.tr("Edit", "编辑")).size(TEXT_SM))
+                    .on_press(Message::Settings(SettingsMsg::ClientCertificateEdit(index)))
+                    .style(button::secondary),
+                button(text(t.tr("Remove", "移除")).size(TEXT_SM))
+                    .on_press(Message::Settings(SettingsMsg::ClientCertificateRemove(
+                        index
+                    )))
+                    .style(button::secondary),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        );
+    }
+    let mut controls = row![
+        button(text(t.tr("Save certificate", "保存证书")).size(TEXT_SM))
+            .on_press(Message::Settings(SettingsMsg::ClientCertificateSave)),
+    ]
+    .spacing(SPACE_XS);
+    if draft.editing {
+        controls = controls.push(
+            button(text(t.tr("Cancel", "取消")).size(TEXT_SM))
+                .on_press(Message::Settings(SettingsMsg::ClientCertificateCancel))
+                .style(button::secondary),
+        );
+    }
+    content = content
+        .push(input(
+            "https://api.example.com:8443",
+            &draft.origin,
+            Origin,
+            !draft.editing,
+        ))
+        .push(input(
+            t.tr("Client certificate PEM path", "客户端证书 PEM 路径"),
+            &draft.certificate,
+            Certificate,
+            true,
+        ))
+        .push(input(
+            t.tr("Private key PEM path", "私钥 PEM 路径"),
+            &draft.private_key,
+            PrivateKey,
+            true,
+        ))
+        .push(input(
+            t.tr(
+                "Custom root CA PEM path (optional)",
+                "自定义根 CA PEM 路径（可选）",
+            ),
+            &draft.root_ca,
+            RootCa,
+            true,
+        ))
+        .push(controls);
+    if let Some(error) = draft.error {
+        content = content.push(text(error).size(TEXT_SM).color(t.status.error));
+    }
+    section(
+        t,
+        t.tr("Client certificates (mTLS)", "客户端证书（mTLS）"),
+        t.tr(
+            "Use absolute PEM file paths. Each certificate applies to one HTTPS host and port.",
+            "请使用 PEM 文件的绝对路径。每份证书仅用于一个 HTTPS 主机和端口。",
+        ),
+        content,
+    )
+}
+
 /// The status-bar warning while certificate checks are off. It holds for
-/// every request and survives restarts, so it stays in sight until turned
+/// ordinary requests and survives restarts, so it stays in sight until turned
 /// off; a click opens this page.
 pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Message>> {
     if !state.tls_options.accept_invalid_certs {
@@ -67,8 +162,18 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
             },
             ..Default::default()
         });
-    let tip = t.tr("Certificates aren't checked on any request. Click to change it in Network & TLS.", "所有请求均不检查证书。点击前往网络与 TLS 设置。");
-    Some(container(tooltip(t, pill, tip, None)).padding(Padding { left: SPACE_XS, ..Padding::ZERO }).into())
+    let tip = t.tr(
+        "Ordinary requests skip certificate checks. Click to open Network & TLS.",
+        "普通请求跳过证书检查。点击前往网络与 TLS 设置。",
+    );
+    Some(
+        container(tooltip(t, pill, tip, None))
+            .padding(Padding {
+                left: SPACE_XS,
+                ..Padding::ZERO
+            })
+            .into(),
+    )
 }
 
 #[cfg(test)]

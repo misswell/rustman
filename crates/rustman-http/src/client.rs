@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
+use reqwest::cookie::Jar;
 use reqwest::redirect::Policy;
 use reqwest::tls::Version;
-use reqwest::{Client, NoProxy, Proxy};
+use reqwest::{Client, ClientBuilder, NoProxy, Proxy};
 
 const USER_AGENT: &str = concat!("rustman/", env!("CARGO_PKG_VERSION"));
 
@@ -38,11 +41,23 @@ pub enum TlsPin {
 /// TLS settings live on the client because it owns the connection pool, so
 /// changing them means building a new one.
 pub fn try_build_client(options: TlsOptions) -> Result<Client, String> {
+    ordinary_client_builder(options)
+        .cookie_store(true)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn ordinary_client_builder(options: TlsOptions) -> ClientBuilder {
+    env_proxies()
+        .into_iter()
+        .fold(client_builder(options), ClientBuilder::proxy)
+}
+
+pub(crate) fn client_builder(options: TlsOptions) -> ClientBuilder {
     // Bodies are decoded in `response::read`, behind the size cap.
     // Redirects are followed in `transport`, which strips what they mustn't
     // carry to another host.
     let mut builder = Client::builder()
-        .cookie_store(true)
         .redirect(Policy::none())
         .user_agent(USER_AGENT)
         .no_gzip()
@@ -51,8 +66,8 @@ pub fn try_build_client(options: TlsOptions) -> Result<Client, String> {
         .no_zstd();
     if options.accept_invalid_certs {
         builder = builder
-            .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true);
+            .tls_danger_accept_invalid_certs(true)
+            .tls_danger_accept_invalid_hostnames(true);
     }
     if options.http1_only {
         builder = builder.http1_only();
@@ -65,10 +80,7 @@ pub fn try_build_client(options: TlsOptions) -> Result<Client, String> {
     if let Some(version) = pinned {
         builder = builder.min_tls_version(version).max_tls_version(version);
     }
-    for proxy in env_proxies() {
-        builder = builder.proxy(proxy);
-    }
-    builder.build().map_err(|e| e.to_string())
+    builder
 }
 
 /// The proxies `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (or their
@@ -100,9 +112,28 @@ fn first_env(names: &[&str]) -> Option<String> {
 /// why) when `options` are rejected. Fails only when even those can't be
 /// set up, as with a broken system certificate store.
 pub fn build_client_with(options: TlsOptions) -> Result<Client, String> {
-    try_build_client(options).or_else(|err| {
+    build_with_fallback(options, try_build_client)
+}
+
+pub(crate) fn build_with_shared_cookies(
+    options: TlsOptions,
+    cookies: &Arc<Jar>,
+) -> Result<Client, String> {
+    build_with_fallback(options, |options| {
+        ordinary_client_builder(options)
+            .cookie_provider(cookies.clone())
+            .build()
+            .map_err(|e| e.to_string())
+    })
+}
+
+fn build_with_fallback(
+    options: TlsOptions,
+    build: impl Fn(TlsOptions) -> Result<Client, String>,
+) -> Result<Client, String> {
+    build(options).or_else(|err| {
         log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
-        try_build_client(TlsOptions::default())
+        build(TlsOptions::default())
     })
 }
 

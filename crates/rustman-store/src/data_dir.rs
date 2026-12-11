@@ -95,7 +95,8 @@ fn lock(data_dir: &Path) -> io::Result<Option<DataDirLock>> {
     }
 }
 
-fn open_read_only(data_dir: &Path) -> rusqlite::Result<Connection> {
+/// Opens an existing workspace for readers such as CLI runs.
+pub fn open_read_only(data_dir: &Path) -> rusqlite::Result<Connection> {
     Connection::open_with_flags(
         data_dir.join(schema::DB_FILE),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

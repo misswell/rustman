@@ -7,7 +7,8 @@ use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
 use rustman_core::variables::Variables;
 use rustman_formats::import::{FormatRegistry, ImportOutcome};
-use rustman_store::{SqliteStore, open_app_data};
+use rustman_service::ServiceSettings;
+use rustman_store::{SqliteStore, open_app_data, open_read_only};
 use serde::Deserialize;
 
 use crate::args::RunOptions;
@@ -26,15 +27,24 @@ pub(crate) struct Loaded {
     pub(crate) overrides: Variables,
     /// Saved globals, below collection and environment scope.
     pub(crate) globals: Variables,
+    pub(crate) local_settings: ServiceSettings,
 }
 
 pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     let file = Path::new(&options.source);
     let from_file = file.is_file();
-    let saved = if from_file && options.env.is_none() {
-        None
+    let data_dir = data_dir(options);
+    let (saved, local_settings) = if !from_file || options.env.is_some() {
+        let (workspace, global, globals, settings) = saved_data(&data_dir)?;
+        (Some((workspace, global, globals)), settings)
     } else {
-        Some(saved_data(&data_dir(options))?)
+        // A collection file can run without a saved workspace.
+        let settings = open_read_only(&data_dir)
+            .ok()
+            .map(SqliteStore::from_connection)
+            .and_then(|store| ServiceSettings::load_session(&store).ok())
+            .unwrap_or_default();
+        (None, settings)
     };
     let workspace = saved.as_ref().map(|(ws, _, _)| ws);
     let (outcome, global, globals) = match &saved {
@@ -73,6 +83,7 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         env,
         overrides,
         globals,
+        local_settings,
     })
 }
 
@@ -86,7 +97,7 @@ fn data_dir(options: &RunOptions) -> PathBuf {
 
 /// The app's saved workspace and global scripts. A directory without the
 /// app's database is an error rather than a new, empty one.
-fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables), String> {
+fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables, ServiceSettings), String> {
     /// The session fields that hold the global scripts.
     #[derive(Deserialize)]
     struct Session {
@@ -126,7 +137,8 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables), String
             (Scripts::default(), Variables::default())
         }
     };
-    Ok((workspace, global, globals))
+    let settings = ServiceSettings::load_session(&store).unwrap_or_default();
+    Ok((workspace, global, globals, settings))
 }
 
 fn saved_collection(ws: &Workspace, name: &str) -> Result<ImportedCollection, String> {

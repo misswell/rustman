@@ -300,7 +300,10 @@ pub(crate) fn sync_service_settings(state: &crate::app::AppState) {
         rustman_core::variables::Variables::parse_lines(&state.global_variables_editor.text());
     settings.globals = globals;
     settings.timeout = state.request_timeout();
-    settings.tls = state.tls_options.clone();
+    settings.tls = state.tls_options;
+    settings
+        .client_certificates
+        .clone_from(&state.client_certificates);
     if let Ok(permission) = state.mcp_permission_mode.parse() {
         settings.permission = permission;
     }

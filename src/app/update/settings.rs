@@ -1,8 +1,9 @@
 use iced::Task;
 
 use crate::app::AppState;
-use crate::message::{Message, SettingsMsg, TlsOption};
-use crate::services::http::TlsPin;
+use crate::message::{ClientCertificateField, Message, SettingsMsg, TlsOption};
+use crate::services::http::{ClientCertificate, ClientCertificateConfigError, TlsPin};
+use crate::state::session::ClientCertificateDraft;
 
 const MIN_ZOOM: f64 = 0.5;
 const MAX_ZOOM: f64 = 2.0;
@@ -46,6 +47,44 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::TlsOptionToggled(option) => {
             toggle_tls(state, option);
             crate::app::ipc::sync_service_settings(state);
+        }
+        SettingsMsg::ClientCertificateInput(field, input) => {
+            let draft = &mut state.client_certificate_draft;
+            let value = match field {
+                ClientCertificateField::Origin => &mut draft.origin,
+                ClientCertificateField::Certificate => &mut draft.certificate,
+                ClientCertificateField::PrivateKey => &mut draft.private_key,
+                ClientCertificateField::RootCa => &mut draft.root_ca,
+            };
+            *value = input.0;
+            draft.error = None;
+        }
+        SettingsMsg::ClientCertificateEdit(index) => {
+            if let Some(item) = state.client_certificates.get(index) {
+                state.client_certificate_draft = ClientCertificateDraft {
+                    origin: item.origin().to_owned(),
+                    certificate: item.certificate().to_string_lossy().into_owned(),
+                    private_key: item.private_key().to_string_lossy().into_owned(),
+                    root_ca: item
+                        .root_ca()
+                        .map_or_else(String::new, |path| path.to_string_lossy().into_owned()),
+                    editing: true,
+                    error: None,
+                };
+            }
+        }
+        SettingsMsg::ClientCertificateSave => save_client_certificate(state),
+        SettingsMsg::ClientCertificateRemove(index) => {
+            if index < state.client_certificates.len() {
+                let removed = state.client_certificates.remove(index);
+                if removed.origin() == state.client_certificate_draft.origin {
+                    state.client_certificate_draft = ClientCertificateDraft::default();
+                }
+                crate::app::ipc::sync_service_settings(state);
+            }
+        }
+        SettingsMsg::ClientCertificateCancel => {
+            state.client_certificate_draft = ClientCertificateDraft::default();
         }
         SettingsMsg::McpEnabledToggled(enabled) => {
             state.mcp_enabled = enabled;
@@ -97,6 +136,45 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+fn save_client_certificate(state: &mut AppState) {
+    let draft = &state.client_certificate_draft;
+    let root_ca = draft.root_ca.trim();
+    let certificate = ClientCertificate::new(
+        &draft.origin,
+        draft.certificate.trim().into(),
+        draft.private_key.trim().into(),
+        (!root_ca.is_empty()).then(|| root_ca.into()),
+    );
+    let certificate = match certificate {
+        Ok(certificate) => certificate,
+        Err(error) => {
+            let t = state.tokens();
+            state.client_certificate_draft.error = Some(match error {
+                ClientCertificateConfigError::Origin => t.tr(
+                    "Enter an HTTPS origin with a host and optional port.",
+                    "请输入包含主机名和可选端口的 HTTPS 源地址。",
+                ),
+                ClientCertificateConfigError::Paths => t.tr(
+                    "Enter absolute local paths for the PEM files.",
+                    "请输入 PEM 文件的本机绝对路径。",
+                ),
+            });
+            return;
+        }
+    };
+    if let Some(existing) = state
+        .client_certificates
+        .iter_mut()
+        .find(|item| item.origin() == certificate.origin())
+    {
+        *existing = certificate;
+    } else {
+        state.client_certificates.push(certificate);
+    }
+    state.client_certificate_draft = ClientCertificateDraft::default();
+    crate::app::ipc::sync_service_settings(state);
 }
 
 fn toggle_tls(state: &mut AppState, option: TlsOption) {

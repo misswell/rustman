@@ -80,6 +80,9 @@ pub struct AppSession {
     /// Pin the handshake to TLS 1.3.
     #[serde(default)]
     pub tls_force_tls13: bool,
+    /// Local certificate references are separate from collections and exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_certificates: Vec<rustman_http::ClientCertificate>,
     /// Check GitHub releases on launch (issue #57). Off by default: old
     /// sessions that predate the setting get the new quiet behavior too.
     #[serde(default)]
@@ -111,6 +114,16 @@ pub struct AppSession {
     /// Host names or IPs MCP may never contact, one per entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_denied_hosts: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct ClientCertificateDraft {
+    pub origin: String,
+    pub certificate: String,
+    pub private_key: String,
+    pub root_ca: String,
+    pub editing: bool,
+    pub error: Option<&'static str>,
 }
 
 impl Default for AppSession {

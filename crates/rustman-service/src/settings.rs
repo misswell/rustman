@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use rustman_core::store::{SessionStore, StoreError};
 use rustman_core::variables::Variables;
-use rustman_http::TlsOptions;
+use rustman_http::{ClientCertificate, TlsOptions};
 
 use crate::error::ServiceError;
 
@@ -85,6 +86,7 @@ pub struct ServiceSettings {
     pub timeout: Duration,
     pub body_limit: usize,
     pub tls: TlsOptions,
+    pub client_certificates: Vec<ClientCertificate>,
     pub permission: PermissionMode,
     pub network: NetworkPolicy,
     /// Values shared by every entry point below environment scope.
@@ -99,6 +101,7 @@ impl Default for ServiceSettings {
             timeout: DEFAULT_TIMEOUT,
             body_limit: HARD_BODY_LIMIT,
             tls: TlsOptions::default(),
+            client_certificates: Vec::new(),
             permission: PermissionMode::default(),
             network: NetworkPolicy::default(),
             globals: Variables::default(),
@@ -107,6 +110,13 @@ impl Default for ServiceSettings {
 }
 
 impl ServiceSettings {
+    /// Reads the locally saved settings from the same session used by the GUI.
+    pub fn load_session(store: &impl SessionStore) -> Result<Self, StoreError> {
+        Ok(store
+            .load_session::<StoredSession>()?
+            .map_or_else(Self::default, |session| session.settings()))
+    }
+
     /// A timeout inside the hard bounds, with anything under a second taken
     /// as a mistake and replaced by the default, as the app does.
     pub fn clamped_timeout(&self, requested: Option<Duration>) -> Duration {
@@ -144,6 +154,8 @@ pub(crate) struct StoredSession {
     pub tls_force_tls12: bool,
     #[serde(default)]
     pub tls_force_tls13: bool,
+    #[serde(default)]
+    pub client_certificates: Vec<ClientCertificate>,
     #[serde(default)]
     pub mcp_permission_mode: Option<String>,
     #[serde(default = "default_true")]
@@ -183,6 +195,7 @@ impl StoredSession {
                 http1_only: self.tls_http1_only,
                 pin,
             },
+            client_certificates: self.client_certificates.clone(),
             permission,
             network: NetworkPolicy {
                 allow_private: self.mcp_allow_private,

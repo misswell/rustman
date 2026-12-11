@@ -593,3 +593,47 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
         serde_json::json!([{ "name": "global", "passed": true }])
     );
 }
+
+#[test]
+fn cli_uses_local_client_certificate_settings_for_saved_and_file_collections() {
+    let dir = TempDir::new("cli-mtls");
+    let origin = "https://127.0.0.1:1";
+    let certificate = dir.path().join("local-client-cert.pem");
+    let key = dir.path().join("local-client-key.pem");
+    saved_workspace(dir.path(), origin);
+    let mut store = SqliteStore::open(dir.path()).unwrap();
+    store
+        .save_session(&serde_json::json!({
+            "client_certificates": [{
+                "origin": origin,
+                "certificate": certificate,
+                "private_key": key,
+                "root_ca": null
+            }]
+        }))
+        .unwrap();
+    drop(store);
+    let file = collection_file(&dir);
+    let data_dir = dir.path().to_str().unwrap();
+
+    for source in ["Shop", file.as_str()] {
+        let output = cli(&[
+            "run",
+            source,
+            "--data-dir",
+            data_dir,
+            "--request",
+            "Healthy",
+            "--var",
+            &format!("base={origin}"),
+            "--json",
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = stdout(&output);
+        assert!(report.contains("mTLS client certificate"), "{report}");
+        for path in [certificate.as_path(), key.as_path()] {
+            assert!(!report.contains(path.to_str().unwrap()));
+            assert!(!stderr(&output).contains(path.to_str().unwrap()));
+        }
+    }
+}

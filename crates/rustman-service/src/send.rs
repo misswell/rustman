@@ -9,7 +9,6 @@ use rustman_core::run::{Runner, SendOptions as TransportOptions};
 use rustman_core::script::{prepare, run_tests};
 use rustman_core::store::Change;
 use rustman_core::variables::{Resolver, Scope};
-use rustman_http::ReqwestTransport;
 use rustman_script::Engine;
 use tokio_util::sync::CancellationToken;
 
@@ -142,11 +141,10 @@ impl Service {
                 ..HttpResponse::default()
             },
             Ok(_) => {
-                let client = self.client()?;
                 let timeout = settings.clamped_timeout(options.timeout);
                 let body_limit = settings.clamped_body_limit(options.body_limit);
                 let runner = Runner::new(
-                    ReqwestTransport::new(client),
+                    self.transport(&settings)?,
                     TransportOptions {
                         timeout,
                         body_limit,

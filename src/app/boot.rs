@@ -307,6 +307,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         global_test_editor: iced::widget::text_editor::Content::new(),
         global_variables_editor: iced::widget::text_editor::Content::new(),
         tls_options: crate::services::http::TlsOptions::default(),
+        client_certificates: Vec::new(),
+        client_certificate_draft: Default::default(),
         session_dirty: false,
         session_changed_at: std::time::Instant::now(),
         keyboard_modifiers: iced::keyboard::Modifiers::default(),

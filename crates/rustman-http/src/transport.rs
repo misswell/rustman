@@ -1,11 +1,15 @@
+use std::sync::Arc;
 use std::time::Instant;
 
+use reqwest::cookie::Jar;
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Client, StatusCode};
 use rustman_core::domain::resolved::ResolvedRequest;
 use rustman_core::domain::response::Redirect;
 use rustman_core::run::{HttpTransport, Response, SendOptions, TransportError};
 
+use crate::client::{TlsOptions, build_with_shared_cookies};
+use crate::client_certificate::{self, ClientCertificate};
 use crate::error::SendError;
 use crate::request::Built;
 use crate::{digest, redirect, request, response};
@@ -15,13 +19,39 @@ use crate::{digest, redirect, request, response};
 #[derive(Debug, Clone)]
 pub struct ReqwestTransport {
     client: Client,
+    cookies: Arc<Jar>,
+    tls: TlsOptions,
+    client_certificates: Vec<ClientCertificate>,
 }
 
 impl ReqwestTransport {
     /// Use a client from [`crate::build_client_with`] or disable reqwest's
     /// automatic redirects so this transport can guard each hop before sending.
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            cookies: Arc::default(),
+            tls: TlsOptions::default(),
+            client_certificates: Vec::new(),
+        }
+    }
+
+    /// Builds the shared send transport with a cookie jar used by both
+    /// ordinary and client-certificate connections.
+    pub fn with_tls(tls: TlsOptions) -> Result<Self, String> {
+        let cookies = Arc::default();
+        let client = build_with_shared_cookies(tls, &cookies)?;
+        Ok(Self {
+            client,
+            cookies,
+            tls,
+            client_certificates: Vec::new(),
+        })
+    }
+
+    pub fn with_client_certificates(mut self, certificates: Vec<ClientCertificate>) -> Self {
+        self.client_certificates = certificates;
+        self
     }
 }
 
@@ -31,7 +61,7 @@ impl HttpTransport for ReqwestTransport {
         request: ResolvedRequest<'_>,
         options: &SendOptions,
     ) -> Result<Response, TransportError> {
-        exchange(&self.client, request, options)
+        exchange(self, request, options)
             .await
             .map_err(|e| TransportError::new(e.to_string()))
     }
@@ -40,7 +70,7 @@ impl HttpTransport for ReqwestTransport {
 /// Sends `request`, following redirects by hand (see [`redirect::follow`]),
 /// all within one timeout.
 async fn exchange(
-    client: &Client,
+    transport: &ReqwestTransport,
     request: ResolvedRequest<'_>,
     options: &SendOptions,
 ) -> Result<Response, SendError> {
@@ -52,14 +82,22 @@ async fn exchange(
         request: mut next,
         mut digest,
         has_payload,
-    } = request::build(client, request)?;
+    } = request::build(&transport.client, request)?;
     let origin = next.url().origin();
+    let mut identity = client_certificate::for_request(
+        &transport.client_certificates,
+        next.url(),
+        transport.tls,
+        transport.cookies.clone(),
+    )
+    .await?;
     let mut redirects = Vec::new();
     loop {
         // A streamed body (a multipart upload) can't be sent twice, so its
         // redirect is returned rather than followed.
         let again = next.try_clone();
         *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
+        let client = identity.as_ref().unwrap_or(&transport.client);
         let mut response = client.execute(next).await.map_err(SendError::Transport)?;
         if response.status() == StatusCode::UNAUTHORIZED
             && let Some((user, pass)) = &digest
@@ -95,6 +133,11 @@ async fn exchange(
             status: response.status().as_u16(),
             to: to.to_string(),
         });
+        // Once the chain leaves the original origin it stays identity-free,
+        // even if a later hop returns to an origin with a configured certificate.
+        if again.url().origin() != to.origin() {
+            identity = None;
+        }
         next = redirect::follow(again, response.status(), to, has_payload)?;
     }
 }
