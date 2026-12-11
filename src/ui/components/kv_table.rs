@@ -2,6 +2,8 @@
 //! key at 35 %, the value after a hairline, delete on hover, and a trailing
 //! placeholder row that turns into a real row as soon as it is typed in.
 
+use std::borrow::Cow;
+
 use iced::widget::{Space, checkbox, column, container, hover, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Font, Length, Padding};
 
@@ -25,8 +27,10 @@ pub struct Row<'a, M> {
     /// What the row's messages carry.
     pub id: &'a str,
     pub enabled: bool,
-    pub key: &'a str,
-    pub value: &'a str,
+    /// Owned when a row's text is derived rather than stored (the auth row
+    /// the Headers table mirrors).
+    pub key: Cow<'a, str>,
+    pub value: Cow<'a, str>,
     /// Shown after the value input (a header's value suggestions).
     pub suffix: Option<Element<'a, M>>,
 }
@@ -83,8 +87,8 @@ pub fn kv_table<'a, M: Clone + 'a>(
 
 fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
     let id = r.id;
-    let key = cell(t, "Key", r.key, MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s), a.paste);
-    let value = cell(t, "Value", r.value, MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s), a.paste);
+    let key = cell(t, "Key", r.key.as_ref(), MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s), a.paste);
+    let value = cell(t, "Value", r.value.as_ref(), MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s), a.paste);
     let mut value_cell = row![value].align_y(Alignment::Center);
     if let Some(suffix) = r.suffix {
         value_cell = value_cell.push(suffix);
@@ -142,8 +146,8 @@ fn framed<'a, M: 'a>(t: &'a Tokens, content: iced::widget::Row<'a, M>) -> Elemen
 /// A borderless input; values too large to edit inline show a preview.
 fn cell<'a, M: Clone + 'a>(
     t: &'a Tokens,
-    placeholder: &'a str,
-    value: &'a str,
+    placeholder: &str,
+    value: &str,
     font: Font,
     id: Option<iced::widget::Id>,
     on_input: impl Fn(String) -> M + Copy + 'a,

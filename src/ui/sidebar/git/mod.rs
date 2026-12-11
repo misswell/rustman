@@ -18,6 +18,7 @@ use crate::ui::theme::{
     CONTROL_SM, HAIRLINE, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
     TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
+use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 
 /// The commit message box, focused when a switch prompt sends the user to
 /// commit first.
@@ -89,7 +90,10 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         text(repo_name).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
         Space::new().width(Length::Fill),
         icons::git_branch().size(ICON_SM).color(t.text_muted),
-        text(branch).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
+        on_baseline(
+            text(branch).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
+            baseline_shift(TEXT_SM, Face::Medium, TEXT_CAPTION, Face::Mono),
+        ),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);

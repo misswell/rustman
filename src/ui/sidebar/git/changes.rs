@@ -14,7 +14,7 @@ use crate::ui::theme::{
     CONTROL_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
     TEXT_SM, Tokens,
 };
-use crate::ui::tree_label::{Face, Measured};
+use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 
 use super::section;
 
@@ -81,7 +81,10 @@ fn badge(t: &'static Tokens, change: &str) -> Element<'static, Message> {
         "renamed" => ("R", t.accent_text),
         _ => ("M", t.status.warning),
     };
-    text(letter).size(TEXT_CAPTION).font(MONO).color(color).width(CONTROL_SM).into()
+    on_baseline(
+        text(letter).size(TEXT_CAPTION).font(MONO).color(color).width(CONTROL_SM),
+        baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+    )
 }
 
 fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
@@ -145,8 +148,14 @@ fn commit_row<'a>(
     let base = container(
         row![
             label.view(fitted.as_deref(), t.text, t),
-            text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
-            text(ago).size(TEXT_CAPTION).color(t.text_subtle),
+            on_baseline(
+                text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
+                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+            ),
+            on_baseline(
+                text(ago).size(TEXT_CAPTION).color(t.text_subtle),
+                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+            ),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center),

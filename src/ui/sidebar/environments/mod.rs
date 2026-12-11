@@ -19,6 +19,7 @@ use crate::ui::theme::{
     SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG,
     TEXT_MD, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM, line,
 };
+use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 
 /// The chevron box in front of each name, as in the collections tree.
 const DISCLOSURE: f32 = ICON_LG;
@@ -124,12 +125,13 @@ fn environment_row<'a>(
     ]
     .align_y(Alignment::Center);
     if env.is_active {
-        content = content.push(
+        content = content.push(on_baseline(
             text(t.tr("Active", "当前使用"))
                 .size(TEXT_CAPTION)
                 .font(UI_FONT_MEDIUM)
                 .color(t.accent_text),
-        );
+            baseline_shift(TEXT_MD, Face::Medium, TEXT_CAPTION, Face::Medium),
+        ));
     }
     let active = env.is_active;
     let fill = active.then_some(t.accent_soft);

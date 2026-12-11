@@ -10,6 +10,17 @@ mod row;
 pub use cache::TreeCache;
 pub use row::{METHOD_COLUMN, METHOD_GAP, method_label};
 
+/// The method as the narrow column shows it: methods longer than four
+/// characters keep only their first three (`OPTIONS` → `OPT`), so the column
+/// fits `POST` instead of the widest method and leaves more room for names.
+pub fn short_method(method: &str) -> String {
+    if method.chars().count() > 4 {
+        method.chars().take(3).collect()
+    } else {
+        method.to_owned()
+    }
+}
+
 use std::ops::Range;
 
 use iced::widget::{Space, column, container, responsive, row as hrow, text};

@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use crate::state::response_view::{ResponseView, Sent};
 use iced::widget::text_editor;
 use iced_code_editor::CodeEditor;
@@ -354,7 +355,109 @@ pub struct StripLabel {
     pub cut: bool,
 }
 
+/// The id of the row the Headers table shows for the Auth tab's settings.
+/// Real header rows have UUIDs, so it cannot collide.
+pub const AUTH_ROW_ID: &str = "auth-header";
+
 impl RequestTabState {
+    /// The header the Auth tab's settings send, as `(name, value)`, for the
+    /// mirrored row the Headers table shows. `None` when auth is off. Values
+    /// are the raw settings, not template-resolved, like every row in that
+    /// table; the JWT scheme's per-request token is shown as a placeholder.
+    pub fn auth_header_row(&self) -> Option<(String, String)> {
+        Some(match self.auth_type {
+            AuthType::None => return None,
+            AuthType::Bearer => ("Authorization".to_owned(), format!("Bearer {}", self.bearer_token)),
+            AuthType::Basic => {
+                let encoded = base64::engine::general_purpose::STANDARD
+                    .encode(format!("{}:{}", self.basic_user, self.basic_pass));
+                ("Authorization".to_owned(), format!("Basic {encoded}"))
+            }
+            AuthType::ApiKey => (self.api_key_name.clone(), self.api_key_value.clone()),
+            AuthType::Cookie => ("Cookie".to_owned(), self.cookie_string.clone()),
+            AuthType::JwtUser => ("Authorization".to_owned(), "Bearer <signed per request>".to_owned()),
+        })
+    }
+
+    /// Writes a header name typed into the mirrored auth row back onto the
+    /// auth settings: `Cookie` picks cookie auth, a name a scheme fixes
+    /// (`Authorization`) leaves that scheme alone, and any other name is a
+    /// header API key carrying the value the row already showed.
+    pub fn set_auth_key(&mut self, key: &str) {
+        let value = self.auth_header_row().map(|(_, value)| value).unwrap_or_default();
+        if key.eq_ignore_ascii_case("cookie") {
+            self.auth_type = AuthType::Cookie;
+            self.cookie_string = value;
+            return;
+        }
+        if key.eq_ignore_ascii_case("authorization")
+            && matches!(self.auth_type, AuthType::Bearer | AuthType::Basic | AuthType::JwtUser)
+        {
+            return;
+        }
+        if self.auth_type == AuthType::ApiKey {
+            self.api_key_name = key.to_owned();
+            return;
+        }
+        // A different name is no Authorization scheme: send exactly this
+        // header, which is what header API key auth does.
+        self.auth_type = AuthType::ApiKey;
+        self.api_key_name = key.to_owned();
+        self.api_key_value = value;
+        self.api_key_location = ApiKeyLocation::Header;
+    }
+
+    /// Writes a value typed into the mirrored auth row back onto the auth
+    /// settings. An `Authorization` value that is Bearer or Basic lands on
+    /// that scheme, even when the row is currently a header API key, so
+    /// retyping `Bearer …` after clearing the row returns to Bearer.
+    pub fn set_auth_value(&mut self, value: &str) {
+        let key = self.auth_header_row().map(|(key, _)| key).unwrap_or_default();
+        if key.eq_ignore_ascii_case("authorization") && self.set_authorization(value) {
+            return;
+        }
+        if self.auth_type == AuthType::ApiKey {
+            self.api_key_value = value.to_owned();
+            return;
+        }
+        if key.eq_ignore_ascii_case("cookie") {
+            self.auth_type = AuthType::Cookie;
+            self.cookie_string = value.to_owned();
+            return;
+        }
+        self.auth_type = AuthType::ApiKey;
+        self.api_key_name = key;
+        self.api_key_value = value.to_owned();
+        self.api_key_location = ApiKeyLocation::Header;
+    }
+
+    /// Sets Bearer or Basic auth from an `Authorization` value; `false` when
+    /// the value is neither, so the caller keeps it as a plain header.
+    fn set_authorization(&mut self, value: &str) -> bool {
+        let Some((scheme, credentials)) = value.split_once(' ') else {
+            return false;
+        };
+        if scheme.eq_ignore_ascii_case("bearer") {
+            self.auth_type = AuthType::Bearer;
+            self.bearer_token = credentials.trim().to_owned();
+            return true;
+        }
+        if scheme.eq_ignore_ascii_case("basic") {
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(credentials.trim())
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok());
+            if let Some(decoded) = decoded {
+                let (user, pass) = decoded.split_once(':').unwrap_or((&decoded, ""));
+                self.auth_type = AuthType::Basic;
+                self.basic_user = user.to_owned();
+                self.basic_pass = pass.to_owned();
+                return true;
+            }
+        }
+        false
+    }
+
     /// The tab as a request: the one conversion from editor state to the
     /// model. Identity is the tab's own; saving sets the collection.
     pub fn to_request(&self) -> rustman_core::domain::model::Request {
@@ -1930,5 +2033,67 @@ mod session_round_trip_tests {
     fn crlf_body_survives_session_round_trip() {
         let raw = "{\r\n  \"a\": 1\r\n}";
         assert_eq!(restore(raw), raw);
+    }
+}
+
+#[cfg(test)]
+mod auth_row_tests {
+    use super::*;
+
+    #[test]
+    fn the_row_shows_the_header_each_scheme_sends() {
+        let mut tab = RequestTabState::new();
+        assert_eq!(tab.auth_header_row(), None, "no auth, no row");
+
+        tab.auth_type = AuthType::Bearer;
+        tab.bearer_token = "t".to_owned();
+        assert_eq!(tab.auth_header_row(), Some(("Authorization".to_owned(), "Bearer t".to_owned())));
+
+        tab.auth_type = AuthType::Basic;
+        tab.basic_user = "u".to_owned();
+        tab.basic_pass = "p".to_owned();
+        assert_eq!(tab.auth_header_row(), Some(("Authorization".to_owned(), "Basic dTpw".to_owned())));
+        // Base64 of the raw credentials round-trips back into the fields.
+        tab.set_auth_value("Basic dTpw");
+        assert_eq!((tab.auth_type.clone(), tab.basic_user.as_str(), tab.basic_pass.as_str()), (AuthType::Basic, "u", "p"));
+
+        tab.auth_type = AuthType::ApiKey;
+        tab.api_key_name = "X-Key".to_owned();
+        tab.api_key_value = "v".to_owned();
+        assert_eq!(tab.auth_header_row(), Some(("X-Key".to_owned(), "v".to_owned())));
+        tab.api_key_location = ApiKeyLocation::Query;
+        tab.set_auth_value("v2");
+        assert_eq!(tab.api_key_location, ApiKeyLocation::Query, "the query location survives");
+        assert_eq!(tab.api_key_value, "v2");
+
+        tab.auth_type = AuthType::Cookie;
+        tab.cookie_string = "a=1".to_owned();
+        assert_eq!(tab.auth_header_row(), Some(("Cookie".to_owned(), "a=1".to_owned())));
+        tab.set_auth_value("b=2");
+        assert_eq!((tab.auth_type.clone(), tab.cookie_string.as_str()), (AuthType::Cookie, "b=2"));
+
+        tab.auth_type = AuthType::JwtUser;
+        assert_eq!(tab.auth_header_row().unwrap().0, "Authorization");
+    }
+
+    #[test]
+    fn a_bare_authorization_value_becomes_a_header_api_key() {
+        let mut tab = RequestTabState::new();
+        // The mirror only exists while auth is on, so the row starts as a
+        // Bearer one and its value is retyped as a raw token.
+        tab.auth_type = AuthType::Bearer;
+        tab.bearer_token = "t".to_owned();
+        tab.set_auth_value("Token abc");
+        assert_eq!(tab.auth_type, AuthType::ApiKey);
+        assert_eq!((tab.api_key_name.as_str(), tab.api_key_value.as_str()), ("Authorization", "Token abc"));
+        assert_eq!(tab.api_key_location, ApiKeyLocation::Header);
+
+        // A new key keeps the whole pair as typed, so what the row shows is
+        // exactly what Custom-Header-API-key auth sends.
+        tab.auth_type = AuthType::Bearer;
+        tab.bearer_token = "t".to_owned();
+        tab.set_auth_key("X-Token");
+        assert_eq!(tab.auth_type, AuthType::ApiKey);
+        assert_eq!((tab.api_key_name.as_str(), tab.api_key_value.as_str()), ("X-Token", "Bearer t"));
     }
 }

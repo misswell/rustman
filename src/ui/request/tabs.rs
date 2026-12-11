@@ -57,7 +57,11 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, open_menu: Option<MenuI
 fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
     match kind {
         RequestTab::Params => tab.params.iter().filter(|p| p.enabled && !p.is_blank()).count(),
-        RequestTab::Headers => tab.headers.iter().filter(|h| h.enabled && !h.key.is_empty()).count(),
+        RequestTab::Headers => {
+            tab.headers.iter().filter(|h| h.enabled && !h.key.is_empty()).count()
+                // The mirrored auth row is a header the request sends.
+                + usize::from(tab.auth_header_row().is_some())
+        }
         _ => 0,
     }
 }
@@ -138,6 +142,10 @@ mod tests {
         tab.params = vec![row("page", true), row("", true), row("off", false)];
         assert_eq!(count(&tab, &RequestTab::Params), 1);
         assert_eq!(count(&tab, &RequestTab::Body), 0);
+        // The Headers tab also counts the row it mirrors from the Auth tab.
+        tab.auth_type = crate::domain::request::AuthType::Bearer;
+        assert_eq!(count(&tab, &RequestTab::Headers), 1);
+        assert_eq!(count(&tab, &RequestTab::Params), 1, "auth is not a param");
     }
 
     #[test]

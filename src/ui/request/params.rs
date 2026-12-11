@@ -34,8 +34,8 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         .map(|p| Row {
             id: p.id.as_str(),
             enabled: p.enabled,
-            key: p.key.as_str(),
-            value: p.value.as_str(),
+            key: std::borrow::Cow::Borrowed(p.key.as_str()),
+            value: std::borrow::Cow::Borrowed(p.value.as_str()),
             suffix: None,
         })
         .collect();

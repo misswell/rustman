@@ -20,7 +20,7 @@ use crate::ui::theme::{
 
 use search::{End, Group, Hit};
 
-use crate::ui::tree_label::{Face, Measured};
+use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 
 /// Inner width of a key cap beyond its label: padding and border.
 const KBD_CHROME: f32 = 2.0 * (SPACE_XS + 2.0) + 2.0 * HAIRLINE;
@@ -231,11 +231,20 @@ fn header<'a>(t: &'static Tokens, group: Group) -> Element<'a, Message> {
 fn hit_row<'a>(t: &'static Tokens, index: usize, hit: &'a Hit, selected: bool) -> Element<'a, Message> {
     let r = &t.on_raised;
     let lead: Element<'a, Message> = match (&hit.method, &hit.target) {
-        (Some(method), _) => text(method.as_str())
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(r.methods.for_method(method))
-            .into(),
+        (Some(method), _) => {
+            let (base_size, base_face) = if hit.host.is_some() {
+                (TEXT_SM, Face::Mono)
+            } else {
+                (TEXT_MD, Face::Regular)
+            };
+            on_baseline(
+                text(method.as_str())
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(r.methods.for_method(method)),
+                baseline_shift(base_size, base_face, TEXT_CAPTION, Face::Mono),
+            )
+        }
         (None, search::Target::Command(i)) => (commands::COMMANDS[*i].icon)().size(ICON_MD).color(r.text_muted).into(),
         (None, _) => Space::new().into(),
     };

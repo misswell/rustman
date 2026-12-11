@@ -6,12 +6,12 @@ use std::sync::Arc;
 use crate::app::AppState;
 use crate::app::request_ops::{format_body, send_request};
 use crate::consts::{IMPORT_FILE_LIMIT, PASTE_GUARD_LEN, URL_GUARD_LEN};
-use crate::domain::request::{BodyType, sync_params_from_url, sync_url_from_params};
+use crate::domain::request::{AuthType, BodyType, sync_params_from_url, sync_url_from_params};
 use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message, PickedFile, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
-use crate::state::tabs::{EditKind, Keeps, RequestTabState, body_syntax, editor_message_edits_content};
+use crate::state::tabs::{AUTH_ROW_ID, EditKind, Keeps, RequestTabState, body_syntax, editor_message_edits_content};
 use rustman_core::text::human_size;
 
 /// Pasted commands above this size parse on the blocking pool, so a huge
@@ -380,6 +380,33 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.headers
                 .push(crate::domain::request::KeyValue::new_empty());
             tab.modified = true;
+        }
+        // The Headers table mirrors the Auth tab as one extra row. Editing,
+        // toggling or deleting it edits the auth settings; it is never stored
+        // as a header, so exports and saved requests stay free of duplicates.
+        RequestMsg::HeaderRemoved(id) if id == AUTH_ROW_ID => {
+            tab.auth_type = AuthType::None;
+            tab.modified = true;
+        }
+        RequestMsg::HeaderToggled(id) if id == AUTH_ROW_ID => {
+            tab.auth_type = AuthType::None;
+            tab.modified = true;
+        }
+        RequestMsg::HeaderKeyChanged(id, v) if id == AUTH_ROW_ID => {
+            if let Some((key, _)) = tab.auth_header_row()
+                && v != key
+            {
+                tab.set_auth_key(&v);
+                tab.modified = true;
+            }
+        }
+        RequestMsg::HeaderValueChanged(id, v) if id == AUTH_ROW_ID => {
+            if let Some((_, value)) = tab.auth_header_row()
+                && v != value
+            {
+                tab.set_auth_value(&v);
+                tab.modified = true;
+            }
         }
         // A row removed since the message was made (a double click on ×)
         // is gone: its messages change nothing.
@@ -947,6 +974,17 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::UrlEdited(Action::Edit(Edit::Paste(_))) | M::Pasted(_) | M::Send | M::TabSelected(_) => Break,
         M::MethodChanged(m) => picked(tab.method != *m, Keeps::Fields),
         M::HeaderAdded | M::ParamAdded => Discrete(Keeps::Fields),
+        // The mirrored auth row edit checkpoints the auth fields like any
+        // other header edit, so undo puts the Auth tab back too.
+        M::HeaderRemoved(id) | M::HeaderToggled(id) if id.as_str() == AUTH_ROW_ID => {
+            picked(tab.auth_type != AuthType::None, Keeps::Fields)
+        }
+        M::HeaderKeyChanged(id, v) if id.as_str() == AUTH_ROW_ID => tab
+            .auth_header_row()
+            .map_or(Skip, |(key, _)| typed(&key, v, K::HeaderKey(id.clone()), Keeps::Fields)),
+        M::HeaderValueChanged(id, v) if id.as_str() == AUTH_ROW_ID => tab
+            .auth_header_row()
+            .map_or(Skip, |(_, value)| typed(&value, v, K::HeaderValue(id.clone()), Keeps::Fields)),
         M::HeaderRemoved(id) | M::HeaderToggled(id) => picked(row(&tab.headers, id).is_some(), Keeps::Fields),
         M::ParamRemoved(id) | M::ParamToggled(id) => picked(row(&tab.params, id).is_some(), Keeps::Fields),
         M::HeaderKeyChanged(id, v) => row(&tab.headers, id).map_or(Skip, |r| field(&r.key, v, K::HeaderKey(id.clone()))),
@@ -3044,6 +3082,67 @@ mod bulk_edit_tests {
         assert_eq!(escape_line_breaks("100% %41"), "100% %41");
         for s in ["a\nb", "%0A", "%250a", "%%0D", "50%2", "%25\n", "é%"] {
             assert_eq!(unescape_line_breaks(&escape_line_breaks(s)), s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod mirrored_auth_row_tests {
+    use super::*;
+
+    #[test]
+    fn edits_in_the_headers_row_write_through_to_the_auth_settings() {
+        let dir = crate::test_support::TempDir::new("auth-row-write-through");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.auth_type = AuthType::Bearer;
+            tab.bearer_token = "old".to_owned();
+        }
+
+        let _ = handle(
+            &mut state,
+            RequestMsg::HeaderValueChanged(AUTH_ROW_ID.to_owned(), "Bearer new".to_owned()),
+        );
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.auth_type, AuthType::Bearer);
+        assert_eq!(tab.bearer_token, "new");
+        assert!(tab.modified);
+
+        let _ = handle(
+            &mut state,
+            RequestMsg::HeaderValueChanged(AUTH_ROW_ID.to_owned(), "Basic dTpw".to_owned()),
+        );
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.auth_type, AuthType::Basic);
+        assert_eq!((tab.basic_user.as_str(), tab.basic_pass.as_str()), ("u", "p"));
+
+        // A plain value becomes a header API key: the same bytes go out,
+        // and the Auth tab shows the scheme that can hold them.
+        let _ = handle(
+            &mut state,
+            RequestMsg::HeaderValueChanged(AUTH_ROW_ID.to_owned(), "Token x".to_owned()),
+        );
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.auth_type, AuthType::ApiKey);
+        assert_eq!(tab.api_key_name, "Authorization");
+        assert_eq!(tab.api_key_value, "Token x");
+    }
+
+    #[test]
+    fn removing_or_disabling_the_row_turns_auth_off_without_storing_a_header() {
+        for message in [
+            RequestMsg::HeaderRemoved(AUTH_ROW_ID.to_owned()),
+            RequestMsg::HeaderToggled(AUTH_ROW_ID.to_owned()),
+        ] {
+            let dir = crate::test_support::TempDir::new("auth-row-off");
+            let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+            state.tabs.active_tab_mut().auth_type = AuthType::Cookie;
+            state.tabs.active_tab_mut().cookie_string = "a=1".to_owned();
+            let _ = handle(&mut state, message);
+            let tab = state.tabs.active_tab();
+            assert_eq!(tab.auth_type, AuthType::None);
+            assert!(tab.headers.is_empty(), "the row is derived, never stored");
         }
     }
 }

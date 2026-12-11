@@ -12,6 +12,7 @@ use crate::ui::theme::{
     CONTROL_SM, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
     TEXT_SM, Tokens,
 };
+use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 
 use super::section;
 
@@ -67,13 +68,28 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         match summary.map(|s| &s.health) {
             Some(RepoHealth::Ready { branch, changes }) => {
                 if *changes > 0 {
-                    content = content.push(text(changes.to_string()).size(TEXT_CAPTION).color(t.status.warning));
+                    content = content.push(on_baseline(
+                        text(changes.to_string()).size(TEXT_CAPTION).color(t.status.warning),
+                        baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+                    ));
                 }
-                content = content.push(text(branch.as_str()).size(TEXT_CAPTION).font(MONO).color(t.text_subtle));
+                content = content.push(on_baseline(
+                    text(branch.as_str()).size(TEXT_CAPTION).font(MONO).color(t.text_subtle),
+                    baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+                ));
             }
-            Some(RepoHealth::Missing) => content = content.push(text(t.tr("Folder missing", "文件夹不存在")).size(TEXT_CAPTION).color(t.status.error)),
-            Some(RepoHealth::NotARepository) => content = content.push(text(t.tr("Not a repo", "不是仓库")).size(TEXT_CAPTION).color(t.status.error)),
-            Some(RepoHealth::Failed(_)) => content = content.push(text(t.tr("Unreadable", "无法读取")).size(TEXT_CAPTION).color(t.status.error)),
+            Some(RepoHealth::Missing) => content = content.push(on_baseline(
+                text(t.tr("Folder missing", "文件夹不存在")).size(TEXT_CAPTION).color(t.status.error),
+                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+            )),
+            Some(RepoHealth::NotARepository) => content = content.push(on_baseline(
+                text(t.tr("Not a repo", "不是仓库")).size(TEXT_CAPTION).color(t.status.error),
+                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+            )),
+            Some(RepoHealth::Failed(_)) => content = content.push(on_baseline(
+                text(t.tr("Unreadable", "无法读取")).size(TEXT_CAPTION).color(t.status.error),
+                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+            )),
             None => {}
         }
         let row_el = selectable_row(t, content.spacing(SPACE_MD), Some(Message::Git(GitMsg::SelectRepo(repo.id.clone()))));

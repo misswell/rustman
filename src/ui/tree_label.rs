@@ -5,8 +5,8 @@
 //! fallback fonts are ignored; the tooltip gate keeps a margin
 //! ([`OVERFLOW_SLACK_PX`]) so the estimate errs toward fewer popups.
 
-use iced::widget::{text, tooltip::Position};
-use iced::{Color, Element, Font, Length};
+use iced::widget::{container, text, tooltip::Position};
+use iced::{Color, Element, Font, Length, Padding};
 
 use crate::consts::{HOVER_TIP_BYTES, LABEL_RENDER_LIMIT, OVERFLOW_SLACK_PX};
 use crate::services::format::head_capped;
@@ -18,6 +18,10 @@ const ELLIPSIS: char = '…';
 const MONO_ADVANCE_EM: f32 = 0.6;
 /// Advance used for glyphs the font lacks, about the Noto Sans mean.
 const FALLBACK_ADVANCE_EM: f32 = 0.55;
+/// Ascent used when a bundled font cannot be parsed.
+const FALLBACK_ASCENT_EM: f32 = 1.0;
+/// iced's default line height, a factor of the font size.
+const DEFAULT_LINE_HEIGHT: f32 = 1.3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
@@ -40,12 +44,22 @@ impl Face {
     fn parsed(self) -> Option<&'static ttf_parser::Face<'static>> {
         static REGULAR: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
         static MEDIUM: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
+        static MONO_FACE: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
         let (cell, data): (&std::sync::OnceLock<ParsedFace>, &'static [u8]) = match self {
             Face::Regular => (&REGULAR, include_bytes!("../../assets/fonts/NotoSans-Regular.ttf")),
             Face::Medium => (&MEDIUM, include_bytes!("../../assets/fonts/NotoSans-Medium.ttf")),
-            Face::Mono => return None,
+            Face::Mono => (&MONO_FACE, include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf")),
         };
         cell.get_or_init(|| ttf_parser::Face::parse(data, 0).ok()).as_ref()
+    }
+
+    /// The font's ascent at `size` px: from the line box's top to the
+    /// baseline, where the shaper puts it.
+    fn ascent(self, size: f32) -> f32 {
+        let ratio = self.parsed().map_or(FALLBACK_ASCENT_EM, |face| {
+            f32::from(face.ascender()) / f32::from(face.units_per_em())
+        });
+        size * ratio
     }
 
     /// Advance of `c` at `size` px.
@@ -61,6 +75,36 @@ impl Face {
             .and_then(|glyph| face.glyph_hor_advance(glyph))
             .map_or(size * FALLBACK_ADVANCE_EM, |adv| f32::from(adv) * scale)
     }
+}
+
+/// How far to lower `size`/`face` text so its baseline meets
+/// `base_size`/`base_face` text beside it when a row centers both line
+/// boxes. Centering boxes is not centering baselines: the bundled fonts
+/// ascend by different fractions of their size, so a smaller label rides
+/// high by the difference. A positive result moves the smaller text down.
+pub fn baseline_shift(base_size: f32, base_face: Face, size: f32, face: Face) -> f32 {
+    baseline_shift_in(DEFAULT_LINE_HEIGHT * base_size, base_size, base_face, size, face)
+}
+
+/// [`baseline_shift`] when the neighbour's line box is not the default
+/// 1.3× its size, but an explicit height (text drawn with a line height).
+pub fn baseline_shift_in(base_line: f32, base_size: f32, base_face: Face, size: f32, face: Face) -> f32 {
+    (DEFAULT_LINE_HEIGHT * size - base_line) / 2.0 + base_face.ascent(base_size) - face.ascent(size)
+}
+
+/// Wraps `label` so a vertically centered row lands its baseline where
+/// [`baseline_shift`] says it belongs.
+pub fn on_baseline<'a, M: 'a>(label: impl Into<Element<'a, M>>, shift: f32) -> Element<'a, M> {
+    if shift.abs() < 0.5 {
+        return label.into();
+    }
+    // The row centers this container; half its top padding becomes the shift.
+    let padding = if shift > 0.0 {
+        Padding { top: 2.0 * shift, ..Padding::ZERO }
+    } else {
+        Padding { bottom: -2.0 * shift, ..Padding::ZERO }
+    };
+    container(label).padding(padding).into()
 }
 
 /// A label with its glyph edges measured once, so fitting it to a width
@@ -195,6 +239,20 @@ mod tests {
     #[test]
     fn mono_advances_are_exact() {
         assert!((width_of("OPTIONS", 10.0, Face::Mono) - 42.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_smaller_label_is_lowered_to_meet_the_baseline_beside_it() {
+        use crate::ui::theme::{TEXT_CAPTION, TEXT_MD};
+
+        // 13 px Noto Sans beside 11 px JetBrains Mono: the mono ascends
+        // less and its line box is shorter, so box-centering leaves it high.
+        let shift = baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono);
+        assert!((shift - 1.38).abs() < 0.1, "shift {shift}");
+        // Same size and face needs no correction.
+        assert_eq!(baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_CAPTION, Face::Mono), 0.0);
+        // A label larger than its neighbour is raised instead.
+        assert!(baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_MD, Face::Regular) < 0.0);
     }
 
     #[test]

@@ -18,12 +18,13 @@ use crate::ui::theme::{
     CONTROL_SM, ICON_LG, ICON_SM, LINE_MD, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS,
     TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, Tokens, line,
 };
-use crate::ui::tree_label::{Face, Measured};
+use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 
 use super::cache::Line;
 use super::drag_row::drag_row;
 use super::menu::{refresh_message, row_menu};
 use super::model::{Row, RowKind};
+use super::short_method;
 
 /// The chevron box in front of collection and folder names.
 const DISCLOSURE: f32 = ICON_LG;
@@ -37,13 +38,13 @@ const RENAME_LONG_HEIGHT: f32 = 3.0 * LINE_MD + 8.0;
 /// Gap between the method column and the name after it.
 pub const METHOD_GAP: f32 = SPACE_MD;
 
-/// Width of the method column alone: the widest method label, on the spacing
-/// grid. The tree uses this width to align request names while keeping
-/// method labels at the start of their nesting level.
+/// Width of the method column alone: the widest short method label, on the
+/// spacing grid. The tree uses this width to align request names while
+/// keeping method labels at the start of their nesting level.
 pub static METHOD_LABEL: LazyLock<f32> = LazyLock::new(|| {
     let widest = HttpMethod::all()
         .iter()
-        .map(|m| Measured::new(m.as_str(), TEXT_CAPTION, Face::Mono).width())
+        .map(|m| Measured::new(short_method(m.as_str()), TEXT_CAPTION, Face::Mono).width())
         .fold(0.0, f32::max);
     (widest / SPACE_XS).ceil() * SPACE_XS
 });
@@ -56,7 +57,7 @@ pub static METHOD_COLUMN: LazyLock<f32> = LazyLock::new(|| *METHOD_LABEL + METHO
 /// list and the open-tabs menu. Callers put [`METHOD_GAP`]
 /// between this and the name.
 pub fn method_label<'a, M: 'a>(method: &str, size: f32, color: Color) -> Element<'a, M> {
-    text(method.to_owned())
+    text(short_method(method))
         .size(size)
         .font(MONO)
         .color(color)
@@ -277,13 +278,15 @@ fn lead_width(row: &Row) -> f32 {
 fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
     let (lead, gap): (Element<'static, Message>, f32) = match &line.row.kind {
         RowKind::Request { method, .. } => (
-            text(method.as_str().to_owned())
-                .size(TEXT_CAPTION)
-                .font(MONO)
-                .color(t.method_color(method.as_str()))
-                .width(*METHOD_LABEL)
-                .wrapping(Wrapping::None)
-                .into(),
+            on_baseline(
+                text(short_method(method.as_str()))
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(t.method_color(method.as_str()))
+                    .width(*METHOD_LABEL)
+                    .wrapping(Wrapping::None),
+                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+            ),
             METHOD_GAP,
         ),
         RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
@@ -464,13 +467,23 @@ mod tests {
     use iced::keyboard::{Key, Modifiers, key};
 
     #[test]
+    fn methods_longer_than_four_characters_keep_three() {
+        assert_eq!(short_method("OPTIONS"), "OPT");
+        assert_eq!(short_method("DELETE"), "DEL");
+        assert_eq!(short_method("PATCH"), "PAT");
+        for kept in ["GET", "POST", "PUT", "HEAD"] {
+            assert_eq!(short_method(kept), kept, "four characters or fewer stay whole");
+        }
+    }
+
+    #[test]
     fn the_method_column_fits_the_widest_method_and_is_one_gap_wide() {
         let widest = HttpMethod::all()
             .iter()
-            .map(|m| Measured::new(m.as_str(), TEXT_CAPTION, Face::Mono).width())
+            .map(|m| Measured::new(short_method(m.as_str()), TEXT_CAPTION, Face::Mono).width())
             .fold(0.0, f32::max);
         for method in HttpMethod::all() {
-            let label = Measured::new(method.as_str(), TEXT_CAPTION, Face::Mono).width();
+            let label = Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
             assert!(
                 *METHOD_LABEL >= label,
                 "{} needs {:.1}px in {:.1}px",
@@ -499,6 +512,70 @@ mod tests {
             modifiers,
             text: Some("z".into()),
             status: text_editor::Status::Focused { is_hovered: false },
+        }
+    }
+
+    /// The method label is nudged down so its baseline meets the name's; the
+    /// fix has to reach the laid-out text, not just the metrics.
+    #[test]
+    fn the_method_label_sits_lower_than_box_centering_would_leave_it() {
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::{Id, Operation};
+        use iced::{Pixels, Rectangle};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        #[derive(Default)]
+        struct Texts(Vec<(String, Rectangle)>);
+
+        impl Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+                self.0.push((text.to_owned(), bounds));
+            }
+        }
+
+        let t = Tokens::for_theme(0);
+        let line = Line {
+            row: Row {
+                id: "request".into(),
+                name: "New Request".into(),
+                depth: 1,
+                kind: RowKind::Request {
+                    collection_id: "collection".into(),
+                    method: HttpMethod::Options,
+                },
+            },
+            label: Measured::new("New Request", TEXT_MD, Face::Regular),
+            fitted: None,
+        };
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")),
+        )
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            body(t, &line),
+            iced::Size::new(400.0, 60.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut texts = Texts::default();
+        ui.operate(&renderer, &mut texts);
+        let method = find(&texts.0, "OPT");
+        let name = find(&texts.0, "New Request");
+        assert!(
+            method.y - name.y > 2.0,
+            "method at {method:?}, name at {name:?}: box-centering alone leaves ~1.3 px"
+        );
+
+        fn find(texts: &[(String, Rectangle)], wanted: &str) -> Rectangle {
+            texts
+                .iter()
+                .find(|(text, _)| text == wanted)
+                .unwrap_or_else(|| panic!("'{wanted}' is laid out: {texts:?}"))
+                .1
         }
     }
 

@@ -22,7 +22,7 @@ use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
     TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
 };
-use crate::ui::tree_label::{Face, Measured};
+use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 
 /// Widget id of the strip's scrollable, so the active tab can be revealed.
 pub const TAB_STRIP_ID: &str = "tab-strip";
@@ -115,7 +115,13 @@ pub(super) fn multi_tab_bar<'a>(state: &'a AppState, show_search: bool, t: &'a T
     let base = column![Space::new().height(TAB_STRIP_HEIGHT - HAIRLINE), hairline(t)];
     let mut strip = row![strip_tabs(state, t)].align_y(Alignment::Center).height(TAB_STRIP_HEIGHT);
     if !state.tabs.shows_start() {
-        strip = strip.push(open_tabs_menu(state, t));
+        // Outside the scroller, so overflowing tabs can never carry the
+        // new-request button off-screen. It sits left of the open-tabs menu,
+        // which is pinned the same way.
+        strip = strip
+            .push(Space::new().width(SPACE_XS))
+            .push(new_tab_button(t))
+            .push(open_tabs_menu(state, t));
     }
     if show_search {
         strip = strip.push(compact_search(t, window_width < SEARCH_COLLAPSE_BELOW));
@@ -125,10 +131,12 @@ pub(super) fn multi_tab_bar<'a>(state: &'a AppState, show_search: bool, t: &'a T
         .into()
 }
 
-/// The scrolling row of tabs plus the new-request button, with a fade over
-/// the right edge while it overflows.
+/// The scrolling row of tabs, with a fade over the right edge while it
+/// overflows. The new-request button lives outside this scroller (see
+/// `multi_tab_bar`) except on the start screen, where a single pristine tab
+/// can never overflow it.
 fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let content_width: f32 = state.tabs.tabs.iter().map(|tab| tab.strip_label.width).sum::<f32>() + SPACE_XS + CONTROL_MD;
+    let content_width: f32 = state.tabs.tabs.iter().map(|tab| tab.strip_label.width).sum::<f32>();
     iced::widget::responsive(move |size| {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
@@ -136,8 +144,9 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             for (i, tab) in state.tabs.tabs.iter().enumerate() {
                 tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, menu_tab_id, t));
             }
+        } else {
+            tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(t));
         }
-        tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(t));
         let scroller = scrollable(tabs)
             .id(TAB_STRIP_ID)
             .direction(scrollable::Direction::Horizontal(
@@ -236,7 +245,10 @@ fn tab_view<'a>(
     let method_color = t.method_color(method_text(tab));
     let content = |end: Element<'a, Message>| {
         row![
-            text(method_text(tab)).font(MONO).size(TEXT_CAPTION).color(method_color),
+            on_baseline(
+                text(method_text(tab)).font(MONO).size(TEXT_CAPTION).color(method_color),
+                baseline_shift(TEXT_SM, Face::Regular, TEXT_CAPTION, Face::Mono),
+            ),
             text(label.text.as_str())
                 .size(TEXT_SM)
                 .wrapping(iced_core::text::Wrapping::None)
@@ -375,10 +387,13 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             .iter()
             .enumerate()
             .map(|(i, tab)| {
-                let method = method_label(
-                    method_text(tab),
-                    TEXT_CAPTION,
-                    t.on_raised.methods.for_method(method_text(tab)),
+                let method = on_baseline(
+                    method_label(
+                        method_text(tab),
+                        TEXT_CAPTION,
+                        t.on_raised.methods.for_method(method_text(tab)),
+                    ),
+                    baseline_shift(TEXT_SM + 1.0, Face::Regular, TEXT_CAPTION, Face::Mono),
                 );
                 Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
                     .lead(method)
@@ -433,7 +448,7 @@ const PALETTE_KEYS: &str = "Ctrl K";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::sidebar::collections::METHOD_COLUMN;
+    use crate::ui::sidebar::collections::{METHOD_COLUMN, short_method};
 
     fn tab_with_url(url: &str) -> RequestTabState {
         let mut tab = RequestTabState::new();
@@ -513,7 +528,7 @@ mod tests {
     #[test]
     fn the_open_tabs_menu_fits_every_method_with_a_gap() {
         for method in crate::domain::request::HttpMethod::all() {
-            let label = Measured::new(method.as_str(), TEXT_CAPTION, Face::Mono).width();
+            let label = Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
             assert!(*METHOD_COLUMN >= label + SPACE_MD, "{} leaves {:.1}px", method.as_str(), *METHOD_COLUMN - label);
         }
     }
@@ -647,6 +662,82 @@ mod tab_menu_tests {
         let open = window_texts(&state);
         assert!(open.iter().any(|t| t == "Duplicate tab"), "{open:?}");
         assert!(open.iter().any(|t| t == "Copy as cURL"), "{open:?}");
+    }
+
+    /// With tabs overflowing, the new-request button is pinned outside the
+    /// scroller: a click where it sits still starts a request, where the old
+    /// in-scroller button had already scrolled off the right edge.
+    #[test]
+    fn the_new_tab_button_stays_visible_when_tabs_overflow() {
+        use iced::advanced::widget::operation::Scrollable;
+
+        #[derive(Default)]
+        struct Scroller(Option<Rectangle>);
+
+        impl Operation for Scroller {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn scrollable(
+                &mut self,
+                id: Option<&Id>,
+                bounds: Rectangle,
+                _content_bounds: Rectangle,
+                _translation: iced::Vector,
+                _state: &mut dyn Scrollable,
+            ) {
+                if id.is_some_and(|id| id == &Id::new(TAB_STRIP_ID)) {
+                    self.0 = Some(bounds);
+                }
+            }
+        }
+
+        let (_dir, mut state) = two_tabs("tab-strip-overflow");
+        for i in 0..12 {
+            state.tabs.new_tab();
+            state
+                .tabs
+                .active_tab_mut()
+                .set_url(format!("https://overflow{i}.test/{}", "segment/".repeat(8)));
+        }
+        sync_strip_labels(&mut state.tabs);
+
+        let mut renderer =
+            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
+                .expect("software renderer");
+        let mut ui = UserInterface::build(crate::ui::layout::view(&state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut scroller = Scroller::default();
+        ui.operate(&renderer, &mut scroller);
+        let strip = scroller.0.expect("the tab strip scroller is laid out");
+        assert!(
+            strip.width < 12.0 * TAB_MIN,
+            "the tabs overflow the strip: {strip:?}"
+        );
+        assert!(
+            strip.width > 500.0,
+            "the scroller fills the strip, so the button sits outside it: {strip:?}"
+        );
+
+        // The row is scroller, gap, new-request button, open-tabs menu.
+        let button = iced::Point::new(
+            strip.x + strip.width + SPACE_XS + CONTROL_MD / 2.0,
+            strip.y + strip.height / 2.0,
+        );
+        let press = iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+        let release = iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left));
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[press, release],
+            iced::mouse::Cursor::Available(button),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages.iter().any(|m| matches!(m, crate::message::Message::Request(RequestMsg::NewTab))),
+            "the new-request button is clickable past the overflowing tabs: {messages:?}"
+        );
     }
 
     #[test]

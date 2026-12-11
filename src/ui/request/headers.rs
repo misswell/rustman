@@ -1,16 +1,20 @@
 //! The Headers tab: a key-value table, with value suggestions on a
 //! Content-Type row.
 
+use std::borrow::Cow;
+
+use iced::widget::{row, text};
 use iced::Element;
 
-use crate::message::{AppMsg, MenuId, Message, RequestMsg};
-use crate::state::tabs::RequestTabState;
-use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
+use crate::domain::request::{ApiKeyLocation, AuthType};
+use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
+use crate::state::tabs::{AUTH_ROW_ID, RequestTabState};
+use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::kv_table::{Actions, Row, kv_table};
 use crate::ui::components::menu::{self, Align, Entry, Item};
-use crate::ui::components::scroll;
+use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
-use crate::ui::theme::{TEXT_SM, Tokens};
+use crate::ui::theme::{SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
 use crate::ui::widgets::kv_table as bulk;
 
 const CONTENT_TYPE_SUGGESTIONS: &[&str] = &[
@@ -66,22 +70,48 @@ pub fn view<'a>(tab: &'a RequestTabState, open_menu: Option<MenuId>, t: &'a Toke
             Message::Request(RequestMsg::HeadersBulkToggle),
         );
     }
-    let rows = tab
-        .headers
-        .iter()
-        .enumerate()
-        .map(|(i, h)| Row {
-            id: h.id.as_str(),
-            enabled: h.enabled,
-            key: h.key.as_str(),
-            value: h.value.as_str(),
-            suffix: h
-                .key
-                .eq_ignore_ascii_case("content-type")
-                .then(|| suggestions(i, &h.id, open_menu == Some(MenuId::HeaderSuggestions(i)), t)),
-        })
-        .collect();
-    scroll::vertical(t, kv_table(t, rows, ACTIONS, t.tr("Add header", "添加请求头"), Some(t.tr(HELP, "没有自定义请求头。Content-Type 由正文类型决定，认证请求头来自 Auth 标签。")))).into()
+    let mut rows: Vec<Row<'_, Message>> = Vec::new();
+    // The Auth tab's settings as the header they send, so the table shows
+    // everything that goes out; edits here write back into the Auth tab.
+    if let Some((key, value)) = tab.auth_header_row() {
+        rows.push(Row {
+            id: AUTH_ROW_ID,
+            enabled: true,
+            key: Cow::Owned(key),
+            value: Cow::Owned(value),
+            suffix: Some(auth_suffix(tab, t)),
+        });
+    }
+    rows.extend(tab.headers.iter().enumerate().map(|(i, h)| Row {
+        id: h.id.as_str(),
+        enabled: h.enabled,
+        key: Cow::Borrowed(h.key.as_str()),
+        value: Cow::Borrowed(h.value.as_str()),
+        suffix: h
+            .key
+            .eq_ignore_ascii_case("content-type")
+            .then(|| suggestions(i, &h.id, open_menu == Some(MenuId::HeaderSuggestions(i)), t)),
+    }));
+    scroll::vertical(t, kv_table(t, rows, ACTIONS, t.tr("Add header", "添加请求头"), Some(t.tr(HELP, "没有自定义请求头。Content-Type 由正文类型决定；认证请求头来自 Auth 标签，并显示在上方。")))).into()
+}
+
+/// The auth row's trailing badge: it says where auth is edited and, for a
+/// query API key, that the pair goes in the URL instead of a header.
+fn auth_suffix<'a>(tab: &RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let mut content = row![].spacing(SPACE_XS).align_y(iced::Alignment::Center);
+    if tab.auth_type == AuthType::ApiKey && tab.api_key_location == ApiKeyLocation::Query {
+        content = content.push(text(t.tr("Query", "查询参数")).size(TEXT_CAPTION).color(t.text_muted));
+    }
+    let link = icon_button(t, icons::lock().size(TEXT_SM), IconSize::Small)
+        .on_press(Message::Request(RequestMsg::TabSelected(RequestTab::Auth)));
+    content
+        .push(tooltip(
+            t,
+            link,
+            t.tr("Auth headers are edited in the Auth tab", "认证请求头在 Auth 标签页中编辑"),
+            None,
+        ))
+        .into()
 }
 
 fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'a, Message> {

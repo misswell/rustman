@@ -16,6 +16,7 @@ use crate::ui::theme::{
     CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, LINE_MD, MONO, ROW_HEIGHT, SPACE_LG,
     SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, line,
 };
+use crate::ui::tree_label::{Face, baseline_shift_in, on_baseline};
 
 use super::{Dialog, MEDIUM, cancel, confirm, label, note, panel, title};
 
@@ -42,7 +43,10 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     let tab = state.tabs.tabs.iter().find(|t| t.id == dialog.tab_id).unwrap_or_else(|| state.tabs.active_tab());
     let method = tab.method.as_str();
     let subtitle = row![
-        text(method).size(TEXT_CAPTION).font(MONO).color(t.on_raised.methods.for_method(method)),
+        on_baseline(
+            text(method).size(TEXT_CAPTION).font(MONO).color(t.on_raised.methods.for_method(method)),
+            baseline_shift_in(LINE_MD, TEXT_SM, Face::Mono, TEXT_CAPTION, Face::Mono),
+        ),
         text(tab.url.as_str())
             .size(TEXT_SM)
             .line_height(line(LINE_MD))
