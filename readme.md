@@ -67,6 +67,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
 - **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
+- **Tabs you can reorder.** Drag a tab sideways along the strip and it takes the slot under the cursor; the order is saved with the session. Closing a tab with unsaved edits offers **Save changes**, **Discard changes** or **Cancel**.
 - **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar.
 - **Interface language.** Choose English or 简体中文 in Settings → General. RustmanX remembers the choice after restart.
 - **Portable Linux build.** No WebKitGTK, GTK or pdfium dependency, so one binary runs on Debian, Arch, NixOS, immutable distros and minimal systems. HTML responses show as readable text.
@@ -126,7 +127,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 ### Self update
 
-Settings → About → Updates checks GitHub releases and installs a newer one in place: **Check for updates**, then **Download and install**, then **Restart to update**. The same steps sit on the status-bar chip, so an update is never only announced. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
+Settings → About → Updates checks GitHub releases and installs a newer one in place: **Check for updates**, then **Download and install** with a progress bar, then **Restart to update**. The same steps sit on the status-bar chip, so an update is never only announced. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
 
 ## Scripting
 

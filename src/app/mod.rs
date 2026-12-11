@@ -37,12 +37,31 @@ pub struct Chrome {
     pub window: Option<iced::Size>,
     /// The tab strip's horizontal scroll, for its edge fades.
     pub strip: StripScroll,
+    /// A press on the tab strip that may become a drag. Cleared on release;
+    /// tabs reorder live, as the cursor crosses their midpoints.
+    pub tab_drag: Option<TabDrag>,
     /// Copy as cURL keeps `{{variables}}` instead of filling them in.
     pub curl_keep_variables: bool,
     /// Why the last update check failed, for a quiet note in Settings.
     #[cfg(feature = "self-update")]
     pub update_check_error: Option<String>,
 }
+
+/// A press on the tab strip being tracked as a possible drag. A click has to
+/// keep its meaning, so nothing moves until the cursor passes
+/// [`TAB_DRAG_THRESHOLD`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabDrag {
+    /// Cursor x where the press landed, in the strip's content coordinates.
+    /// The first move after the press supplies it.
+    pub origin: Option<f32>,
+    /// Index of the tab being dragged, which changes as it moves.
+    pub index: usize,
+    pub dragging: bool,
+}
+
+/// How far the cursor travels before a press on a tab counts as a drag.
+pub const TAB_DRAG_THRESHOLD: f32 = 4.0;
 
 /// Where the tab strip is scrolled to, as last reported by the strip.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -123,6 +142,10 @@ pub struct AppState {
     pub storage_error: Option<String>,
     /// The modified tab waiting on the discard confirmation, by id.
     pub close_confirm_tab: Option<String>,
+    /// The tab the close dialog asked to save first: it closes once that
+    /// save goes through, so answering "Save changes" still closes the tab
+    /// a new tab needs a name for.
+    pub close_after_save: Option<String>,
     pub git_restore_confirm: Option<String>,
     pub spinner_frame: u32,
     pub palette_open: bool,
@@ -181,6 +204,9 @@ pub struct AppState {
     /// `self-update` feature is compiled out (package-manager builds).
     #[cfg(feature = "self-update")]
     pub update: UpdateState,
+    /// How far the update download has got: what the progress bar draws.
+    #[cfg(feature = "self-update")]
+    pub update_progress: crate::services::update::Progress,
     /// Check GitHub releases automatically on launch (issue #57). Off means
     /// zero boot-time network: the manual Check button still works. Absent
     /// without the `self-update` feature.
@@ -207,6 +233,14 @@ pub struct AppState {
     pub session_changed_at: std::time::Instant,
     /// Current keyboard modifiers (see `Message::ModifiersChanged`).
     pub keyboard_modifiers: iced::keyboard::Modifiers,
+}
+
+/// Where the update download is, `0.0..=1.0`, when the server announced a
+/// size. `None` for a chunked response, which draws no determinate bar.
+#[cfg(feature = "self-update")]
+pub fn download_fraction(progress: &crate::services::update::Progress) -> Option<f32> {
+    let total = progress.total?;
+    (total > 0).then(|| (progress.received as f32 / total as f32).clamp(0.0, 1.0))
 }
 
 /// State machine for the self-update flow. Only compiled with the

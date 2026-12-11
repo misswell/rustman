@@ -224,10 +224,12 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, and AES-256-GCM. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops, no user-defined functions, no regex. |
 | Command line runner | works | `rustman-cli run`; see the crate table. Each release ships `rustman-cli` archives beside the app. |
 | MCP server | works | `rustman-mcp` with 54 tools, resources and prompts over STDIO, loopback Streamable HTTP or the GUI's local IPC endpoint. See [MCP.md](MCP.md). |
+| Closing a tab with unsaved edits | works | The dialog offers Save changes (in place when the tab already has a home, through the Save dialog for a new tab, then closes), Discard changes, or Cancel. |
 | Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. Settings → About carries the whole sequence (check, download and install, restart); the status-bar chip repeats it while an update is waiting. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |
 | Rename in the collection tree | works | Long names wrap in the inline editor while short names fit on one line. The tree accounts for the editor's added height when deciding which rows to build. Enter or an outside click saves. Escape restores the original name. |
+| Reorder tabs | works | Press a tab and drag sideways: once the cursor passes `TAB_DRAG_THRESHOLD` the tab takes the slot under it, live, and the order is saved with the session. A press shorter than the threshold stays a click. |
 | Tab strip menu | works | Right-click a tab: "Duplicate tab" opens an independent unsaved copy of it beside the original, in front, with the cursor in its URL; "Copy as cURL" puts that tab's request on the clipboard without switching to it (`{{variables}}` filled unless the cURL dialog's keep-variables setting is on). Actions always target the tab the menu named, which need not be the active one. |
 
 ## Roadmap

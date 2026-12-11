@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::archive;
 use crate::error::UpdateError;
-use crate::{Asset, UpdateInfo};
+use crate::{Asset, Progress, UpdateInfo};
 
 /// The update channel: this fork's own releases. Upstream's
 /// (`rust-man-org/rustman`) is a different product — different binary name,
@@ -121,7 +121,11 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
 /// and the user accepted, after making sure it is still newer than
 /// `current` and, when the release lists checksums, that the archive
 /// matches its own.
-pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String, UpdateError> {
+pub(crate) async fn install(
+    update: &UpdateInfo,
+    current: &str,
+    progress: &impl Fn(Progress),
+) -> Result<String, UpdateError> {
     if !version_gt(&update.version, current) {
         return Err(UpdateError::NotNewer {
             version: update.version.clone(),
@@ -130,9 +134,12 @@ pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String
     }
     let client = download_client(current)?;
     let asset = &update.asset;
-    let archive = download(&client, &asset.url, MAX_ARCHIVE_BYTES).await?;
+    let archive = download(&client, &asset.url, MAX_ARCHIVE_BYTES, |received, total| {
+        progress(Progress { received, total });
+    })
+    .await?;
     if let Some(checksums) = &asset.checksums {
-        let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES).await?;
+        let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES, |_, _| {}).await?;
         verify(&archive, &asset.name, &checksums)?;
     }
     tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
@@ -254,7 +261,12 @@ fn is_trusted(url: &Url) -> bool {
 
 /// The body at `url`, read as it streams in, and refused once it passes
 /// `limit` bytes.
-async fn download(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>, UpdateError> {
+async fn download(
+    client: &Client,
+    url: &str,
+    limit: usize,
+    mut on_chunk: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, UpdateError> {
     let mut response = client.get(url).send().await?.error_for_status()?;
     let expected = response
         .content_length()
@@ -263,11 +275,13 @@ async fn download(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>, U
         return Err(UpdateError::TooLarge(limit));
     }
     let mut body = Vec::with_capacity(expected);
+    let total = (expected > 0).then_some(expected as u64);
     while let Some(chunk) = response.chunk().await? {
         if body.len() + chunk.len() > limit {
             return Err(UpdateError::TooLarge(limit));
         }
         body.extend_from_slice(&chunk);
+        on_chunk(body.len() as u64, total);
     }
     Ok(body)
 }
@@ -637,7 +651,9 @@ mod tests {
     #[tokio::test]
     async fn an_install_that_is_not_newer_is_refused_before_any_download() {
         for version in ["1.0.0", "0.9.9"] {
-            let err = install(&update(version), "1.0.0").await.unwrap_err();
+            let err = install(&update(version), "1.0.0", &|_| {})
+                .await
+                .unwrap_err();
             assert!(matches!(err, UpdateError::NotNewer { .. }), "{err}");
         }
     }
@@ -661,18 +677,42 @@ mod tests {
         let client = Client::new();
         let declared = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n".to_vec());
         assert!(matches!(
-            download(&client, &declared, 10).await,
+            download(&client, &declared, 10, |_, _| {}).await,
             Err(UpdateError::TooLarge(10))
         ));
 
         let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         chunked.extend_from_slice(b"8\r\n12345678\r\n8\r\n12345678\r\n0\r\n\r\n");
         assert!(matches!(
-            download(&client, &serve(chunked), 10).await,
+            download(&client, &serve(chunked), 10, |_, _| {}).await,
             Err(UpdateError::TooLarge(10))
         ));
 
         let small = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec());
-        assert_eq!(download(&client, &small, 10).await.unwrap(), b"abc");
+        assert_eq!(
+            download(&client, &small, 10, |_, _| {}).await.unwrap(),
+            b"abc"
+        );
+    }
+
+    /// Progress is reported per chunk, with the announced total, so a UI can
+    /// draw a real bar instead of an indeterminate spinner.
+    #[tokio::test]
+    async fn a_download_reports_its_progress_against_the_announced_size() {
+        let client = Client::new();
+        let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        chunked.extend_from_slice(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
+        let mut seen = Vec::new();
+        let body = download(&client, &serve(chunked), 64, |received, total| {
+            seen.push((received, total));
+        })
+        .await
+        .unwrap();
+        assert_eq!(body, b"abcde");
+        assert_eq!(
+            seen,
+            [(3, None), (5, None)],
+            "chunked responses announce no size"
+        );
     }
 }

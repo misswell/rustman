@@ -161,6 +161,19 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             })
             .width(Length::Fill);
         let scroller = crate::ui::widgets::wheel_horizontal::wheel_horizontal(scroller);
+        // The strip itself hears the press, the moves and the release: a
+        // tab's own area only reports the press, which is also the click
+        // that switches to it, and dragging must keep working past its edge.
+        let dragging = state.chrome.tab_drag.is_some_and(|drag| drag.dragging);
+        let scroller: Element<'a, Message> = mouse_area(scroller)
+            .on_move(|p| Message::Request(RequestMsg::TabDragMoved(p.x)))
+            .on_release(Message::Request(RequestMsg::TabDragReleased))
+            .interaction(if dragging {
+                iced::mouse::Interaction::Grabbing
+            } else {
+                iced::mouse::Interaction::None
+            })
+            .into();
         let strip = state.chrome.strip;
         let left = strip.offset > 0.5;
         let right = content_width - strip.offset > size.width + 0.5;
@@ -285,7 +298,7 @@ fn tab_view<'a>(
     };
     let tab_id = tab.id.clone();
     let area: Element<'a, Message> = mouse_area(card)
-        .on_press(Message::Request(RequestMsg::SwitchTab(index)))
+        .on_press(Message::Request(RequestMsg::TabPressed(index)))
         .on_middle_press(Message::Request(RequestMsg::CloseTab(tab_id.clone())))
         .on_right_press(Message::Request(RequestMsg::TabMenuOpened(tab_id.clone())))
         .into();

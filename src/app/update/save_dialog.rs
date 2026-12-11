@@ -36,7 +36,11 @@ pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> 
         return Task::none();
     };
     match msg {
-        SaveDialogMsg::Close => state.save_dialog = None,
+        SaveDialogMsg::Close => {
+            // Dismissing the dialog cancels the close it was opened for.
+            state.close_after_save = None;
+            state.save_dialog = None;
+        }
         SaveDialogMsg::NameChanged(name) => dialog.name = name,
         SaveDialogMsg::ParentSelected(id) => {
             dialog.parent = Some(id);
@@ -79,7 +83,20 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         name.clone_into(&mut tab.title);
     }
     let placement = Placement::last_in(state, collection_id, group_id);
-    save_request(state, &dialog.tab_id, uuid::Uuid::new_v4().to_string(), placement)
+    let saved = save_request(state, &dialog.tab_id, uuid::Uuid::new_v4().to_string(), placement);
+    // The close dialog that opened this Save dialog is answered by the save:
+    // the tab closes now that it has a home, unless the write was refused.
+    if state.close_after_save.as_deref() == Some(dialog.tab_id.as_str())
+        && state
+            .tabs
+            .tabs
+            .iter()
+            .any(|t| t.id == dialog.tab_id && !t.modified)
+    {
+        state.close_after_save = None;
+        super::request::close_tab(state, &dialog.tab_id);
+    }
+    saved
 }
 
 fn destination(state: &mut AppState, dialog: &SaveDialog) -> Option<(String, Option<String>)> {

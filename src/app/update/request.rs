@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::app::AppState;
-use crate::app::request_ops::{format_body, send_request};
+use crate::app::request_ops::{current_placement, format_body, save_request, send_request};
 use crate::consts::{IMPORT_FILE_LIMIT, PASTE_GUARD_LEN, URL_GUARD_LEN};
 use crate::domain::request::{AuthType, BodyType, sync_params_from_url, sync_url_from_params};
 use crate::jobs::JobKind;
@@ -107,6 +107,23 @@ fn toggle_bulk_editor(
     }
 }
 
+/// The slot holding `x`, in the strip's content coordinates: dragging a tab
+/// onto a neighbour's slot swaps the two, so the strip shows the result as
+/// the cursor moves instead of needing a separate drop line.
+fn drop_index(widths: &[f32], x: f32) -> usize {
+    if x <= 0.0 {
+        return 0;
+    }
+    let mut left = 0.0;
+    for (index, width) in widths.iter().enumerate() {
+        if x < left + width {
+            return index;
+        }
+        left += width;
+    }
+    widths.len().saturating_sub(1)
+}
+
 /// Rewrites the URL's query from the params table after a table edit.
 fn sync_url_to_params(tab: &mut RequestTabState) {
     let url = sync_url_from_params(&tab.url, &tab.params);
@@ -129,7 +146,7 @@ fn request_close(state: &mut AppState, id: String) {
 
 /// Closes `id` and forgets the tab strip's menu if it was open on it: the
 /// menu would otherwise point at a tab that is gone.
-fn close_tab(state: &mut AppState, id: &str) {
+pub(super) fn close_tab(state: &mut AppState, id: &str) {
     state.tabs.close(id);
     if state.chrome.tab_menu.as_deref() == Some(id) {
         state.chrome.tab_menu = None;
@@ -367,6 +384,30 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
             return Task::none();
         }
+        // Answering "Save changes" saves the tab and then closes it. A tab
+        // that already lives in a collection is written in place; a new one
+        // needs a name and a destination, so the Save dialog asks for them
+        // and the close happens once that save goes through.
+        RequestMsg::SaveAndCloseTab => {
+            let Some(id) = state.close_confirm_tab.take() else {
+                return Task::none();
+            };
+            if let Some((request_id, placement)) = current_placement(state, &id) {
+                let task = save_request(state, &id, request_id, placement);
+                // A read-only or unopened database leaves the tab modified.
+                if state.tabs.tabs.iter().any(|t| t.id == id && !t.modified) {
+                    close_tab(state, &id);
+                }
+                return task;
+            }
+            // The Save dialog works on the active tab, so bring the one the
+            // close dialog named to the front first.
+            if let Some(index) = state.tabs.tabs.iter().position(|t| t.id == id) {
+                state.tabs.switch_to(index);
+            }
+            state.close_after_save = Some(id);
+            return super::save_dialog::save(state);
+        }
         RequestMsg::CancelCloseTab => {
             state.close_confirm_tab = None;
             return Task::none();
@@ -375,6 +416,47 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             state.tabs.switch_to(i);
             return Task::none();
         }
+        // A press on a tab is already a switch; the drag that may follow
+        // starts from that tab and reorders live, so the strip shows where
+        // the tab would land rather than needing a drop indicator.
+        RequestMsg::TabPressed(i) => {
+            state.tabs.switch_to(i);
+            state.chrome.tab_drag = Some(crate::app::TabDrag {
+                origin: None,
+                index: i,
+                dragging: false,
+            });
+        }
+        RequestMsg::TabDragMoved(x) => {
+            let offset = state.chrome.strip.offset;
+            let Some(drag) = state.chrome.tab_drag.as_mut() else {
+                return Task::none();
+            };
+            let content_x = x + offset;
+            match drag.origin {
+                // The press carries no position of its own; the first move
+                // after it stands in for it.
+                None => drag.origin = Some(content_x),
+                Some(origin) => {
+                    drag.dragging |= (content_x - origin).abs() > crate::app::TAB_DRAG_THRESHOLD;
+                }
+            }
+            let (dragging, index) = (drag.dragging, drag.index);
+            if !dragging {
+                return Task::none();
+            }
+            let widths: Vec<f32> = state.tabs.tabs.iter().map(|t| t.strip_label.width).collect();
+            let target = drop_index(&widths, content_x);
+            if target == index {
+                return Task::none();
+            }
+            state.tabs.move_tab(index, target);
+            state.session_dirty = true;
+            if let Some(drag) = state.chrome.tab_drag.as_mut() {
+                drag.index = target;
+            }
+        }
+        RequestMsg::TabDragReleased => state.chrome.tab_drag = None,
         RequestMsg::Send => return send(state),
         RequestMsg::HeaderAdded => {
             tab.headers
@@ -2563,6 +2645,78 @@ fn guess_mime(name: &str) -> Option<String> {
         _ => return None,
     };
     Some(m.to_owned())
+}
+
+#[cfg(test)]
+mod tab_drag_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    fn ids(state: &AppState) -> Vec<String> {
+        state.tabs.tabs.iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// Three tabs, each 120 px wide so a 120 px step is one slot.
+    fn three_wide_tabs(dir: &TempDir) -> (AppState, Vec<String>) {
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.new_tab();
+        state.tabs.new_tab();
+        for tab in &mut state.tabs.tabs {
+            tab.strip_label.width = 120.0;
+        }
+        let before = ids(&state);
+        (state, before)
+    }
+
+    #[test]
+    fn the_slot_is_the_one_the_cursor_sits_in() {
+        let widths = [100.0, 100.0, 100.0];
+        assert_eq!(drop_index(&widths, -20.0), 0);
+        assert_eq!(drop_index(&widths, 0.0), 0);
+        assert_eq!(drop_index(&widths, 99.9), 0);
+        assert_eq!(drop_index(&widths, 100.0), 1, "the cursor crosses into the next tab");
+        assert_eq!(drop_index(&widths, 299.0), 2);
+        assert_eq!(drop_index(&widths, 900.0), 2, "past the last tab it stays there");
+    }
+
+    /// Pressing a tab switches to it; only a drag past the threshold
+    /// reorders, so a click keeps closing nothing and staying put.
+    #[test]
+    fn a_drag_past_the_threshold_moves_the_tab_into_the_next_slot() {
+        let dir = TempDir::new("tab-drag");
+        let (mut state, before) = three_wide_tabs(&dir);
+        let _ = handle(&mut state, RequestMsg::TabPressed(0));
+        let _ = handle(&mut state, RequestMsg::TabDragMoved(60.0));
+        assert_eq!(ids(&state), before, "the press alone moves nothing");
+        let _ = handle(&mut state, RequestMsg::TabDragMoved(130.0));
+        assert_eq!(ids(&state), [before[1].clone(), before[0].clone(), before[2].clone()]);
+        assert_eq!(state.tabs.active, 1, "the dragged tab stays active where it lands");
+        let _ = handle(&mut state, RequestMsg::TabDragReleased);
+        assert!(state.chrome.tab_drag.is_none(), "the drag ends with the button");
+    }
+
+    #[test]
+    fn a_click_short_of_the_threshold_leaves_the_order_alone() {
+        let dir = TempDir::new("tab-click");
+        let (mut state, before) = three_wide_tabs(&dir);
+        let _ = handle(&mut state, RequestMsg::TabPressed(0));
+        let _ = handle(&mut state, RequestMsg::TabDragMoved(60.0));
+        let _ = handle(&mut state, RequestMsg::TabDragMoved(61.0));
+        assert_eq!(ids(&state), before);
+        assert_eq!(state.tabs.active, 0);
+        let _ = handle(&mut state, RequestMsg::TabDragReleased);
+    }
+
+    #[test]
+    fn a_drag_beyond_the_written_order_stops_at_the_end() {
+        let dir = TempDir::new("tab-drag-end");
+        let (mut state, before) = three_wide_tabs(&dir);
+        let _ = handle(&mut state, RequestMsg::TabPressed(0));
+        let _ = handle(&mut state, RequestMsg::TabDragMoved(10.0));
+        let _ = handle(&mut state, RequestMsg::TabDragMoved(5000.0));
+        assert_eq!(ids(&state), [before[1].clone(), before[2].clone(), before[0].clone()]);
+        assert_eq!(state.tabs.active, 2);
+    }
 }
 
 #[cfg(test)]

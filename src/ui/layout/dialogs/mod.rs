@@ -256,9 +256,10 @@ pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         width: NARROW,
         title: title(t, t.tr("Discard unsaved changes?", "丢弃未保存的更改？")),
         subtitle: None,
-        body: paragraph(t, t.tr("This tab has edits that haven't been saved. Closing it loses them.", "此标签页有未保存的更改，关闭后将丢失。")),
+        body: paragraph(t, t.tr("This tab has edits that haven't been saved. Save them, or close it and lose them.", "此标签页有未保存的更改。可以保存后再关闭，或直接关闭并丢弃这些更改。")),
         footer: vec![
             cancel(t, t.tr("Cancel", "取消"), Message::Request(RequestMsg::CancelCloseTab)),
+            cancel(t, t.tr("Save changes", "保存更改"), Message::Request(RequestMsg::SaveAndCloseTab)),
             danger(t, t.tr("Discard changes", "丢弃更改"), Message::Request(RequestMsg::ConfirmCloseTab)),
         ],
         dismiss: Message::Request(RequestMsg::CancelCloseTab),

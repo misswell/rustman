@@ -1,3 +1,5 @@
+use futures_util::SinkExt as _;
+
 use std::convert::Infallible;
 
 use iced::Task;
@@ -40,13 +42,43 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
             };
             let info = info.clone();
             state.update = UpdateState::Installing;
+            state.update_progress = Default::default();
             // Release the sibling MCP executable before the updater replaces
             // it. Windows won't overwrite a running process image.
             crate::app::ipc::stop(state);
-            return Task::perform(update::install(info, env!("CARGO_PKG_VERSION")), |res| {
-                Message::Update(UpdateMsg::Installed(res))
-            });
+            // A stream rather than one `perform`: the download reports each
+            // chunk, so the bar moves while it runs, and the result arrives
+            // as the final message of the same stream.
+            return Task::stream(iced::stream::channel(8, move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+                let install = update::install_with_progress(
+                    info,
+                    env!("CARGO_PKG_VERSION"),
+                    move |progress| {
+                        // `try_send` never blocks the transfer: a full
+                        // channel just means the bar skips one frame.
+                        let _ = tx.try_send(progress);
+                    },
+                );
+                tokio::pin!(install);
+                loop {
+                    tokio::select! {
+                        Some(progress) = rx.recv() => {
+                            let _ = output
+                                .send(Message::Update(UpdateMsg::Progress(progress)))
+                                .await;
+                        }
+                        result = &mut install => {
+                            let _ = output
+                                .send(Message::Update(UpdateMsg::Installed(result)))
+                                .await;
+                            break;
+                        }
+                    }
+                }
+            }));
         }
+        UpdateMsg::Progress(progress) => state.update_progress = progress,
         UpdateMsg::Installed(Ok(version)) => state.update = UpdateState::Ready(version),
         UpdateMsg::Installed(Err(e)) => {
             state.update = UpdateState::Failed(e);
@@ -54,7 +86,10 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
                 crate::app::ipc::restart(state);
             }
         }
-        UpdateMsg::Dismiss => state.update = UpdateState::Idle,
+        UpdateMsg::Dismiss => {
+            state.update = UpdateState::Idle;
+            state.update_progress = Default::default();
+        }
         UpdateMsg::Restart => restart(state, update::restart),
     }
     Task::none()
@@ -111,5 +146,61 @@ mod tests {
             on_disk.contains("https://pending.example"),
             "on disk at relaunch: {on_disk:?}"
         );
+    }
+
+    /// The bar is drawn from the download's own numbers, and a response
+    /// without a size (chunked) never invents a percentage.
+    #[test]
+    fn the_progress_fraction_comes_from_the_announced_size() {
+        use crate::services::update::Progress;
+        assert_eq!(
+            crate::app::download_fraction(&Progress {
+                received: 50,
+                total: Some(100)
+            }),
+            Some(0.5)
+        );
+        assert_eq!(
+            crate::app::download_fraction(&Progress {
+                received: 150,
+                total: Some(100)
+            }),
+            Some(1.0),
+            "a slow Content-Length never overshoots the bar"
+        );
+        assert_eq!(
+            crate::app::download_fraction(&Progress {
+                received: 50,
+                total: None
+            }),
+            None
+        );
+        assert_eq!(
+            crate::app::download_fraction(&Progress {
+                received: 5,
+                total: Some(0)
+            }),
+            None
+        );
+    }
+
+    /// Progress messages move the bar while `Installing` is on screen.
+    #[test]
+    fn progress_messages_move_the_bar() {
+        use crate::services::update::Progress;
+        let dir = crate::test_support::TempDir::new("update-progress");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.update = UpdateState::Installing;
+        let _ = handle(
+            &mut state,
+            UpdateMsg::Progress(Progress {
+                received: 8,
+                total: Some(32),
+            }),
+        );
+        assert_eq!(state.update_progress.received, 8);
+        assert_eq!(state.update_progress.total, Some(32));
+        let _ = handle(&mut state, UpdateMsg::Dismiss);
+        assert_eq!(state.update_progress, Progress::default(), "dismiss clears the bar");
     }
 }

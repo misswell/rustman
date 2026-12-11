@@ -1512,6 +1512,18 @@ impl TabManager {
         }
     }
 
+    /// Moves the tab at `from` to `to`, carrying its editors with it. The
+    /// active tab stays active wherever it lands.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let active_id = self.tabs[self.active].id.clone();
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self.tabs.iter().position(|t| t.id == active_id).unwrap_or(to);
+    }
+
     pub fn switch_to(&mut self, idx: usize) {
         if idx < self.tabs.len() {
             self.active = idx;

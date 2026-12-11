@@ -15,6 +15,14 @@ use error::UpdateError;
 
 pub use restart::restart;
 
+/// How far a release download has got: bytes received, and the size the
+/// server announced when it announced one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub received: u64,
+    pub total: Option<u64>,
+}
+
 /// A release newer than the running build, and the archive that installs it.
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
@@ -47,7 +55,18 @@ pub async fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
 /// Refuses a release that isn't newer than `current`, the running build's
 /// version, and an archive that doesn't match the release's checksums.
 pub async fn install(update: UpdateInfo, current: &str) -> Result<String, String> {
-    reported(release::install(&update, current).await)
+    install_with_progress(update, current, |_| {}).await
+}
+
+/// [`install`], reporting download progress: the callback runs on the
+/// transfer's thread for every chunk, so a UI can draw a bar without the
+/// updater knowing what a UI is.
+pub async fn install_with_progress(
+    update: UpdateInfo,
+    current: &str,
+    on_progress: impl Fn(Progress),
+) -> Result<String, String> {
+    reported(release::install(&update, current, &on_progress).await)
 }
 
 fn reported<T>(result: Result<T, UpdateError>) -> Result<T, String> {

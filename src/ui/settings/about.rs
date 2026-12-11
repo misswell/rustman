@@ -56,6 +56,44 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     page.into()
 }
 
+/// The download bar and how far it has got. With no announced size (a
+/// chunked response) the bar draws from zero and only the received bytes are
+/// shown, because a percentage would be invented.
+#[cfg(feature = "self-update")]
+fn download_progress<'a>(
+    progress: &crate::services::update::Progress,
+    t: &'static Tokens,
+) -> Element<'a, Message> {
+    use crate::ui::theme::TEXT_CAPTION;
+    use rustman_core::text::human_size;
+
+    let fraction = crate::app::download_fraction(progress);
+    let detail = match (progress.total, fraction) {
+        (Some(total), Some(fraction)) => format!(
+            "{} / {} · {}%",
+            human_size(progress.received as usize),
+            human_size(total as usize),
+            (fraction * 100.0).round() as u8
+        ),
+        _ => human_size(progress.received as usize),
+    };
+    let bar = iced::widget::progress_bar(0.0..=1.0, fraction.unwrap_or(0.0))
+        .girth(6.0)
+        .style(move |_| iced::widget::progress_bar::Style {
+            background: Background::Color(t.raised),
+            bar: Background::Color(t.accent_fill),
+            border: Border::default(),
+        });
+    column![
+        bar,
+        text(detail).size(TEXT_CAPTION).color(t.on_raised.text_muted),
+    ]
+    .spacing(SPACE_XS / 2.0)
+    .width(Length::Fixed(180.0))
+    .align_x(Alignment::End)
+    .into()
+}
+
 #[cfg(feature = "self-update")]
 fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     use crate::app::UpdateState;
@@ -107,12 +145,7 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
         ),
         UpdateState::Installing => (
             t.tr("Downloading the update…", "正在下载更新…").to_owned(),
-            action(
-                t.tr("Downloading the update…", "正在下载更新…").to_owned(),
-                Variant::Secondary,
-                None,
-            )
-            .into(),
+            download_progress(&state.update_progress, t),
         ),
         UpdateState::Ready(version) => (
             format!(

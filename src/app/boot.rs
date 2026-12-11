@@ -252,6 +252,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         status_message,
         storage_error,
         close_confirm_tab: None,
+        close_after_save: None,
         git_restore_confirm: None,
         spinner_frame: 0,
         palette_open: false,
@@ -296,6 +297,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         ui_scale: crate::state::session::default_ui_scale(),
         #[cfg(feature = "self-update")]
         update: crate::app::UpdateState::Idle,
+        #[cfg(feature = "self-update")]
+        update_progress: Default::default(),
         #[cfg(feature = "self-update")]
         auto_check_updates: false,
         default_timeout_text: "30000".to_owned(),

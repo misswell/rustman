@@ -255,8 +255,16 @@ pub enum RequestMsg {
     CloseTab(String),
     CloseCurrentTab,
     ConfirmCloseTab,
+    /// Answer the close dialog by saving first, then closing.
+    SaveAndCloseTab,
     CancelCloseTab,
     SwitchTab(usize),
+    /// A left press landed on tab `i`: it switches there, and becomes a
+    /// drag once the cursor travels past `TAB_DRAG_THRESHOLD`.
+    TabPressed(usize),
+    /// Cursor x within the strip while a press is down.
+    TabDragMoved(f32),
+    TabDragReleased,
     // Actions
     Send,
     Abort,
@@ -814,6 +822,8 @@ pub enum UpdateMsg {
     Checked(Result<Option<crate::services::update::UpdateInfo>, String>),
     /// Download + replace the binary.
     Install,
+    /// How far the download has got; `Installing` draws it.
+    Progress(crate::services::update::Progress),
     /// Result of an install: the new version on success.
     Installed(Result<String, String>),
     /// Hide the update banner.

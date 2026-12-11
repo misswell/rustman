@@ -136,7 +136,7 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
             ..Padding::ZERO
         });
     #[cfg(feature = "self-update")]
-    let bar = bar.push(crate::ui::update_chip::chip(&state.update, t));
+    let bar = bar.push(crate::ui::update_chip::chip(&state.update, &state.update_progress, t));
     let bar = bar.push(crate::ui::settings::network::tls_chip(state, t));
     container(bar)
         .style(move |_| container::Style {

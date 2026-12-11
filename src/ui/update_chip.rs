@@ -48,7 +48,11 @@ pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
     }
 }
 
-pub fn chip<'a>(update: &'a UpdateState, t: &'a Tokens) -> Option<Element<'a, Message>> {
+pub fn chip<'a>(
+    update: &'a UpdateState,
+    progress: &crate::services::update::Progress,
+    t: &'a Tokens,
+) -> Option<Element<'a, Message>> {
     let c = describe(update)?;
     let accent = if c.failed { t.status.error } else { t.accent_text };
     let mut content = row![
@@ -59,6 +63,17 @@ pub fn chip<'a>(update: &'a UpdateState, t: &'a Tokens) -> Option<Element<'a, Me
     .align_y(Alignment::Center);
     if let Some(detail) = c.detail {
         content = content.push(text(detail).size(TEXT_CAPTION).color(t.text_muted));
+    }
+    // A download without its percentage is the one state where the chip
+    // cannot say how far it has got; the size arrives with the first chunk.
+    if matches!(update, UpdateState::Installing)
+        && let Some(fraction) = crate::app::download_fraction(progress)
+    {
+        content = content.push(
+            text(format!("{}%", (fraction * 100.0).round() as u8))
+                .size(TEXT_CAPTION)
+                .color(t.text_muted),
+        );
     }
     let tint = if c.failed { t.error_soft } else { t.accent_soft };
     let pill = button(content)
