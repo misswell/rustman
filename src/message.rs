@@ -70,8 +70,11 @@ pub enum SidebarMsg {
     },
     RenameStarted(crate::state::sidebar::RenameTarget),
     /// The open rename field's text changed; applied immediately.
+    #[cfg(test)]
     RenameEdited(String),
     RenameEditorAction(iced::widget::text_editor::Action),
+    RenameUndo,
+    RenameRedo,
     RenameFinished,
     /// Escape: restore the name an open rename started from, and close an
     /// open row menu.
@@ -113,7 +116,10 @@ pub enum SidebarMsg {
     EnvironmentVarAdded(String),
     /// Environment id, row id, then the new text.
     EnvironmentVarKeyChanged(String, String, String),
-    EnvironmentVarValueChanged(String, String, String),
+    /// Environment id, row id, then an edit action from the multiline value editor.
+    EnvironmentVarValueAction(String, String, iced::widget::text_editor::Action),
+    /// Environment id, row id, then `true` for redo and `false` for undo.
+    EnvironmentVarValueHistory(String, String, bool),
     EnvironmentVarRemoved(String, String),
     ToggleCollapsed,
 }

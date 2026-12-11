@@ -10,8 +10,8 @@ use rustman_core::store::HistoryStore;
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 
-pub(super) use tree::{NEW_COLLECTION, new_collection};
 pub(in crate::app) use tree::finish_rename;
+pub(super) use tree::{NEW_COLLECTION, new_collection};
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
@@ -24,7 +24,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::ClearHistory => {
             state.history.clear();
             if let Some(store) = &state.store {
-                store.write_with(HistoryStore::clear_history, |e| Message::App(crate::message::AppMsg::StoreFailed(e)));
+                store.write_with(HistoryStore::clear_history, |e| {
+                    Message::App(crate::message::AppMsg::StoreFailed(e))
+                });
             }
         }
         SidebarMsg::DeleteAsked(_)
@@ -39,7 +41,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::EnvironmentToggleEdit(_)
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)
-        | SidebarMsg::EnvironmentVarValueChanged(..)
+        | SidebarMsg::EnvironmentVarValueAction(..)
+        | SidebarMsg::EnvironmentVarValueHistory(..)
         | SidebarMsg::EnvironmentVarRemoved(..) => environments::handle(state, msg),
         tree_msg => return tree::handle(state, tree_msg),
     }

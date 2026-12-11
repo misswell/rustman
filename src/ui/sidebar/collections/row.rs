@@ -20,9 +20,9 @@ use crate::ui::theme::{
 };
 use crate::ui::tree_label::{Face, Measured};
 
+use super::cache::Line;
 use super::drag_row::drag_row;
 use super::menu::{refresh_message, row_menu};
-use super::cache::Line;
 use super::model::{Row, RowKind};
 
 /// The chevron box in front of collection and folder names.
@@ -89,7 +89,9 @@ impl<'a> Drag<'a> {
         if !drag.active {
             return None;
         }
-        let index = lines.iter().position(|l| l.row.id == drag.item && l.row.node_kind().is_some())?;
+        let index = lines
+            .iter()
+            .position(|l| l.row.id == drag.item && l.row.node_kind().is_some())?;
         let depth = lines[index].row.depth;
         let end = lines[index + 1..]
             .iter()
@@ -107,7 +109,10 @@ impl<'a> Drag<'a> {
 /// The row element for `line`, the `index`th visible row.
 pub fn view<'a>(cx: &Context<'a>, index: usize, line: &Line) -> Element<'a, Message> {
     let row = &line.row;
-    if let RowKind::Empty { parent_is_collection } = row.kind {
+    if let RowKind::Empty {
+        parent_is_collection,
+    } = row.kind
+    {
         return empty_row(cx.t, row.id.clone(), row.depth, parent_is_collection);
     }
     if let Some(rename) = cx.renaming.filter(|rename| rename.target.id() == row.id)
@@ -117,7 +122,8 @@ pub fn view<'a>(cx: &Context<'a>, index: usize, line: &Line) -> Element<'a, Mess
     }
     let menu_open = cx.menu == Some(row.id.as_str());
     let panel = menu_open.then(|| row_menu(cx.t, row));
-    let selected = cx.selected == Some(row.id.as_str()) && matches!(row.kind, RowKind::Request { .. });
+    let selected =
+        cx.selected == Some(row.id.as_str()) && matches!(row.kind, RowKind::Request { .. });
     let base = draggable(cx, index, line, selected);
     let actions = actions_button(cx.t, row, menu_open);
     if cx.drag.is_some() {
@@ -127,10 +133,20 @@ pub fn view<'a>(cx: &Context<'a>, index: usize, line: &Line) -> Element<'a, Mess
         return hover(base, actions);
     }
     let anchored = stack![base, actions];
-    menu::popover(anchored, panel, Align::End, Message::Sidebar(SidebarMsg::ContextMenuClosed))
+    menu::popover(
+        anchored,
+        panel,
+        Align::End,
+        Message::Sidebar(SidebarMsg::ContextMenuClosed),
+    )
 }
 
-fn draggable(cx: &Context<'_>, index: usize, line: &Line, selected: bool) -> Element<'static, Message> {
+fn draggable(
+    cx: &Context<'_>,
+    index: usize,
+    line: &Line,
+    selected: bool,
+) -> Element<'static, Message> {
     let t = cx.t;
     let row = &line.row;
     let id = row.id.clone();
@@ -146,17 +162,23 @@ fn draggable(cx: &Context<'_>, index: usize, line: &Line, selected: bool) -> Ele
     };
     let indent = SPACE_MD + row.depth as f32 * INDENT;
     let padded = |indent: f32| {
-        container(body(t, line)).height(Length::Fill).align_y(Alignment::Center).padding(Padding {
-            left: indent,
-            right: actions_width(row),
-            ..Padding::ZERO
-        })
+        container(body(t, line))
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                left: indent,
+                right: actions_width(row),
+                ..Padding::ZERO
+            })
     };
     let inner: Element<'static, Message> = if selected {
-        let bar = container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| container::Style {
-            background: Some(Background::Color(t.accent)),
-            ..Default::default()
-        });
+        let bar =
+            container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| {
+                container::Style {
+                    background: Some(Background::Color(t.accent)),
+                    ..Default::default()
+                }
+            });
         row![bar, padded(indent - TAB_INDICATOR)].into()
     } else {
         padded(indent).into()
@@ -179,9 +201,13 @@ fn draggable(cx: &Context<'_>, index: usize, line: &Line, selected: bool) -> Ele
         .hover_background((!selected).then_some(t.hover), 0.0)
         .indicator_colors(t.accent, t.accent_soft);
     if let (Some(drag), Some(row_kind)) = (&cx.drag, row_kind) {
-        gesture = gesture
-            .dragging(true)
-            .indicator(drag.state.target.as_ref().filter(|d| d.id == id).map(|d| d.position));
+        gesture = gesture.dragging(true).indicator(
+            drag.state
+                .target
+                .as_ref()
+                .filter(|d| d.id == id)
+                .map(|d| d.position),
+        );
         if let Some((zones, after_allowed)) = drop_slots(drag, index, row_kind, open) {
             let hover_id = id.clone();
             gesture = gesture.drop_target(
@@ -202,8 +228,18 @@ fn draggable(cx: &Context<'_>, index: usize, line: &Line, selected: bool) -> Ele
 
 /// The drop zones the row at `index` offers the active drag, and whether
 /// "after" is among them.
-fn drop_slots(drag: &Drag<'_>, index: usize, target: NodeKind, open: bool) -> Option<(DropZones, bool)> {
-    let zones = drop_zones(drag.kind, target, index == drag.index, drag.subtree.contains(&index));
+fn drop_slots(
+    drag: &Drag<'_>,
+    index: usize,
+    target: NodeKind,
+    open: bool,
+) -> Option<(DropZones, bool)> {
+    let zones = drop_zones(
+        drag.kind,
+        target,
+        index == drag.index,
+        drag.subtree.contains(&index),
+    );
     (zones != DropZones::default()).then_some((zones, !open))
 }
 
@@ -224,7 +260,9 @@ pub fn label_budget(row: &Row, width: f32) -> f32 {
 /// Room kept free at the right for the row's buttons.
 fn actions_width(row: &Row) -> f32 {
     match row.kind {
-        RowKind::Collection { refreshable: true, .. } => ACTIONS + CONTROL_SM,
+        RowKind::Collection {
+            refreshable: true, ..
+        } => ACTIONS + CONTROL_SM,
         _ => ACTIONS,
     }
 }
@@ -249,7 +287,11 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             METHOD_GAP,
         ),
         RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
-            let chevron = if *expanded { icons::chevron_down() } else { icons::chevron_right() };
+            let chevron = if *expanded {
+                icons::chevron_down()
+            } else {
+                icons::chevron_right()
+            };
             let lead: Element<'static, Message> = row![
                 container(chevron.size(ICON_SM).color(t.text_muted))
                     .center_x(DISCLOSURE)
@@ -262,18 +304,31 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         RowKind::Empty { .. } => (Space::new().into(), 0.0),
     };
     let label = line.label.view(line.fitted.as_deref(), t.text, t);
-    row![lead, label].spacing(gap).align_y(Alignment::Center).into()
+    row![lead, label]
+        .spacing(gap)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The "…" menu button, after a Refresh button on collections imported
 /// from a URL.
 fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static, Message> {
-    let more = icon_button_toggled(t, icons::more(), IconSize::Small, open)
-        .on_press(Message::Sidebar(SidebarMsg::ContextMenuOpened(item.id.clone())));
+    let more = icon_button_toggled(t, icons::more(), IconSize::Small, open).on_press(
+        Message::Sidebar(SidebarMsg::ContextMenuOpened(item.id.clone())),
+    );
     let mut buttons = row![].align_y(Alignment::Center);
-    if let RowKind::Collection { refreshable: true, .. } = item.kind {
-        let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(refresh_message(item.id.clone()));
-        buttons = buttons.push(tooltip(t, refresh, t.tr("Refresh from source", "从来源刷新"), None));
+    if let RowKind::Collection {
+        refreshable: true, ..
+    } = item.kind
+    {
+        let refresh = icon_button(t, icons::refresh(), IconSize::Small)
+            .on_press(refresh_message(item.id.clone()));
+        buttons = buttons.push(tooltip(
+            t,
+            refresh,
+            t.tr("Refresh from source", "从来源刷新"),
+            None,
+        ));
     }
     container(buttons.push(more))
         .width(Length::Fill)
@@ -300,19 +355,20 @@ fn rename_indent(row: &Row) -> f32 {
     SPACE_MD + row.depth as f32 * INDENT
 }
 
-fn rename_row<'a>(t: &'static Tokens, row: &Row, editor: &'a text_editor::Content, height: f32) -> Element<'a, Message> {
-    use text_editor::{Binding, Status};
+fn rename_row<'a>(
+    t: &'static Tokens,
+    row: &Row,
+    editor: &'a text_editor::Content,
+    height: f32,
+) -> Element<'a, Message> {
+    use text_editor::Status;
 
     let input = click_outside(
         text_editor(editor)
             .id(rename_input_id())
             .placeholder(t.tr("Name", "名称"))
             .on_action(|action| Message::Sidebar(SidebarMsg::RenameEditorAction(action)))
-            .key_binding(|key| match Binding::from_key_press(key) {
-                Some(Binding::Enter) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::RenameFinished))),
-                Some(Binding::Unfocus) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::CancelRename))),
-                binding => binding,
-            })
+            .key_binding(rename_key_binding)
             .font(face(row).font())
             .size(TEXT_MD)
             .line_height(line(LINE_MD))
@@ -322,7 +378,11 @@ fn rename_row<'a>(t: &'static Tokens, row: &Row, editor: &'a text_editor::Conten
             .style(move |_, status| text_editor::Style {
                 background: Background::Color(t.surface),
                 border: Border {
-                    color: field::field_border(t, Surface::Canvas, matches!(status, Status::Hovered | Status::Focused { .. })),
+                    color: field::field_border(
+                        t,
+                        Surface::Canvas,
+                        matches!(status, Status::Hovered | Status::Focused { .. }),
+                    ),
                     width: 1.0,
                     radius: RADIUS_SM.into(),
                 },
@@ -342,6 +402,27 @@ fn rename_row<'a>(t: &'static Tokens, row: &Row, editor: &'a text_editor::Conten
         .align_y(Alignment::Center)
         .width(Length::Fill)
         .into()
+}
+
+fn rename_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    use text_editor::Binding;
+
+    if let Some(redo) =
+        crate::ui::widgets::key_guard::history_key(&key.key, key.physical_key, key.modifiers)
+    {
+        return Some(Binding::Custom(Message::Sidebar(if redo {
+            SidebarMsg::RenameRedo
+        } else {
+            SidebarMsg::RenameUndo
+        })));
+    }
+    match Binding::from_key_press(key) {
+        Some(Binding::Enter) => Some(Binding::Custom(Message::Sidebar(
+            SidebarMsg::RenameFinished,
+        ))),
+        Some(Binding::Unfocus) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::CancelRename))),
+        binding => binding,
+    }
 }
 
 /// The child row of an open collection or folder that has none: an action
@@ -380,6 +461,7 @@ fn empty_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::keyboard::{Key, Modifiers, key};
 
     #[test]
     fn the_method_column_fits_the_widest_method_and_is_one_gap_wide() {
@@ -389,10 +471,59 @@ mod tests {
             .fold(0.0, f32::max);
         for method in HttpMethod::all() {
             let label = Measured::new(method.as_str(), TEXT_CAPTION, Face::Mono).width();
-            assert!(*METHOD_LABEL >= label, "{} needs {:.1}px in {:.1}px", method.as_str(), label, *METHOD_LABEL);
+            assert!(
+                *METHOD_LABEL >= label,
+                "{} needs {:.1}px in {:.1}px",
+                method.as_str(),
+                label,
+                *METHOD_LABEL
+            );
         }
-        assert!(*METHOD_LABEL - widest <= SPACE_XS, "no dead space around the widest method");
-        assert_eq!(*METHOD_COLUMN, *METHOD_LABEL + METHOD_GAP, "lead width is column plus one gap");
+        assert!(
+            *METHOD_LABEL - widest <= SPACE_XS,
+            "no dead space around the widest method"
+        );
+        assert_eq!(
+            *METHOD_COLUMN,
+            *METHOD_LABEL + METHOD_GAP,
+            "lead width is column plus one gap"
+        );
         assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
+    }
+
+    fn rename_press(modifiers: Modifiers) -> text_editor::KeyPress {
+        text_editor::KeyPress {
+            key: Key::Character("z".into()),
+            modified_key: Key::Character("z".into()),
+            physical_key: key::Physical::Code(key::Code::KeyZ),
+            modifiers,
+            text: Some("z".into()),
+            status: text_editor::Status::Focused { is_hovered: false },
+        }
+    }
+
+    #[test]
+    fn command_z_undoes_instead_of_inserting_a_z() {
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        assert!(matches!(
+            rename_key_binding(rename_press(command)),
+            Some(text_editor::Binding::Custom(Message::Sidebar(
+                SidebarMsg::RenameUndo
+            )))
+        ));
+        assert!(matches!(
+            rename_key_binding(rename_press(command | Modifiers::SHIFT)),
+            Some(text_editor::Binding::Custom(Message::Sidebar(
+                SidebarMsg::RenameRedo
+            )))
+        ));
+        assert!(matches!(
+            rename_key_binding(rename_press(Modifiers::empty())),
+            Some(text_editor::Binding::Insert('z'))
+        ));
     }
 }

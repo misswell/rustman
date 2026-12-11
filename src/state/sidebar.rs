@@ -10,6 +10,135 @@ use crate::message::SidebarPanel;
 use crate::ui::sidebar::collections::TreeCache;
 use crate::ui::sidebar::history::HistoryCache;
 
+/// One environment variable as edited in the sidebar. The text-editor
+/// content lives beside the stored value so focus, selection and cursor
+/// survive the widget tree being rebuilt on every state change.
+#[derive(Debug)]
+pub struct EnvEditRow {
+    pub id: String,
+    pub key: String,
+    pub value: String,
+    editor: iced::widget::text_editor::Content,
+    undo: Vec<EnvEditSnapshot>,
+    redo: Vec<EnvEditSnapshot>,
+}
+
+#[derive(Debug, Clone)]
+struct EnvEditSnapshot {
+    text: String,
+    cursor: iced::widget::text_editor::Cursor,
+}
+
+impl Clone for EnvEditRow {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            key: self.key.clone(),
+            value: self.value.clone(),
+            editor: iced::widget::text_editor::Content::with_text(&self.value),
+            undo: self.undo.clone(),
+            redo: self.redo.clone(),
+        }
+    }
+}
+
+impl EnvEditRow {
+    pub fn new(key: String, value: String) -> Self {
+        let row = KeyValue::new_empty();
+        Self {
+            id: row.id,
+            key,
+            editor: iced::widget::text_editor::Content::with_text(&value),
+            value,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    pub fn new_empty() -> Self {
+        Self::new(String::new(), String::new())
+    }
+
+    pub fn editor(&self) -> &iced::widget::text_editor::Content {
+        &self.editor
+    }
+
+    /// Applies an editor action and records undo history only for edits that
+    /// actually changed the text. Moves, selections and clicks leave history
+    /// alone so every cursor motion does not consume an undo step.
+    pub fn perform(&mut self, action: iced::widget::text_editor::Action) -> bool {
+        let before = action.is_edit().then(|| self.snapshot());
+        let text_before = before.as_ref().map(|snapshot| snapshot.text.clone());
+        self.editor.perform(action);
+        let Some(before) = before else { return false };
+        let after = self.editor.text();
+        if text_before.as_deref() == Some(after.as_str()) {
+            return false;
+        }
+        self.push_undo(before, true);
+        self.value = after;
+        true
+    }
+
+    /// Restores one history step and keeps both stacks bounded. Returns
+    /// whether the editor changed, so the caller only persists real edits.
+    pub fn step_history(&mut self, redo: bool) -> bool {
+        let restored = if redo {
+            self.redo.pop()
+        } else {
+            self.undo.pop()
+        };
+        let Some(restored) = restored else {
+            return false;
+        };
+        let current = self.snapshot();
+        if redo {
+            self.push_undo(current, false);
+        } else {
+            self.redo.push(current);
+        }
+        self.editor = iced::widget::text_editor::Content::with_text(&restored.text);
+        self.editor.move_to(restored.cursor);
+        self.value.clone_from(&restored.text);
+        true
+    }
+
+    /// Replaces the editor's contents only when a value changed elsewhere,
+    /// so ordinary rerenders never reset its cursor.
+    pub fn sync_editor(&mut self) {
+        if self.editor.text() != self.value {
+            self.editor = iced::widget::text_editor::Content::with_text(&self.value);
+        }
+    }
+
+    fn take_stored_value(&mut self, value: &str) {
+        if self.value != value {
+            self.value = value.to_owned();
+            self.editor = iced::widget::text_editor::Content::with_text(value);
+            self.undo.clear();
+            self.redo.clear();
+        }
+    }
+
+    fn snapshot(&self) -> EnvEditSnapshot {
+        EnvEditSnapshot {
+            text: self.editor.text(),
+            cursor: self.editor.cursor(),
+        }
+    }
+
+    fn push_undo(&mut self, snapshot: EnvEditSnapshot, clear_redo: bool) {
+        const MAX_ENV_VALUE_EDITS: usize = 64;
+
+        self.undo.push(snapshot);
+        let excess = self.undo.len().saturating_sub(MAX_ENV_VALUE_EDITS);
+        self.undo.drain(..excess);
+        if clear_redo {
+            self.redo.clear();
+        }
+    }
+}
+
 /// How many history entries the History panel lists, as many as are kept.
 pub const HISTORY_LISTED: usize = 100;
 
@@ -50,14 +179,28 @@ pub struct Rename {
     pub target: RenameTarget,
     pub original: String,
     pub editor: Option<iced::widget::text_editor::Content>,
+    pub undo: Vec<RenameEdit>,
+    pub redo: Vec<RenameEdit>,
 }
 
 impl Rename {
     pub fn new(target: RenameTarget, original: String) -> Self {
-        let editor = (!matches!(target, RenameTarget::Environment { .. }))
-            .then(|| iced::widget::text_editor::Content::with_text(&original));
-        Self { target, original, editor }
+        Self {
+            target,
+            editor: Some(iced::widget::text_editor::Content::with_text(&original)),
+            original,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
     }
+}
+
+/// A rename value before an edit. Editor fields also preserve the caret so
+/// undo does not put the cursor back at the start of every name.
+#[derive(Debug, Clone)]
+pub struct RenameEdit {
+    pub text: String,
+    pub cursor: iced::widget::text_editor::Cursor,
 }
 
 /// Where a dragged row lands relative to the row under the pointer.
@@ -218,7 +361,7 @@ pub struct SidebarState {
     /// Last row pressed and when, for double-click-to-rename.
     pub last_press: Option<(String, Instant)>,
     pub env_editing: Option<String>,
-    pub env_edit_rows: Vec<KeyValue>,
+    pub env_edit_rows: Vec<EnvEditRow>,
     pub collapsed: bool,
     /// Collection names for files a pending commit deletes, from the last commit.
     pub git_removed_names: HashMap<String, String>,
@@ -247,7 +390,11 @@ impl SidebarState {
     /// lose their rows, and new keys get one. Blank rows and later
     /// duplicates stay as typed.
     pub fn sync_env_rows(&mut self, environments: &[AppEnvironment]) {
-        let Some(env) = self.env_editing.as_ref().and_then(|id| environments.iter().find(|e| &e.id == id)) else {
+        let Some(env) = self
+            .env_editing
+            .as_ref()
+            .and_then(|id| environments.iter().find(|e| &e.id == id))
+        else {
             return;
         };
         let mut seen = HashSet::new();
@@ -256,24 +403,33 @@ impl SidebarState {
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            env.variables.get(key).inspect(|stored| row.value.clone_from(stored)).is_some()
+            env.variables
+                .get(key)
+                .inspect(|stored| row.take_stored_value(stored))
+                .is_some()
         });
-        let added = variable_rows(env.variables.iter().filter(|(key, _)| !seen.contains(key.as_str())));
+        let added = variable_rows(
+            env.variables
+                .iter()
+                .filter(|(key, _)| !seen.contains(key.as_str())),
+        );
         self.env_edit_rows.extend(added);
     }
 }
 
 /// Editor rows for `variables`, sorted by name.
-pub fn variable_rows<'a>(variables: impl Iterator<Item = (&'a String, &'a String)>) -> Vec<KeyValue> {
-    let mut rows: Vec<KeyValue> = variables
-        .map(|(key, value)| KeyValue { key: key.clone(), value: value.clone(), ..KeyValue::new_empty() })
+pub fn variable_rows<'a>(
+    variables: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Vec<EnvEditRow> {
+    let mut rows: Vec<EnvEditRow> = variables
+        .map(|(key, value)| EnvEditRow::new(key.clone(), value.clone()))
         .collect();
     rows.sort_by(|a, b| a.key.cmp(&b.key));
     rows
 }
 
 /// Whether row `index` repeats the key of an earlier row, which wins.
-pub fn shadowed(rows: &[KeyValue], index: usize) -> bool {
+pub fn shadowed(rows: &[EnvEditRow], index: usize) -> bool {
     let key = rows[index].key.trim();
     !key.is_empty() && rows[..index].iter().any(|r| r.key.trim() == key)
 }
