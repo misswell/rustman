@@ -161,6 +161,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
     let all = [
         AuthType::None,
         AuthType::Basic,
+        AuthType::Digest,
         AuthType::Bearer,
         AuthType::ApiKey,
         AuthType::JwtUser,
@@ -170,6 +171,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
         match a {
             AuthType::None
             | AuthType::Basic
+            | AuthType::Digest
             | AuthType::Bearer
             | AuthType::ApiKey
             | AuthType::JwtUser
@@ -232,6 +234,8 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         bearer_token: String::new(),
         basic_user: String::new(),
         basic_pass: String::new(),
+        digest_user: String::new(),
+        digest_pass: String::new(),
         api_key_name: String::new(),
         api_key_value: String::new(),
         api_key_location: ApiKeyLocation::Header,
@@ -301,6 +305,8 @@ pub fn full_saved_request() -> SavedRequest {
         bearer_token: "bearer-token-123".into(),
         basic_user: "alice".into(),
         basic_pass: "s3cret: with spaces".into(),
+        digest_user: String::new(),
+        digest_pass: String::new(),
         api_key_name: "X-Api-Key".into(),
         api_key_value: "key-456".into(),
         api_key_location: ApiKeyLocation::Query,

@@ -11,7 +11,7 @@ use serde_json::Value;
 /// Replaces a credential a caller isn't allowed to see.
 const MASK: &str = "***";
 
-fn mask(value: &mut String) {
+pub(crate) fn mask(value: &mut String) {
     if is_secret_value(value) {
         MASK.clone_into(value);
     }
@@ -166,6 +166,7 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
     for field in [
         &mut out.bearer_token,
         &mut out.basic_pass,
+        &mut out.digest_pass,
         &mut out.api_key_value,
         &mut out.jwt_secret,
         &mut out.cookie_string,
@@ -306,6 +307,7 @@ mod tests {
         request.auth_type = AuthType::Bearer;
         request.bearer_token = "real-token".into();
         request.basic_pass = "hunter2".into();
+        request.digest_pass = "digest-pass".into();
         request.api_key_value = "k".into();
         request.api_key_location = ApiKeyLocation::Header;
         request.headers = vec![
@@ -337,6 +339,7 @@ mod tests {
         let shown = request_for_output(&request(), false);
         assert_eq!(shown.bearer_token, MASK);
         assert_eq!(shown.basic_pass, MASK);
+        assert_eq!(shown.digest_pass, MASK);
         assert_eq!(shown.api_key_value, MASK);
         assert_eq!(shown.headers[0].value, MASK);
         assert_eq!(shown.headers[1].value, "application/json");

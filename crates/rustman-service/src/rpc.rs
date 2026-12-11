@@ -356,6 +356,10 @@ struct DraftParams {
     #[serde(default)]
     basic_pass: Option<String>,
     #[serde(default)]
+    digest_user: Option<String>,
+    #[serde(default)]
+    digest_pass: Option<String>,
+    #[serde(default)]
     api_key_name: Option<String>,
     #[serde(default)]
     api_key_value: Option<String>,
@@ -412,6 +416,8 @@ impl TryFrom<DraftParams> for RequestDraft {
             bearer_token: params.bearer_token,
             basic_user: params.basic_user,
             basic_pass: params.basic_pass,
+            digest_user: params.digest_user,
+            digest_pass: params.digest_pass,
             api_key_name: params.api_key_name,
             api_key_value: params.api_key_value,
             api_key_location,
@@ -631,6 +637,10 @@ struct SendRawParams {
     #[serde(default)]
     basic_pass: String,
     #[serde(default)]
+    digest_user: String,
+    #[serde(default)]
+    digest_pass: String,
+    #[serde(default)]
     api_key_name: String,
     #[serde(default)]
     api_key_value: String,
@@ -672,6 +682,8 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
         bearer_token: params.bearer_token,
         basic_user: params.basic_user,
         basic_pass: params.basic_pass,
+        digest_user: params.digest_user,
+        digest_pass: params.digest_pass,
         api_key_name: params.api_key_name,
         api_key_value: params.api_key_value,
         api_key_location: params

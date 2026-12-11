@@ -126,6 +126,10 @@ pub struct SavedRequest {
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_pass: String,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -188,6 +192,8 @@ impl SavedRequest {
             bearer_token: String::new(),
             basic_user: String::new(),
             basic_pass: String::new(),
+            digest_user: String::new(),
+            digest_pass: String::new(),
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,

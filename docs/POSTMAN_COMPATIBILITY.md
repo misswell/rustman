@@ -26,7 +26,7 @@ The SQLite migration adds optional metadata for collections, folders and environ
 ## Current execution limits
 
 - JavaScript events and Postman examples are preserved for migration and export. They have no execution or editing UI yet.
-- Unsupported authentication types and HTTP methods appear in the report. Configure supported credentials and methods in Rustman before sending those imported requests.
+- Digest imports the username and password and uses the server’s challenge to select the algorithm and nonce. The import report identifies extra Postman Digest settings. Unsupported authentication types and HTTP methods also appear in the report.
 - Imported file fields contain paths only. Select the local file in the body editor before sending. A field with multiple source paths preserves the array for export and exposes its first path to the current editor.
 - Postman collection variables are read from the preserved original document at Collection scope. An environment import carries active values and secret markers into the Environment scope. Scripts that mutate collection or global scopes still need the JavaScript host planned for M7.
 

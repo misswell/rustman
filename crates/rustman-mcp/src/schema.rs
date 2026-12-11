@@ -48,6 +48,10 @@ pub struct DraftInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basic_pass: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_pass: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_value: Option<String>,
@@ -176,6 +180,10 @@ pub struct SendRawRequestInput {
     pub basic_user: String,
     #[serde(default)]
     pub basic_pass: String,
+    #[serde(default)]
+    pub digest_user: String,
+    #[serde(default)]
+    pub digest_pass: String,
     #[serde(default)]
     pub api_key_name: String,
     #[serde(default)]

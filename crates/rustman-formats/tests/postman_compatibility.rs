@@ -29,7 +29,7 @@ fn postman_metadata_round_trips_after_a_native_save() {
         outcome
             .warnings
             .iter()
-            .any(|warning| warning.contains("digest auth"))
+            .all(|warning| !warning.contains("digest auth"))
     );
     assert!(
         outcome
@@ -145,4 +145,77 @@ fn an_explicit_text_only_multipart_body_keeps_its_encoding_in_a_shared_export() 
     let exported = postman::export(&imported.collections[0], ExportOptions::default());
     let exported: Value = serde_json::from_str(&exported).unwrap();
     assert_eq!(exported["item"][0]["request"]["body"]["mode"], "formdata");
+}
+
+#[test]
+fn digest_inheritance_export_and_redaction() {
+    let source = serde_json::json!({
+        "info": {"name": "Digest"},
+        "auth": {"type": "digest", "digest": [
+            {"key": "username", "value": "root-user"},
+            {"key": "password", "value": "root-secret"},
+            {"key": "realm", "value": "manual-realm"}
+        ]},
+        "item": [
+            {"name": "inherited", "request": {"url": "https://example.test"}},
+            {"name": "folder", "auth": {"type": "digest", "digest": {
+                "username": "folder-user", "password": "folder-secret"
+            }}, "item": [
+                {"name": "child", "request": {"url": "https://example.test", "auth": {"type": "inherit"}}},
+                {"name": "override", "request": {"url": "https://example.test", "auth": {"type": "noauth"}}}
+            ]}
+        ]
+    });
+    let outcome = postman::import(&source.to_string()).unwrap();
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .any(|w| w.contains("Digest options"))
+    );
+    let collection = &outcome.collections[0];
+    let root = &collection.requests[0];
+    let child = &collection.groups[0].requests[0];
+    assert_eq!(
+        (
+            root.auth_type.clone(),
+            root.digest_user.as_str(),
+            root.digest_pass.as_str()
+        ),
+        (AuthType::Digest, "root-user", "root-secret")
+    );
+    assert_eq!(
+        (
+            child.auth_type.clone(),
+            child.digest_user.as_str(),
+            child.digest_pass.as_str()
+        ),
+        (AuthType::Digest, "folder-user", "folder-secret")
+    );
+    assert_eq!(collection.groups[0].requests[1].auth_type, AuthType::None);
+    let private = postman::export(collection, PRIVATE);
+    assert!(private.contains("root-secret") && private.contains("folder-secret"));
+    let shared = postman::export(collection, ExportOptions::default());
+    assert!(!shared.contains("root-secret") && !shared.contains("folder-secret"));
+}
+
+#[test]
+fn digest_export_has_correct_shape_after_edit() {
+    let source = serde_json::json!({"info": {"name": "Digest"}, "item": [
+        {"name": "request", "request": {"url": "https://example.test", "auth": {"type": "digest", "digest": [
+            {"key": "username", "value": "old"}, {"key": "password", "value": "old-secret"}
+        ]}}}
+    ]});
+    let mut outcome = postman::import(&source.to_string()).unwrap();
+    let collection = &mut outcome.collections[0];
+    collection.requests[0].digest_user = "new".into();
+    collection.requests[0].digest_pass = "new-secret".into();
+    let exported: Value = serde_json::from_str(&postman::export(collection, PRIVATE)).unwrap();
+    let auth = &exported["item"][0]["request"]["auth"];
+    assert_eq!(auth["type"], "digest");
+    assert_eq!(auth["digest"][0]["key"], "username");
+    assert_eq!(auth["digest"][0]["value"], "new");
+    assert_eq!(auth["digest"][1]["key"], "password");
+    assert_eq!(auth["digest"][1]["value"], "new-secret");
+    assert!(auth.get("basic").is_none());
 }

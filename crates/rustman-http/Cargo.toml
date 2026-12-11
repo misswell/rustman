@@ -13,13 +13,17 @@ rustman-core.workspace = true
 async-compression.workspace = true
 base64.workspace = true
 futures-util.workspace = true
+hex = "0.4"
 log.workspace = true
+md-5 = "0.11"
 reqwest.workspace = true
 rustls.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 tokio-tungstenite.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
+uuid.workspace = true
 
 [dev-dependencies]
 http = "1"

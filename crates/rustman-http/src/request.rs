@@ -1,5 +1,7 @@
 use base64::{Engine as _, engine::general_purpose};
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{
+    ACCEPT_ENCODING, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
+};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, Method, RequestBuilder};
 use rustman_core::domain::headers::Headers;
@@ -14,6 +16,7 @@ use crate::response::ACCEPTED_ENCODINGS;
 /// A request ready to send.
 pub(crate) struct Built {
     pub(crate) request: reqwest::Request,
+    pub(crate) digest: Option<(String, String)>,
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
@@ -38,15 +41,23 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
         headers.retain(|name, value| !is_multipart_type(name, value));
     }
     let builder = client.request(reqwest_method(&method), url);
-    let request = with_body(
+    let mut request = with_body(
         builder.headers(header_map(headers, &auth)?),
         body,
         multipart,
     )?
     .build()
     .map_err(SendError::Transport)?;
+    let digest = if let Auth::Digest { user, pass } = auth {
+        // Neither a manual row nor Basic auth from URL userinfo can preempt the challenge.
+        request.headers_mut().remove(AUTHORIZATION);
+        Some((user, pass))
+    } else {
+        None
+    };
     Ok(Built {
         request,
+        digest,
         has_payload,
     })
 }

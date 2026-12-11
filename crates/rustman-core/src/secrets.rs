@@ -59,6 +59,7 @@ pub fn strip_secrets(request: &mut SavedRequest) {
     let auth = [
         &mut request.bearer_token,
         &mut request.basic_pass,
+        &mut request.digest_pass,
         &mut request.api_key_value,
         &mut request.jwt_secret,
         &mut request.cookie_string,

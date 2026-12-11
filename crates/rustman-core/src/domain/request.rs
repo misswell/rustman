@@ -80,6 +80,7 @@ pub enum BodyType {
 pub enum AuthType {
     None,
     Basic,
+    Digest,
     Bearer,
     ApiKey,
     JwtUser,
@@ -92,6 +93,7 @@ impl AuthType {
         match self {
             Self::None => "none",
             Self::Basic => "basic",
+            Self::Digest => "digest",
             Self::Bearer => "bearer",
             Self::ApiKey => "apikey",
             Self::JwtUser => "jwt-user",
@@ -107,6 +109,7 @@ impl FromStr for AuthType {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
             "basic" => Self::Basic,
+            "digest" => Self::Digest,
             "bearer" => Self::Bearer,
             "apikey" => Self::ApiKey,
             "jwt-user" => Self::JwtUser,

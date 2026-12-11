@@ -85,6 +85,8 @@ Background jobs are superseded, not raced. `JobManager::start` cancels the slot'
 
 GUI code does not rerun scripts in the reducer. `AppMsg::HttpResponse` applies the returned `SendOutcome`: response, test results, script logs, environment, history summary and failure text. MCP and CLI enter the same service directly; IPC wraps the same RPC dispatcher. This is the single business pipeline behind all three entry points.
 
+HTTP Digest credentials are separate from Basic credentials and use the same variable resolver. The transport sends the Digest header after a supported 401 challenge at the original origin. It retries once within the request timeout when the request body can be replayed. Git and default collection exports omit literal Digest passwords. MCP masks them in default request and cURL output.
+
 ### Persistence
 
 There are two storage layers and they are not equals.

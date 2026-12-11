@@ -46,6 +46,32 @@ async fn curl_round_trips_through_a_saved_request() {
 }
 
 #[tokio::test]
+async fn curl_digest_import_keeps_credentials_private() {
+    let dir = TempDir::new("service-curl-digest");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let imported = service
+        .import_curl(
+            "curl --digest --user 'ada:fixture-pass' https://api.test/users",
+            None,
+            None,
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let id = imported["request"]["id"].as_str().unwrap();
+    let request = service.get_request(id).unwrap();
+    assert_eq!(
+        request.auth_type,
+        rustman_core::domain::request::AuthType::Digest
+    );
+    assert_eq!(request.digest_pass, "fixture-pass");
+    assert_eq!(imported["request"]["digest_pass"], "***");
+    let command = service.export_curl(id, None, false).unwrap();
+    assert!(command.contains("--digest"));
+    assert!(!command.contains("fixture-pass"));
+}
+
+#[tokio::test]
 async fn postman_migration_survives_reopening_and_respects_export_permissions() {
     let dir = TempDir::new("service-postman-migration");
     let service = Service::open_owned(dir.path()).await.unwrap();

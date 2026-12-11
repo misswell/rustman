@@ -5,7 +5,7 @@
 //! applies each argument the way curl would — `-d` pieces join with `&`, `-G`
 //! moves them into the query, `-u` becomes Basic auth, an explicit `-H`
 //! overrides the headers curl adds itself — and records what it could not
-//! carry over (a body read from `@file`, digest auth, a proxy) as notes.
+//! carry over (a body read from `@file`, a proxy) as notes.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -24,6 +24,8 @@ pub struct ParsedCurl {
     pub method: Option<String>,
     pub url: Option<String>,
     pub header: Headers,
+    /// Digest credentials, kept separate from headers for challenge authentication.
+    pub digest: Option<(String, String)>,
     pub body: Option<String>,
     /// In command order. Values are kept verbatim: cookies are not
     /// form-encoded, so decoding `+` or `%2B` would corrupt base64 values.
@@ -128,7 +130,8 @@ struct Builder {
     user_agent: Option<String>,
     referer: Option<String>,
     basic: Option<String>,
-    /// `--digest` and the like, which import as Basic auth if at all.
+    digest: bool,
+    /// Unsupported auth schemes, which import as Basic auth if at all.
     unsupported_auth: Option<String>,
     bearer: Option<String>,
     body: Option<String>,
@@ -219,7 +222,8 @@ impl Builder {
                 self.note(format!("The proxy {value} isn't applied."));
             }
             "cert" | "key" => self.note("Client certificates (--cert/--key) aren't supported.".to_owned()),
-            "digest" | "ntlm" | "ntlm-wb" | "negotiate" | "anyauth" => {
+            "digest" => self.digest = true,
+            "ntlm" | "ntlm-wb" | "negotiate" | "anyauth" => {
                 self.unsupported_auth.get_or_insert(name);
             }
             "aws-sigv4" => self.note("AWS SigV4 signing isn't supported.".to_owned()),
@@ -379,13 +383,22 @@ impl Builder {
     fn finish(mut self) -> ParsedCurl {
         let mut url = self.url();
         if let Some(scheme) = self.unsupported_auth.take() {
-            let fallback = if self.basic.is_some() {
+            let fallback = if self.basic.is_some() && !self.digest {
                 "; the credentials were imported as Basic auth"
             } else {
                 ""
             };
             self.note(format!("--{scheme} auth isn't supported{fallback}."));
         }
+
+        // Digest must never be converted into a preemptive Basic header.
+        let digest = if self.digest {
+            let credentials = self.basic.take().unwrap_or_default();
+            let (user, pass) = credentials.split_once(':').unwrap_or((&credentials, ""));
+            Some((user.to_owned(), pass.to_owned()))
+        } else {
+            None
+        };
 
         // Headers curl would add itself, unless an explicit `-H` set them.
         let mut defaults: Vec<(&str, String)> = Vec::new();
@@ -471,6 +484,7 @@ impl Builder {
             method: Some(method),
             url,
             header: self.headers,
+            digest,
             body: self.body,
             cookies: self.cookies.pairs,
             form: self.form,
@@ -679,15 +693,25 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_auth_mentions_basic_only_with_credentials() {
+    fn digest_credentials_are_not_sent_as_basic_headers() {
+        for command in [
+            "curl --digest -u 'me:pw:more' https://x.io",
+            "curl -u 'me:pw:more' --digest https://x.io",
+        ] {
+            let parsed = parse(command);
+            assert_eq!(parsed.digest, Some(("me".into(), "pw:more".into())));
+            assert_eq!(parsed.header.get("authorization"), None);
+            assert!(parsed.notes.is_empty());
+        }
         assert_eq!(
-            parse("curl --digest https://x.io").notes,
-            ["--digest auth isn't supported."]
+            parse("curl --digest https://x.io").digest,
+            Some((String::new(), String::new()))
         );
         assert_eq!(
-            parse("curl --digest -u me:pw https://x.io").notes,
-            ["--digest auth isn't supported; the credentials were imported as Basic auth."]
+            parse("curl --digest -u me https://x.io").digest,
+            Some(("me".into(), String::new()))
         );
+        assert!(parse("curl --ntlm -u me:pw https://x.io").notes[0].contains("Basic auth"));
     }
 
     #[test]
@@ -1039,7 +1063,7 @@ mod tests {
     #[test]
     fn notes_for_unsupported_options() {
         let p = parse("curl -k --digest -u a:b -x http://proxy:8080 https://x.io");
-        assert_eq!(p.notes.len(), 3, "{:?}", p.notes);
+        assert_eq!(p.notes.len(), 2, "{:?}", p.notes);
         assert_eq!(p.url.as_deref(), Some("https://x.io"));
     }
 }

@@ -4,6 +4,7 @@
 
 mod auth;
 mod client;
+mod digest;
 mod error;
 mod redirect;
 mod request;

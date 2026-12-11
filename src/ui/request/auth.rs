@@ -46,6 +46,10 @@ const AUTH_TYPES: &[Choice] = &[
         label: "Basic Auth",
     },
     Choice {
+        id: "digest",
+        label: "Digest Auth",
+    },
+    Choice {
         id: "apikey",
         label: "API Key",
     },
@@ -82,6 +86,7 @@ fn localized_choices(list: &[Choice]) -> Vec<Choice> {
             "No Auth" => t.tr("No Auth", "无认证"),
             "Bearer Token" => t.tr("Bearer Token", "Bearer 令牌"),
             "Basic Auth" => t.tr("Basic Auth", "Basic 认证"),
+            "Digest Auth" => t.tr("Digest Auth", "Digest 认证"),
             "Header" => t.tr("Header", "请求头"),
             "Query Params" => t.tr("Query Params", "查询参数"),
             _ => c.label,
@@ -150,6 +155,43 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .spacing(6)
                 .align_y(Alignment::Center),
                 hint(t.tr("Sent as  Authorization: Basic base64(username:password)", "作为 Authorization: Basic base64(username:password) 发送")),
+            ]
+            .spacing(6)
+            .into()
+        }
+
+        AuthType::Digest => {
+            let (eye_icon, eye_tip) = if tab.show_digest_pass {
+                (eye_closed(), t.tr("Hide password", "隐藏密码"))
+            } else {
+                (eye(), t.tr("Show password", "显示密码"))
+            };
+
+            column![
+                labeled_input(t.tr("Username", "用户名"), t.tr("Username", "用户名"), &tab.digest_user, |s| {
+                    Message::Request(RequestMsg::DigestUserChanged(s))
+                }),
+                row![
+                    labeled_input_secure(
+                        t.tr("Password", "密码"),
+                        t.tr("Password", "密码"),
+                        &tab.digest_pass,
+                        !tab.show_digest_pass,
+                        |s| { Message::Request(RequestMsg::DigestPassChanged(s)) }
+                    ),
+                    tip(
+                        button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
+                            .on_press_maybe((!tab.digest_pass.is_empty()).then_some(
+                                Message::Request(RequestMsg::ToggleDigestPassVisibility)
+                            ))
+                            .style(styles::ghost_button)
+                            .padding(6),
+                        eye_tip,
+                    ),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+                hint(t.tr("Responds to a server Digest challenge", "响应服务器的 Digest 认证质询")),
             ]
             .spacing(6)
             .into()

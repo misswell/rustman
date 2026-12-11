@@ -5,8 +5,10 @@ use std::str::FromStr;
 
 use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::group::Group;
-use rustman_core::domain::model::Request;
-use rustman_core::domain::request::{BodyType, FormField, FormFieldType, HttpMethod, KeyValue};
+use rustman_core::domain::model::{Auth, Request};
+use rustman_core::domain::request::{
+    AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+};
 use rustman_core::store::Change;
 use rustman_formats::import::{ExportOptions, FormatRegistry, ImportOutcome, PostmanReport};
 use serde::Serialize;
@@ -37,6 +39,15 @@ fn used_ids(snapshot: &WorkspaceSnapshot) -> HashSet<String> {
                 .map(|request| request.id.clone()),
         )
         .collect()
+}
+
+fn imported_row(key: impl Into<String>, value: impl Into<String>) -> KeyValue {
+    KeyValue {
+        id: uuid::Uuid::new_v4().to_string(),
+        key: key.into(),
+        value: value.into(),
+        enabled: true,
+    }
 }
 
 /// What an import added.
@@ -221,15 +232,15 @@ impl Service {
                 HttpMethod::Get
             });
         request.url = url;
+        if let Some((user, pass)) = parsed.digest {
+            request.auth_type = AuthType::Digest;
+            request.digest_user = user;
+            request.digest_pass = pass;
+        }
         request.headers = parsed
             .header
             .iter()
-            .map(|(key, value)| KeyValue {
-                id: uuid::Uuid::new_v4().to_string(),
-                key: key.to_owned(),
-                value: value.to_owned(),
-                enabled: true,
-            })
+            .map(|(key, value)| imported_row(key, value))
             .collect();
         if !parsed.urlencoded_fields.is_empty() {
             request.body_type = BodyType::UrlEncoded;
@@ -263,12 +274,7 @@ impl Service {
         request.cookies = parsed
             .cookies
             .into_iter()
-            .map(|(key, value)| KeyValue {
-                id: uuid::Uuid::new_v4().to_string(),
-                key,
-                value,
-                enabled: true,
-            })
+            .map(|(key, value)| imported_row(key, value))
             .collect();
         self.apply(vec![Change::PutRequest(Box::new(request.clone()))], origin)
             .await?;
@@ -301,7 +307,11 @@ impl Service {
         }
         .map(|env| crate::redact::environment_for_output(&env, include_secrets));
         let model = Request::from(saved);
-        let resolved = model.resolve(environment.as_ref());
+        let mut resolved = model.resolve(environment.as_ref());
+        // Even a variable without a secret marker is a credential in this field.
+        if !include_secrets && let Auth::Digest { pass, .. } = &mut resolved.auth {
+            crate::redact::mask(pass);
+        }
         rustman_formats::curl::export(&resolved).map_err(ServiceError::Invalid)
     }
 

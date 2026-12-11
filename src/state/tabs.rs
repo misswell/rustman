@@ -156,6 +156,8 @@ pub struct RequestTabState {
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
+    pub digest_user: String,
+    pub digest_pass: String,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -233,6 +235,7 @@ pub struct RequestTabState {
     pub headers_bulk: Option<text_editor::Content>,
     pub params_bulk: Option<text_editor::Content>,
     pub show_basic_pass: bool,
+    pub show_digest_pass: bool,
 }
 
 /// Identifies the field an edit targets, so a run of keystrokes in one field
@@ -250,6 +253,8 @@ pub enum EditKind {
     Bearer,
     BasicUser,
     BasicPass,
+    DigestUser,
+    DigestPass,
     ApiKeyName,
     ApiKeyValue,
     Cookie,
@@ -287,6 +292,8 @@ pub struct EditSnapshot {
     bearer_token: String,
     basic_user: String,
     basic_pass: String,
+    digest_user: String,
+    digest_pass: String,
     api_key_name: String,
     api_key_value: String,
     api_key_location: ApiKeyLocation,
@@ -322,6 +329,8 @@ impl EditSnapshot {
             &self.bearer_token,
             &self.basic_user,
             &self.basic_pass,
+            &self.digest_user,
+            &self.digest_pass,
             &self.api_key_name,
             &self.api_key_value,
             &self.cookie_string,
@@ -372,7 +381,7 @@ impl RequestTabState {
     /// table; the JWT scheme's per-request token is shown as a placeholder.
     pub fn auth_header_row(&self) -> Option<(String, String)> {
         Some(match self.auth_type {
-            AuthType::None => return None,
+            AuthType::None | AuthType::Digest => return None,
             AuthType::Bearer => ("Authorization".to_owned(), format!("Bearer {}", self.bearer_token)),
             AuthType::Basic => {
                 let encoded = base64::engine::general_purpose::STANDARD
@@ -494,6 +503,10 @@ impl RequestTabState {
                     user: self.basic_user.clone(),
                     pass: self.basic_pass.clone(),
                 },
+                digest: BasicAuth {
+                    user: self.digest_user.clone(),
+                    pass: self.digest_pass.clone(),
+                },
                 bearer: BearerAuth {
                     token: self.bearer_token.clone(),
                 },
@@ -587,6 +600,8 @@ impl RequestTabState {
             bearer_token: String::new(),
             basic_user: String::new(),
             basic_pass: String::new(),
+            digest_user: String::new(),
+            digest_pass: String::new(),
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
@@ -633,6 +648,7 @@ impl RequestTabState {
             headers_bulk: None,
             params_bulk: None,
             show_basic_pass: false,
+            show_digest_pass: false,
         }
     }
 
@@ -657,6 +673,8 @@ impl RequestTabState {
             bearer_token: self.bearer_token.clone(),
             basic_user: self.basic_user.clone(),
             basic_pass: self.basic_pass.clone(),
+            digest_user: self.digest_user.clone(),
+            digest_pass: self.digest_pass.clone(),
             api_key_name: self.api_key_name.clone(),
             api_key_value: self.api_key_value.clone(),
             api_key_location: self.api_key_location,
@@ -699,6 +717,8 @@ impl RequestTabState {
             bearer_token: replace(&mut self.bearer_token, s.bearer_token),
             basic_user: replace(&mut self.basic_user, s.basic_user),
             basic_pass: replace(&mut self.basic_pass, s.basic_pass),
+            digest_user: replace(&mut self.digest_user, s.digest_user),
+            digest_pass: replace(&mut self.digest_pass, s.digest_pass),
             api_key_name: replace(&mut self.api_key_name, s.api_key_name),
             api_key_value: replace(&mut self.api_key_value, s.api_key_value),
             api_key_location: replace(&mut self.api_key_location, s.api_key_location),
@@ -1001,6 +1021,8 @@ impl RequestTabState {
             bearer_token: req.bearer_token.clone(),
             basic_user: req.basic_user.clone(),
             basic_pass: req.basic_pass.clone(),
+            digest_user: req.digest_user.clone(),
+            digest_pass: req.digest_pass.clone(),
             api_key_name: req.api_key_name.clone(),
             api_key_value: req.api_key_value.clone(),
             api_key_location: req.api_key_location,
@@ -1057,6 +1079,7 @@ impl RequestTabState {
         self.jobs = old.jobs;
         self.jobs.cancel(JobKind::Format);
         self.show_basic_pass = old.show_basic_pass;
+        self.show_digest_pass = old.show_digest_pass;
     }
 
     /// The tab a session snapshot describes, as it was when the app closed.
@@ -1076,6 +1099,8 @@ impl RequestTabState {
             bearer_token: snap.bearer_token,
             basic_user: snap.basic_user,
             basic_pass: snap.basic_pass,
+            digest_user: snap.digest_user,
+            digest_pass: snap.digest_pass,
             api_key_name: snap.api_key_name,
             api_key_value: snap.api_key_value,
             api_key_location: snap.api_key_location,
@@ -1596,6 +1621,10 @@ pub struct TabSnapshot {
     pub bearer_token: String,
     pub basic_user: String,
     pub basic_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_pass: String,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -1643,6 +1672,8 @@ impl From<&RequestTabState> for TabSnapshot {
             bearer_token: t.bearer_token.clone(),
             basic_user: t.basic_user.clone(),
             basic_pass: t.basic_pass.clone(),
+            digest_user: t.digest_user.clone(),
+            digest_pass: t.digest_pass.clone(),
             api_key_name: t.api_key_name.clone(),
             api_key_value: t.api_key_value.clone(),
             api_key_location: t.api_key_location,
@@ -2035,6 +2066,53 @@ mod start_tests {
 #[cfg(test)]
 mod session_round_trip_tests {
     use super::*;
+
+    #[test]
+    fn digest_credentials_survive_saved_session_and_undo_without_preview() {
+        let mut tab = RequestTabState::new();
+        tab.auth_type = AuthType::Digest;
+        tab.basic_user = "basic".into();
+        tab.digest_user = "{{user}}".into();
+        tab.digest_pass = "{{pass}}".into();
+        assert!(tab.auth_header_row().is_none());
+
+        let saved = SavedRequest::from(tab.to_request());
+        let mut reopened = RequestTabState::from_saved(&saved);
+        assert_eq!(reopened.auth_type, AuthType::Digest);
+        assert_eq!((&*reopened.digest_user, &*reopened.digest_pass), ("{{user}}", "{{pass}}"));
+        assert_eq!(reopened.basic_user, "basic");
+        let encoded = serde_json::to_value(TabSnapshot::from(&reopened)).unwrap();
+        let snapshot = serde_json::from_value(encoded).unwrap();
+        reopened = RequestTabState::from_snapshot(snapshot);
+        reopened.checkpoint(Keeps::Fields);
+        reopened.digest_pass = "changed".into();
+        assert!(reopened.step_history(false));
+        assert_eq!(reopened.digest_pass, "{{pass}}");
+        assert!(reopened.step_history(true));
+        assert_eq!(reopened.digest_pass, "changed");
+    }
+
+    #[test]
+    fn digest_credentials_resolve_without_a_preemptive_header() {
+        use crate::domain::environment::AppEnvironment;
+        use rustman_core::domain::model::Auth;
+
+        let mut tab = RequestTabState::new();
+        tab.auth_type = AuthType::Digest;
+        tab.digest_user = "{{user}}".into();
+        tab.digest_pass = "{{pass}}".into();
+        let env = AppEnvironment {
+            id: "env".into(),
+            name: "env".into(),
+            variables: [("user".into(), "alice".into()), ("pass".into(), "secret".into())].into_iter().collect(),
+            secret_keys: Default::default(),
+            is_active: true,
+        };
+        let request = tab.to_request();
+        let resolved = request.resolve(Some(&env));
+        assert_eq!(resolved.auth, Auth::Digest { user: "alice".into(), pass: "secret".into() });
+        assert!(resolved.headers.get("authorization").is_none());
+    }
 
     #[test]
     fn explicit_multipart_survives_open_save_and_session_restore() {

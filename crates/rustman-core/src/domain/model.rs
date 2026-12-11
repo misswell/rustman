@@ -115,6 +115,7 @@ pub enum AuthKind {
     #[default]
     None,
     Basic,
+    Digest,
     Bearer,
     ApiKey,
     Cookie,
@@ -126,13 +127,14 @@ pub enum AuthKind {
 pub struct AuthSettings {
     pub active: AuthKind,
     pub basic: BasicAuth,
+    pub digest: BasicAuth,
     pub bearer: BearerAuth,
     pub api_key: ApiKeyAuth,
     pub cookie: CookieAuth,
     pub jwt: JwtAuth,
 }
 
-/// HTTP Basic credentials.
+/// Username and password fields shared by Basic and Digest settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BasicAuth {
     pub user: String,
@@ -174,6 +176,10 @@ pub enum Auth<S> {
         user: S,
         pass: S,
     },
+    Digest {
+        user: S,
+        pass: S,
+    },
     Bearer {
         token: S,
     },
@@ -198,6 +204,10 @@ impl<S> Auth<S> {
         match self {
             Self::None => Auth::None,
             Self::Basic { user, pass } => Auth::Basic {
+                user: f(user),
+                pass: f(pass),
+            },
+            Self::Digest { user, pass } => Auth::Digest {
                 user: f(user),
                 pass: f(pass),
             },
@@ -226,7 +236,7 @@ impl Auth<String> {
     /// The header this auth sends, as `(name, value)`. Auth whose fields are
     /// empty sends none, rather than an empty `Bearer `; Basic auth with only
     /// a password (`curl -u :token`) still sends one. A query API key goes in
-    /// the URL instead.
+    /// the URL instead. Digest waits for a server challenge.
     pub fn header(&self) -> Option<(&str, String)> {
         Some(match self {
             Self::Bearer { token } if !token.is_empty() => {
@@ -259,6 +269,8 @@ impl AuthSettings {
             AuthFields {
                 user: &self.basic.user,
                 pass: &self.basic.pass,
+                digest_user: &self.digest.user,
+                digest_pass: &self.digest.pass,
                 token: &self.bearer.token,
                 key_name: &self.api_key.name,
                 key_value: &self.api_key.value,
@@ -276,6 +288,8 @@ impl AuthSettings {
 struct AuthFields<'a> {
     user: &'a str,
     pass: &'a str,
+    digest_user: &'a str,
+    digest_pass: &'a str,
     token: &'a str,
     key_name: &'a str,
     key_value: &'a str,
@@ -291,6 +305,10 @@ fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
         AuthKind::Basic => Auth::Basic {
             user: f.user,
             pass: f.pass,
+        },
+        AuthKind::Digest => Auth::Digest {
+            user: f.digest_user,
+            pass: f.digest_pass,
         },
         AuthKind::Bearer => Auth::Bearer { token: f.token },
         AuthKind::ApiKey => Auth::ApiKey {
@@ -314,6 +332,8 @@ impl SavedRequest {
             AuthFields {
                 user: &self.basic_user,
                 pass: &self.basic_pass,
+                digest_user: &self.digest_user,
+                digest_pass: &self.digest_pass,
                 token: &self.bearer_token,
                 key_name: &self.api_key_name,
                 key_value: &self.api_key_value,
@@ -341,6 +361,7 @@ impl Default for AuthSettings {
         Self {
             active: AuthKind::None,
             basic: BasicAuth::default(),
+            digest: BasicAuth::default(),
             bearer: BearerAuth::default(),
             api_key: ApiKeyAuth {
                 name: String::new(),
@@ -384,6 +405,7 @@ impl From<AuthType> for AuthKind {
         match kind {
             AuthType::None => Self::None,
             AuthType::Basic => Self::Basic,
+            AuthType::Digest => Self::Digest,
             AuthType::Bearer => Self::Bearer,
             AuthType::ApiKey => Self::ApiKey,
             AuthType::Cookie => Self::Cookie,
@@ -397,6 +419,7 @@ impl From<AuthKind> for AuthType {
         match kind {
             AuthKind::None => Self::None,
             AuthKind::Basic => Self::Basic,
+            AuthKind::Digest => Self::Digest,
             AuthKind::Bearer => Self::Bearer,
             AuthKind::ApiKey => Self::ApiKey,
             AuthKind::Cookie => Self::Cookie,
@@ -430,6 +453,10 @@ impl From<SavedRequest> for Request {
                     user: r.basic_user,
                     pass: r.basic_pass,
                 },
+                digest: BasicAuth {
+                    user: r.digest_user,
+                    pass: r.digest_pass,
+                },
                 bearer: BearerAuth {
                     token: r.bearer_token,
                 },
@@ -461,6 +488,7 @@ impl From<Request> for SavedRequest {
         let AuthSettings {
             active,
             basic,
+            digest,
             bearer,
             api_key,
             cookie,
@@ -483,6 +511,8 @@ impl From<Request> for SavedRequest {
             bearer_token: bearer.token,
             basic_user: basic.user,
             basic_pass: basic.pass,
+            digest_user: digest.user,
+            digest_pass: digest.pass,
             api_key_name: api_key.name,
             api_key_value: api_key.value,
             api_key_location: api_key.location,
@@ -521,6 +551,10 @@ struct SavedRequestRef<'a> {
     bearer_token: &'a str,
     basic_user: &'a str,
     basic_pass: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    digest_user: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    digest_pass: &'a str,
     api_key_name: &'a str,
     api_key_value: &'a str,
     api_key_location: &'a ApiKeyLocation,
@@ -558,6 +592,8 @@ impl Serialize for Request {
             bearer_token: &auth.bearer.token,
             basic_user: &auth.basic.user,
             basic_pass: &auth.basic.pass,
+            digest_user: &auth.digest.user,
+            digest_pass: &auth.digest.pass,
             api_key_name: &auth.api_key.name,
             api_key_value: &auth.api_key.value,
             api_key_location: &auth.api_key.location,
@@ -647,6 +683,10 @@ mod tests {
                 user: "u".into(),
                 pass: "p".into(),
             },
+            digest: BasicAuth {
+                user: "digest-user".into(),
+                pass: "digest-pass".into(),
+            },
             bearer: BearerAuth { token: "t".into() },
             api_key: ApiKeyAuth {
                 name: "k".into(),
@@ -673,6 +713,13 @@ mod tests {
                 Auth::Basic {
                     user: "u",
                     pass: "p",
+                },
+            ),
+            (
+                AuthKind::Digest,
+                Auth::Digest {
+                    user: "digest-user",
+                    pass: "digest-pass",
                 },
             ),
             (AuthKind::Bearer, Auth::Bearer { token: "t" }),

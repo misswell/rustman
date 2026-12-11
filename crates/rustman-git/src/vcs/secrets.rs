@@ -65,6 +65,7 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     strip_secrets(&mut stripped);
     keep(&mut theirs.bearer_token, &mine.bearer_token);
     keep(&mut theirs.basic_pass, &mine.basic_pass);
+    keep(&mut theirs.digest_pass, &mine.digest_pass);
     keep(&mut theirs.api_key_value, &mine.api_key_value);
     keep(&mut theirs.jwt_secret, &mine.jwt_secret);
     keep(&mut theirs.cookie_string, &mine.cookie_string);

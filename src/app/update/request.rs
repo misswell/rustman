@@ -610,6 +610,14 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.basic_pass = v;
             tab.modified = true;
         }
+        RequestMsg::DigestUserChanged(v) => {
+            tab.digest_user = v;
+            tab.modified = true;
+        }
+        RequestMsg::DigestPassChanged(v) => {
+            tab.digest_pass = v;
+            tab.modified = true;
+        }
         RequestMsg::ApiKeyNameChanged(v) => {
             tab.api_key_name = v;
             tab.modified = true;
@@ -966,6 +974,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.is_loading = false;
         }
         RequestMsg::CommentToggle => return toggle_comments(tab),
+        RequestMsg::ToggleDigestPassVisibility => {
+            tab.show_digest_pass = !tab.show_digest_pass;
+        }
         RequestMsg::ToggleBasicPassVisibility => {
             tab.show_basic_pass = !tab.show_basic_pass;
         }
@@ -1125,6 +1136,8 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::BearerTokenChanged(v) => field(&tab.bearer_token, v, K::Bearer),
         M::BasicUserChanged(v) => field(&tab.basic_user, v, K::BasicUser),
         M::BasicPassChanged(v) => field(&tab.basic_pass, v, K::BasicPass),
+        M::DigestUserChanged(v) => field(&tab.digest_user, v, K::DigestUser),
+        M::DigestPassChanged(v) => field(&tab.digest_pass, v, K::DigestPass),
         M::ApiKeyNameChanged(v) => field(&tab.api_key_name, v, K::ApiKeyName),
         M::ApiKeyValueChanged(v) => field(&tab.api_key_value, v, K::ApiKeyValue),
         M::CookieStringChanged(v) => field(&tab.cookie_string, v, K::Cookie),
@@ -1484,6 +1497,22 @@ mod curl_export_tests {
         let cmd = export(&tab);
         assert_eq!(cmd.to_ascii_lowercase().matches("content-type").count(), 1, "{cmd}");
         assert!(cmd.contains("application/vnd.api+json"), "{cmd}");
+    }
+
+    #[test]
+    fn digest_curl_round_trips_through_the_auth_tab() {
+        let mut tab = RequestTabState::new();
+        tab.set_url("https://x.io".into());
+        tab.auth_type = AuthType::Digest;
+        tab.digest_user = "user".into();
+        tab.digest_pass = "pass".into();
+        let cmd = export(&tab);
+        assert!(cmd.contains("--digest"), "{cmd}");
+        let mut back = RequestTabState::new();
+        apply_parsed_command(&mut back, curl::parse(&cmd), cmd.len());
+        assert_eq!(back.auth_type, AuthType::Digest);
+        assert_eq!((&*back.digest_user, &*back.digest_pass), ("user", "pass"));
+        assert!(back.auth_header_row().is_none());
     }
 
     #[test]
@@ -2462,6 +2491,7 @@ fn apply_parsed_command(
         method,
         url,
         header: mut headers,
+        digest,
         body,
         cookies,
         form,
@@ -2501,7 +2531,14 @@ fn apply_parsed_command(
         }
     }
 
-    let has_auth = apply_auth(tab, &mut headers, &cookies);
+    let has_digest = digest.is_some();
+    let has_auth = apply_auth(tab, &mut headers, &cookies, has_digest);
+    if let Some((user, pass)) = digest {
+        tab.auth_type = AuthType::Digest;
+        tab.digest_user = user;
+        tab.digest_pass = pass;
+    }
+    let has_auth = has_auth || has_digest;
 
     let content_type = headers.get("content-type").map(str::to_ascii_lowercase);
     if !headers.is_empty() {
@@ -2562,10 +2599,11 @@ fn apply_auth(
     tab: &mut RequestTabState,
     headers: &mut curl::Headers,
     cookies: &[(String, String)],
+    has_digest: bool,
 ) -> bool {
     use crate::domain::request::AuthType;
 
-    let auth = headers.get("authorization").and_then(detect_auth);
+    let auth = (!has_digest).then(|| headers.get("authorization").and_then(detect_auth)).flatten();
     let has_auth = auth.is_some();
     if let Some(auth) = auth {
         headers.remove("authorization");
@@ -2588,7 +2626,7 @@ fn apply_auth(
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join("; ");
-        if has_auth {
+        if has_auth || has_digest {
             // Auth is taken, and cookie auth is the only other place the app
             // sends cookies from: a Cookie header keeps them on the wire.
             headers.push("Cookie", cookie_string);

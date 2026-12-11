@@ -78,6 +78,8 @@ impl Service {
         saved.bearer_token = raw.bearer_token;
         saved.basic_user = raw.basic_user;
         saved.basic_pass = raw.basic_pass;
+        saved.digest_user = raw.digest_user;
+        saved.digest_pass = raw.digest_pass;
         saved.api_key_name = raw.api_key_name;
         saved.api_key_value = raw.api_key_value;
         saved.api_key_location = raw.api_key_location;

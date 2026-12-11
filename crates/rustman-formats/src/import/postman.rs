@@ -369,6 +369,7 @@ struct PostmanAuth {
     kind: String,
     bearer: Option<AuthSettings>,
     basic: Option<AuthSettings>,
+    digest: Option<AuthSettings>,
     apikey: Option<AuthSettings>,
     jwt: Option<AuthSettings>,
 }
@@ -390,6 +391,17 @@ struct AuthSetting {
 }
 
 impl AuthSettings {
+    fn has_extra_digest_settings(&self) -> bool {
+        let extra = |key: &str, value: &Value| {
+            !matches!(key, "username" | "password")
+                && value_text(value).is_some_and(|text| !text.is_empty())
+        };
+        match self {
+            Self::List(list) => list.iter().any(|s| extra(&s.key, &s.value)),
+            Self::Map(map) => map.iter().any(|(key, value)| extra(key, value)),
+        }
+    }
+
     /// The setting `key` as text. Booleans and numbers (`isSecretBase64Encoded:
     /// false`) come back in their JSON spelling.
     fn get(&self, key: &str) -> Option<String> {
@@ -820,6 +832,16 @@ impl Importer {
         let Some(own) = own.filter(|a| a.kind != "inherit") else {
             return inherited.clone();
         };
+        if own.kind == "digest"
+            && own
+                .digest
+                .as_ref()
+                .is_some_and(AuthSettings::has_extra_digest_settings)
+        {
+            self.warnings.push(format!(
+                "\"{item}\" has Digest options that Rustman cannot apply; the server challenge determines them"
+            ));
+        }
         Auth::from_postman(own).unwrap_or_else(|| {
             self.warnings.push(format!(
                 "\"{item}\" uses {} auth, which Rustman can't send, so it was imported without auth",
@@ -1059,6 +1081,10 @@ enum Auth {
         user: String,
         pass: String,
     },
+    Digest {
+        user: String,
+        pass: String,
+    },
     ApiKey {
         name: String,
         value: String,
@@ -1081,7 +1107,7 @@ impl Auth {
         }
     }
     /// `auth` as Rustman sends it, or `None` for a scheme it can't send
-    /// (oauth2, digest, awsv4, …).
+    /// (oauth2, awsv4, …).
     fn from_postman(auth: &PostmanAuth) -> Option<Self> {
         let setting = |settings: &Option<AuthSettings>, key: &str| {
             settings
@@ -1097,6 +1123,10 @@ impl Auth {
             "basic" => Some(Self::Basic {
                 user: setting(&auth.basic, "username"),
                 pass: setting(&auth.basic, "password"),
+            }),
+            "digest" => Some(Self::Digest {
+                user: setting(&auth.digest, "username"),
+                pass: setting(&auth.digest, "password"),
             }),
             "apikey" => Some(Self::ApiKey {
                 name: setting(&auth.apikey, "key"),
@@ -1123,6 +1153,11 @@ impl Auth {
                 req.basic_user = user;
                 req.basic_pass = pass;
                 AuthType::Basic
+            }
+            Self::Digest { user, pass } => {
+                req.digest_user = user;
+                req.digest_pass = pass;
+                AuthType::Digest
             }
             Self::ApiKey {
                 name,
@@ -1466,6 +1501,13 @@ fn export_auth(req: &SavedRequest) -> Value {
             "basic": [
                 setting("username", &req.basic_user),
                 setting("password", &req.basic_pass),
+            ],
+        }),
+        AuthType::Digest => json!({
+            "type": "digest",
+            "digest": [
+                setting("username", &req.digest_user),
+                setting("password", &req.digest_pass),
             ],
         }),
         AuthType::ApiKey => json!({
@@ -2127,6 +2169,7 @@ mod import_export_tests {
             AuthType::None => vec![],
             AuthType::Bearer => vec![r.bearer_token.as_str()],
             AuthType::Basic => vec![r.basic_user.as_str(), r.basic_pass.as_str()],
+            AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],
             AuthType::ApiKey => vec![
                 r.api_key_name.as_str(),
                 r.api_key_value.as_str(),

@@ -3,6 +3,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use rustman_core::domain::request::{
 use rustman_core::domain::response::{HttpResponse, Redirect};
 use rustman_core::run::{Runner, SendOptions};
 use rustman_http::{ReqwestTransport, TlsOptions, build_client_with};
+use sha2::{Digest, Sha256};
 
 struct Captured {
     head: String,
@@ -65,6 +67,13 @@ fn serve(responses: Vec<Vec<u8>>) -> (String, JoinHandle<Vec<Captured>>) {
 }
 
 fn answer(listener: &TcpListener, response: &[u8]) -> Captured {
+    answer_with(listener, |_| response)
+}
+
+fn answer_with<R: AsRef<[u8]>>(
+    listener: &TcpListener,
+    respond: impl FnOnce(&Captured) -> R,
+) -> Captured {
     let mut stream = accept_within(listener, SERVER_PATIENCE);
     stream.set_read_timeout(Some(SERVER_PATIENCE)).unwrap();
     let mut raw = Vec::new();
@@ -93,12 +102,13 @@ fn answer(listener: &TcpListener, response: &[u8]) -> Captured {
         }
         raw.extend_from_slice(&buf[..n]);
     }
-    stream.write_all(response).unwrap();
     let end = raw.len().min(head_end + length);
-    Captured {
+    let captured = Captured {
         head,
         body: raw[head_end..end].to_vec(),
-    }
+    };
+    stream.write_all(respond(&captured).as_ref()).unwrap();
+    captured
 }
 
 fn accept_within(listener: &TcpListener, patience: Duration) -> TcpStream {
@@ -154,11 +164,18 @@ fn file(key: &str, name: &str, bytes: &[u8], mime: &str) -> FormField {
 }
 
 async fn send(req: &SavedRequest) -> HttpResponse {
+    send_with_options(
+        req,
+        SendOptions {
+            timeout: Duration::from_secs(5),
+            ..SendOptions::default()
+        },
+    )
+    .await
+}
+
+async fn send_with_options(req: &SavedRequest, options: SendOptions) -> HttpResponse {
     let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap());
-    let options = SendOptions {
-        timeout: Duration::from_secs(5),
-        ..SendOptions::default()
-    };
     HttpResponse::from(
         Runner::new(transport, options)
             .execute(req.resolve(None))
@@ -235,6 +252,282 @@ async fn a_redirect_loop_stops_after_ten_hops_keeping_same_origin_headers() {
         ["k"],
         "the same origin keeps its headers"
     );
+}
+
+const DIGEST_SHA256: &str = r#"Basic realm="fallback", dIgEsT realm="lab, \"quoted\"", nonce="sha-nonce", algorithm=SHA-256, qop="auth-int, auth", opaque="a\\b""#;
+const DIGEST_MD5: &str = r#"Digest realm="legacy", nonce="legacy-nonce""#;
+const CORRECT_MD5: &str = "1166e2fc25192ad0fbbcf64e44633623";
+
+fn challenge(status: &str, challenges: &[&str]) -> Vec<u8> {
+    let headers: String = challenges
+        .iter()
+        .map(|challenge| format!("WWW-Authenticate: {challenge}\r\n"))
+        .collect();
+    format!("HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n")
+        .into_bytes()
+}
+
+fn digest_request(url: String) -> SavedRequest {
+    let mut request = post(url, BodyType::None);
+    request.method = HttpMethod::Get;
+    request.auth_type = AuthType::Digest;
+    "m3-user".clone_into(&mut request.digest_user);
+    "m3-pass".clone_into(&mut request.digest_pass);
+    request
+}
+
+fn digest_field<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+    header
+        .strip_prefix("Digest ")?
+        .split(", ")
+        .find_map(|field| {
+            let (key, value) = field.split_once('=')?;
+            (key == name).then(|| value.trim_matches('"'))
+        })
+}
+
+fn verify_sha256(wire: &Captured) -> bool {
+    let headers = wire.header("authorization");
+    let [header] = headers.as_slice() else {
+        return false;
+    };
+    let Some(cnonce) = digest_field(header, "cnonce").filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    // Fixed, independently calculated HA1 for the test credentials and HA2
+    // for POST:/a%2Fb?q=x%2By&flag. Only the client's random cnonce varies.
+    let ha1 = "0860b4f7629555805709e711152187f765ce0c55c4f66c5a0ed28dc5fde0cd1a";
+    let ha2 = "72688d8d9be65a7e151615a92879c61907c17bf285098ed95fdcd085eb586e1a";
+    let correct = hex::encode(Sha256::digest(format!(
+        "{ha1}:sha-nonce:00000001:{cnonce}:auth:{ha2}"
+    )));
+    digest_field(header, "response") == Some(correct.as_str())
+        && digest_field(header, "username") == Some("m3-user")
+        && digest_field(header, "nonce") == Some("sha-nonce")
+        && digest_field(header, "uri") == Some(wire.target())
+        && digest_field(header, "algorithm") == Some("SHA-256")
+        && digest_field(header, "qop") == Some("auth")
+        && digest_field(header, "nc") == Some("00000001")
+        && header.contains(r#"realm="lab, \"quoted\"""#)
+        && header.contains(r#"opaque="a\\b""#)
+        && !header.contains("m3-pass")
+}
+
+#[tokio::test]
+async fn digest_sha256_signs_the_wire_target_and_replays_a_buffered_body_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://url-user:url-demo@{}/a%2Fb?q=x%2By&flag#local",
+        listener.local_addr().unwrap()
+    );
+    let server = thread::spawn(move || {
+        let unauthorized = challenge("401 Unauthorized", &[DIGEST_MD5, DIGEST_SHA256]);
+        let first = answer(&listener, &unauthorized);
+        let retry = answer_with(&listener, |wire| {
+            if verify_sha256(wire) {
+                ok()
+            } else {
+                unauthorized
+            }
+        });
+        [first, retry]
+    });
+    let mut request = digest_request(url);
+    request.method = HttpMethod::Post;
+    request.body_type = BodyType::Text;
+    "buffered payload".clone_into(&mut request.body);
+    request.headers.push(KeyValue {
+        id: "1".to_owned(),
+        key: "authorization".to_owned(),
+        value: "Basic manual".to_owned(),
+        enabled: true,
+    });
+
+    let response = send_to_test_server(&request).await;
+    assert_eq!(response.status, 200);
+    let [first, retry] = server.join().unwrap();
+    assert!(first.header("authorization").is_empty());
+    for wire in [first, retry] {
+        assert!(wire.head.starts_with("POST /a%2Fb?q=x%2By&flag "));
+        assert_eq!(wire.body_text(), "buffered payload");
+    }
+}
+
+async fn digest_md5_exchange(pass: &str, expected_status: u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut request = digest_request(format!("http://{}/legacy", listener.local_addr().unwrap()));
+    pass.clone_into(&mut request.digest_pass);
+    let server = thread::spawn(move || {
+        let first = answer(&listener, &challenge("401 Unauthorized", &[DIGEST_MD5]));
+        let retry = answer_with(&listener, |wire| {
+            let headers = wire.header("authorization");
+            if headers
+                .as_slice()
+                .first()
+                .and_then(|header| digest_field(header, "response"))
+                == Some(CORRECT_MD5)
+            {
+                ok()
+            } else {
+                challenge(
+                    "401 Unauthorized",
+                    &[r#"Digest realm="legacy", nonce="new", stale=true"#],
+                )
+            }
+        });
+        [first, retry]
+    });
+
+    let response = send_to_test_server(&request).await;
+    assert_eq!(response.status, expected_status);
+    let [first, retry] = server.join().unwrap();
+    assert!(first.header("authorization").is_empty());
+    let headers = retry.header("authorization");
+    assert_eq!(headers.len(), 1);
+    let header = headers[0];
+    assert_eq!(digest_field(header, "algorithm"), Some("MD5"));
+    assert_eq!(digest_field(header, "uri"), Some("/legacy"));
+    assert_eq!(digest_field(header, "qop"), None);
+    assert_eq!(digest_field(header, "cnonce"), None);
+    assert_eq!(digest_field(header, "nc"), None);
+    assert!(digest_field(header, "response").is_some());
+    assert!(!header.contains(pass));
+}
+
+#[tokio::test]
+async fn digest_legacy_md5_authenticates() {
+    digest_md5_exchange("m3-pass", 200).await;
+}
+
+#[tokio::test]
+async fn digest_wrong_credentials_stop_at_the_second_401_even_if_stale() {
+    digest_md5_exchange("m3-wrong-pass", 401).await;
+}
+
+#[tokio::test]
+async fn digest_challenge_requires_a_401_and_supported_unambiguous_parameters() {
+    for (status, code, challenges) in [
+        ("403 Forbidden", 403, &[DIGEST_MD5][..]),
+        ("407 Proxy Authentication Required", 407, &[DIGEST_MD5][..]),
+        ("401 Unauthorized", 401, &["Basic realm=\"login\""][..]),
+        ("401 Unauthorized", 401, &[r#"Digest realm="login""#][..]),
+        (
+            "401 Unauthorized",
+            401,
+            &[r#"Digest realm="login", nonce="one", Nonce="two""#][..],
+        ),
+        (
+            "401 Unauthorized",
+            401,
+            &[r#"Digest realm="login", nonce="one", qop="auth-int""#][..],
+        ),
+        (
+            "401 Unauthorized",
+            401,
+            &[r#"Digest realm="login", nonce="one", algorithm=MD5-sess"#][..],
+        ),
+        (
+            "401 Unauthorized",
+            401,
+            &[r#"Digest realm="login", nonce="unterminated"#][..],
+        ),
+    ] {
+        let (url, server) = serve_once(challenge(status, challenges));
+        let response = send_to_test_server(&digest_request(url)).await;
+        assert_eq!(response.status, code);
+        assert!(server.join().unwrap().header("authorization").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn digest_does_not_replay_streamed_multipart() {
+    let (url, server) = serve_once(challenge("401 Unauthorized", &[DIGEST_MD5]));
+    let mut request = digest_request(url);
+    request.method = HttpMethod::Post;
+    request.body_type = BodyType::FormData;
+    request.force_multipart = true;
+    request.form_data_fields = vec![field("name", "streamed")];
+    let response = send_to_test_server(&request).await;
+    assert_eq!(response.status, 401);
+    let request = server.join().unwrap();
+    assert!(request.header("authorization").is_empty());
+    assert!(request.body_text().contains("streamed"));
+}
+
+#[tokio::test]
+async fn digest_never_answers_a_challenge_from_a_different_origin() {
+    let (landing, landed) = serve_once(challenge("401 Unauthorized", &[DIGEST_SHA256]));
+    let (url, first) = serve_once(redirect("302 Found", &format!("{landing}/other")));
+
+    let response = send_to_test_server(&digest_request(url)).await;
+    assert_eq!(response.status, 401);
+    assert_eq!(response.redirects.len(), 1);
+    assert!(first.join().unwrap().header("authorization").is_empty());
+    assert!(landed.join().unwrap().header("authorization").is_empty());
+}
+
+#[tokio::test]
+async fn digest_authorization_stays_with_the_challenged_target_after_redirect() {
+    let (landing, landed) = serve_once(challenge("401 Unauthorized", &[DIGEST_MD5]));
+    let (url, first) = serve(vec![
+        redirect("302 Found", "/legacy"),
+        challenge("401 Unauthorized", &[DIGEST_MD5]),
+        redirect("302 Found", "/same-origin"),
+        redirect("302 Found", &format!("{landing}/other")),
+    ]);
+
+    let response = send_to_test_server(&digest_request(url)).await;
+    assert_eq!(response.status, 401);
+    assert_eq!(response.redirects.len(), 3);
+    let requests = first.join().unwrap();
+    assert!(requests[0].header("authorization").is_empty());
+    assert!(requests[1].header("authorization").is_empty());
+    let authorized = requests[2].header("authorization");
+    assert_eq!(digest_field(authorized[0], "response"), Some(CORRECT_MD5));
+    assert!(requests[3].header("authorization").is_empty());
+    assert!(landed.join().unwrap().header("authorization").is_empty());
+}
+
+#[tokio::test]
+async fn digest_retry_keeps_the_redirect_guard_in_effect() {
+    let (url, server) = serve(vec![
+        challenge("401 Unauthorized", &[DIGEST_MD5]),
+        redirect("302 Found", "/blocked"),
+    ]);
+    let response = send_with_options(
+        &digest_request(format!("{url}/legacy")),
+        SendOptions {
+            timeout: Duration::from_secs(5),
+            guard: Some(Arc::new(|url| {
+                if url.ends_with("/blocked") {
+                    Err("blocked by test policy".to_owned())
+                } else {
+                    Ok(())
+                }
+            })),
+            ..SendOptions::default()
+        },
+    )
+    .await;
+    assert_eq!(response.error.as_deref(), Some("blocked by test policy"));
+    let requests = server.join().unwrap();
+    assert!(requests[0].header("authorization").is_empty());
+    assert_eq!(requests[1].header("authorization").len(), 1);
+}
+
+#[tokio::test]
+async fn digest_transport_failure_does_not_report_credentials_or_challenge_values() {
+    let (url, server) = serve(vec![
+        challenge("401 Unauthorized", &[DIGEST_SHA256]),
+        Vec::new(),
+    ]);
+    let response = send(&digest_request(url)).await;
+    let error = response.error.expect("the authenticated connection closed");
+    for hidden in ["m3-user", "m3-pass", "sha-nonce", "lab,", "opaque="] {
+        assert!(!error.contains(hidden));
+    }
+    let requests = server.join().unwrap();
+    assert_eq!(requests[1].header("authorization").len(), 1);
 }
 
 #[tokio::test]

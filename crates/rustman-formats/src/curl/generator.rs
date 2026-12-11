@@ -16,8 +16,18 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         (method, _) => parts.push(format!("--request {method}")),
     }
     parts.push(format!("--url {}", shell_escape(&req.full_url())));
+    if let Auth::Digest { user, pass } = &req.auth {
+        parts.push(format!(
+            "--digest --user {}",
+            shell_escape(&format!("{user}:{pass}"))
+        ));
+    }
     let auth = req.auth.header();
-    let auth_name = auth.as_ref().map(|&(name, _)| name);
+    let auth_name = if matches!(req.auth, Auth::Digest { .. }) {
+        Some("Authorization")
+    } else {
+        auth.as_ref().map(|&(name, _)| name)
+    };
     let explicit_multipart = matches!(&req.body, ResolvedBody::Multipart(_));
     parts.extend(
         auth.as_ref()
@@ -301,6 +311,13 @@ mod tests {
                 "--user me:pw",
             ),
             (
+                Auth::Digest {
+                    user: "me".into(),
+                    pass: "pw".into(),
+                },
+                "--digest --user me:pw",
+            ),
+            (
                 Auth::Jwt {
                     secret: "s".into(),
                     subject: "u".into(),
@@ -312,6 +329,26 @@ mod tests {
             let cmd = export(&resolved(auth, ResolvedBody::None)).unwrap();
             assert!(cmd.contains(expected), "{expected} not in {cmd}");
         }
+    }
+
+    #[test]
+    fn digest_uses_resolved_credentials_and_round_trips_shell_characters() {
+        let mut req = resolved(
+            Auth::Digest {
+                user: "user name".into(),
+                pass: "p'ass:word".into(),
+            },
+            ResolvedBody::None,
+        );
+        req.headers.insert("Authorization", "Basic fixture");
+        let command = export(&req).unwrap();
+        assert!(command.contains("--digest --user"));
+        let parsed = crate::curl::parse(&command);
+        assert_eq!(
+            parsed.digest,
+            Some(("user name".into(), "p'ass:word".into()))
+        );
+        assert!(parsed.header.get("authorization").is_none());
     }
 
     #[test]
