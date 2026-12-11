@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use crate::domain::collection::SavedRequest;
@@ -7,6 +7,7 @@ use crate::domain::environment::AppEnvironment;
 use crate::domain::group::ImportedCollection;
 use crate::domain::request::KeyValue;
 use crate::message::SidebarPanel;
+use crate::services::import::ImportOutcome;
 use crate::ui::sidebar::collections::TreeCache;
 use crate::ui::sidebar::history::HistoryCache;
 
@@ -18,6 +19,7 @@ pub struct EnvEditRow {
     pub id: String,
     pub key: String,
     pub value: String,
+    pub is_secret: bool,
     editor: iced::widget::text_editor::Content,
     undo: Vec<EnvEditSnapshot>,
     redo: Vec<EnvEditSnapshot>,
@@ -35,6 +37,7 @@ impl Clone for EnvEditRow {
             id: self.id.clone(),
             key: self.key.clone(),
             value: self.value.clone(),
+            is_secret: self.is_secret,
             editor: iced::widget::text_editor::Content::with_text(&self.value),
             undo: self.undo.clone(),
             redo: self.redo.clone(),
@@ -50,6 +53,7 @@ impl EnvEditRow {
             key,
             editor: iced::widget::text_editor::Content::with_text(&value),
             value,
+            is_secret: false,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -322,11 +326,10 @@ pub enum Clash {
 pub struct ImportClash {
     pub collection: ImportedCollection,
     pub clash: Clash,
-    pub queued: Vec<ImportedCollection>,
-    /// Requests the batch has added so far, and its import warnings, for
-    /// the summary once the last collection is in.
+    /// The remaining collections, defaults and report for this batch.
+    pub remaining: ImportOutcome,
     pub imported: usize,
-    pub warnings: Vec<String>,
+    pub environments_added: usize,
 }
 
 /// The Save dialog, for the tab it was opened for.
@@ -376,6 +379,7 @@ pub struct SidebarState {
     pub folder_dialog: Option<FolderDialog>,
     pub confirm_delete: Option<PendingDelete>,
     pub import_clash: Option<ImportClash>,
+    pub postman_report: Option<(String, Vec<String>)>,
     /// The Export dialog's "Include secrets", off each time it opens.
     pub export_include_secrets: bool,
     pub undo: Option<Undo>,
@@ -403,15 +407,18 @@ impl SidebarState {
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            env.variables
-                .get(key)
-                .inspect(|stored| row.take_stored_value(stored))
-                .is_some()
+            let Some(stored) = env.variables.get(key) else {
+                return false;
+            };
+            row.is_secret = env.secret_keys.contains(key);
+            row.take_stored_value(stored);
+            true
         });
         let added = variable_rows(
             env.variables
                 .iter()
                 .filter(|(key, _)| !seen.contains(key.as_str())),
+            &env.secret_keys,
         );
         self.env_edit_rows.extend(added);
     }
@@ -420,9 +427,14 @@ impl SidebarState {
 /// Editor rows for `variables`, sorted by name.
 pub fn variable_rows<'a>(
     variables: impl Iterator<Item = (&'a String, &'a String)>,
+    secret_keys: &BTreeSet<String>,
 ) -> Vec<EnvEditRow> {
     let mut rows: Vec<EnvEditRow> = variables
-        .map(|(key, value)| EnvEditRow::new(key.clone(), value.clone()))
+        .map(|(key, value)| {
+            let mut row = EnvEditRow::new(key.clone(), value.clone());
+            row.is_secret = secret_keys.contains(key);
+            row
+        })
         .collect();
     rows.sort_by(|a, b| a.key.cmp(&b.key));
     rows
@@ -453,6 +465,7 @@ impl Default for SidebarState {
             folder_dialog: None,
             confirm_delete: None,
             import_clash: None,
+            postman_report: None,
             export_include_secrets: false,
             undo: None,
             deletions: 0,

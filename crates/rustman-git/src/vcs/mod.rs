@@ -29,7 +29,7 @@ pub use history::{
 };
 pub use identity::{default_identity, resolve_identity};
 pub use remote::{clone_repo, fetch, pull, push, remote_url, set_remote};
-pub use secrets::keep_local_secrets;
+pub use secrets::{keep_local_postman_metadata, keep_local_secrets};
 
 /// The author identity commits are made with.
 #[derive(Debug, Clone, PartialEq, Eq)]

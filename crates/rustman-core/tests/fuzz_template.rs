@@ -116,6 +116,7 @@ fn env(vars: &[(&str, &str)]) -> AppEnvironment {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect::<HashMap<_, _>>(),
+        secret_keys: Default::default(),
         is_active: true,
     }
 }

@@ -779,9 +779,13 @@ fn db_rows_golden_load() {
     let dir = TempDir::new("db-golden-read");
     let conn = storage::open(dir.path()).unwrap();
     load_tables(&conn, &read_json("db_rows.json"));
+    assert_sample_db_rows(&conn);
+}
+
+fn assert_sample_db_rows(conn: &Connection) {
     let sample = sample_collection();
 
-    let collections = storage::get_collections(&conn).unwrap();
+    let collections = storage::get_collections(conn).unwrap();
     assert_eq!(collections.len(), 1);
     assert_json_eq(
         "collection",
@@ -789,20 +793,20 @@ fn db_rows_golden_load() {
         &as_written(&collections[0]),
     );
 
-    let groups = storage::get_groups(&conn).unwrap();
+    let groups = storage::get_groups(conn).unwrap();
     let mut got: Vec<Value> = groups.iter().map(as_written).collect();
     let mut want: Vec<Value> = flat_groups(&sample).iter().map(as_written).collect();
     got.sort_by_key(|v| v["id"].to_string());
     want.sort_by_key(|v| v["id"].to_string());
     assert_eq!(got, want);
 
-    let requests = storage::get_requests(&conn, COLLECTION_ID).unwrap();
+    let requests = storage::get_requests(conn, COLLECTION_ID).unwrap();
     let refs: Vec<&SavedRequest> = requests.iter().collect();
     assert_eq!(by_id(&refs), by_id(&sample.all_requests()));
     let full = requests.iter().find(|r| r.id == "req-full").unwrap();
     assert_eq!(full.group_id.as_deref(), Some("grp-products"));
 
-    let history = storage::get_history(&conn).unwrap();
+    let history = storage::get_history(conn).unwrap();
     assert_eq!(history.len(), 1);
     assert_json_eq(
         "history entry",
@@ -810,7 +814,7 @@ fn db_rows_golden_load() {
         &as_written(&history[0]),
     );
 
-    let session = storage::load_session(&conn)
+    let session = storage::load_session(conn)
         .unwrap()
         .expect("a saved session");
     assert_json_eq(
@@ -829,6 +833,45 @@ fn db_rows_golden_matches_storage() {
 }
 
 // ── DB schema ─────────────────────────────────────────────────────────────────
+
+#[test]
+fn pre_postman_database_reads_before_and_after_migration() {
+    let dir = TempDir::new("db-pre-postman");
+    let old = storage::open(dir.path()).unwrap();
+    old.execute_batch(
+        "ALTER TABLE collections DROP COLUMN postman;
+         ALTER TABLE groups DROP COLUMN postman;
+         ALTER TABLE environments DROP COLUMN secret_keys;
+         PRAGMA user_version = 5;",
+    )
+    .unwrap();
+    assert_eq!(
+        dump_schema(&old),
+        read_json("legacy/db_schema_2026_12_postman.json")
+    );
+    load_tables(&old, &read_json("legacy/db_rows_2026_12_postman.json"));
+    load_tables(&old, &read_json("legacy/environments_2026_12_postman.json"));
+    drop(old);
+
+    let read_only = Connection::open_with_flags(
+        dir.path().join("rustman.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_sample_db_rows(&read_only);
+    let before = storage::get_environments(&read_only).unwrap();
+    assert!(!before.is_empty());
+    assert!(before.iter().all(|environment| environment.secret_keys.is_empty()));
+    drop(read_only);
+
+    let migrated = storage::open(dir.path()).unwrap();
+    assert_sample_db_rows(&migrated);
+    let after = storage::get_environments(&migrated).unwrap();
+    assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
+    let fresh_dir = TempDir::new("db-postman-schema");
+    let fresh = storage::open(fresh_dir.path()).unwrap();
+    assert_eq!(dump_schema(&migrated), dump_schema(&fresh));
+}
 
 /// A database written by an Aug 2026 build (no `groups` table, no
 /// `group_id`/`sort_order` columns) is migrated in place to today's schema

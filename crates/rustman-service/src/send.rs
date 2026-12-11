@@ -236,5 +236,32 @@ impl Service {
 fn fresh_history_request(sent: &SavedRequest) -> SavedRequest {
     let mut request = sent.clone();
     request.id = uuid::Uuid::new_v4().to_string();
+    // Opaque examples and scripts can exceed the history body budget.
+    request.postman = None;
     request
+}
+
+#[cfg(test)]
+mod tests {
+    use rustman_core::domain::collection::PostmanRequestMetadata;
+
+    use super::{SavedRequest, fresh_history_request};
+
+    #[test]
+    fn history_keeps_the_request_body_without_postman_metadata() {
+        let mut sent = SavedRequest::new_in("collection".to_owned(), "Request".to_owned());
+        sent.body = "sent body".to_owned();
+        let mut metadata = PostmanRequestMetadata::default();
+        metadata
+            .item
+            .insert("response".to_owned(), serde_json::json!(["example"]));
+        sent.postman = Some(Box::new(metadata));
+
+        let snapshot = fresh_history_request(&sent);
+
+        assert_ne!(snapshot.id, sent.id);
+        assert_eq!(snapshot.body, sent.body);
+        assert!(snapshot.postman.is_none());
+        assert!(sent.postman.is_some());
+    }
 }

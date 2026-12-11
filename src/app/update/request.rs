@@ -1446,6 +1446,7 @@ mod curl_export_tests {
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
+            secret_keys: Default::default(),
             is_active: true,
         };
 
@@ -2482,6 +2483,7 @@ fn apply_parsed_command(
         tab.params = sync_params_from_url(&tab.url, &[]);
         tab.headers.clear();
         tab.body_type = BodyType::None;
+        tab.force_multipart = false;
         tab.body_editor = make_code_editor("", "json");
         tab.graphql_variables_editor = make_code_editor("", "json");
         tab.form_fields.clear();
@@ -2527,6 +2529,7 @@ fn apply_parsed_command(
     if !urlencoded_fields.is_empty() || !form.is_empty() {
         let (kind, form) = if urlencoded_fields.is_empty() { (BodyType::FormData, form) } else { (BodyType::UrlEncoded, urlencoded_fields) };
         tab.body_type = kind;
+        tab.force_multipart = false;
         // Fresh rows, fresh ids: any expanded viewers point at dead rows.
         tab.form_viewers.clear();
         tab.form_fields = form

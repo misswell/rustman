@@ -33,8 +33,10 @@ pub enum ResolvedBody<'a> {
     None,
     Json(String),
     Text(String),
-    /// The enabled fields.
+    /// The enabled fields, with multipart inferred from file fields.
     Form(Vec<ResolvedField<'a>>),
+    /// The enabled fields of an explicitly multipart form.
+    Multipart(Vec<ResolvedField<'a>>),
     GraphQl {
         query: String,
         variables: String,
@@ -70,6 +72,7 @@ impl Request {
             headers: &self.headers,
             auth: self.auth.effective(),
             body: self.body.effective(),
+            force_multipart: self.force_multipart,
         }
         .resolve(env)
     }
@@ -85,6 +88,7 @@ impl SavedRequest {
             headers: &self.headers,
             auth: self.effective_auth(),
             body: self.effective_body(),
+            force_multipart: self.force_multipart,
         }
         .resolve(env)
     }
@@ -98,6 +102,7 @@ struct Sendable<'a> {
     headers: &'a [KeyValue],
     auth: Auth<&'a str>,
     body: Body<'a>,
+    force_multipart: bool,
 }
 
 impl<'a> Sendable<'a> {
@@ -145,12 +150,16 @@ impl<'a> Sendable<'a> {
             query,
             headers,
             auth,
-            body: resolve_body(self.body, env),
+            body: resolve_body(self.body, self.force_multipart, env),
         }
     }
 }
 
-fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBody<'a> {
+fn resolve_body<'a>(
+    body: Body<'a>,
+    force_multipart: bool,
+    env: Option<&AppEnvironment>,
+) -> ResolvedBody<'a> {
     let sub = |text: &str| substitute(text, env);
     match body {
         Body::None => ResolvedBody::None,
@@ -167,13 +176,18 @@ fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBod
                 .map(|f| resolve_field(f, env))
                 .collect(),
         ),
-        Body::Form(fields) => ResolvedBody::Form(
-            fields
+        Body::Form(fields) => {
+            let fields = fields
                 .iter()
                 .filter(|f| f.enabled)
                 .map(|f| resolve_field(f, env))
-                .collect(),
-        ),
+                .collect();
+            if force_multipart {
+                ResolvedBody::Multipart(fields)
+            } else {
+                ResolvedBody::Form(fields)
+            }
+        }
     }
 }
 
@@ -201,12 +215,23 @@ pub fn is_multipart_form(fields: &[ResolvedField<'_>]) -> bool {
 }
 
 impl ResolvedBody<'_> {
+    /// Whether the form is explicitly multipart or has at least one file field.
+    pub fn is_multipart(&self) -> bool {
+        match self {
+            Self::Form(fields) => is_multipart_form(fields),
+            Self::Multipart(_) => true,
+            _ => false,
+        }
+    }
+
     /// The body as the text that goes out, for scripts to read: a GraphQL
     /// request's JSON document, or its query when the variables can't be
     /// sent; nothing for no body or a form, which is no one text.
     pub fn sent_text(&self) -> String {
         match self {
-            ResolvedBody::None | ResolvedBody::Form(_) => String::new(),
+            ResolvedBody::None | ResolvedBody::Form(_) | ResolvedBody::Multipart(_) => {
+                String::new()
+            }
             ResolvedBody::Json(text) | ResolvedBody::Text(text) => text.clone(),
             ResolvedBody::GraphQl { query, variables } => {
                 graphql_body(query, variables).unwrap_or_else(|_| query.clone())
@@ -265,6 +290,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect::<HashMap<_, _>>(),
+            secret_keys: Default::default(),
             is_active: true,
         }
     }

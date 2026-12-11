@@ -56,6 +56,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::export_dialog(state)
     } else if state.sidebar.import_clash.is_some() {
         dialogs::import_clash_dialog(state)
+    } else if let Some(report) = &state.sidebar.postman_report {
+        dialogs::postman_import_report(state.tokens(), report)
     } else if state.refresh.is_some() {
         dialogs::refresh_dialog(state)
     } else if state.sidebar.confirm_delete.is_some() {
@@ -588,6 +590,7 @@ mod undo_key_tests {
             id: "dev".into(),
             name: "dev".into(),
             variables: Default::default(),
+            secret_keys: Default::default(),
             is_active: false,
         };
         state.sidebar.undo = Some(Undo { seq: 1, item: Deleted::Environment { env, index: 0 } });

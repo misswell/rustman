@@ -252,6 +252,7 @@ mod tests {
             name: "C".into(),
             created_at: 0,
             source: None,
+            postman: None,
         };
         let parent = Group::new("c".into(), true, "parent".into(), 0);
         let child = Group::new(parent.id.clone(), false, "child".into(), 0);

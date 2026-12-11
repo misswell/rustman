@@ -511,7 +511,7 @@ impl RustmanServer {
 
     #[tool(
         name = "import_postman_collection",
-        description = "Import a Postman collection JSON document."
+        description = "Import a Postman collection or standalone environment JSON document and return its compatibility report."
     )]
     async fn import_postman_collection(
         &self,

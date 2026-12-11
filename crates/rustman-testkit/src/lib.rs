@@ -236,6 +236,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         api_key_value: String::new(),
         api_key_location: ApiKeyLocation::Header,
         form_data_fields: Vec::new(),
+        force_multipart: false,
         cookie_string: String::new(),
         cookies: Vec::new(),
         jwt_secret: String::new(),
@@ -243,6 +244,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         jwt_algo: "HS256".into(),
         pre_request_script: String::new(),
         test_script: String::new(),
+        postman: None,
     }
 }
 
@@ -303,6 +305,7 @@ pub fn full_saved_request() -> SavedRequest {
         api_key_value: "key-456".into(),
         api_key_location: ApiKeyLocation::Query,
         form_data_fields: form_fields(),
+        force_multipart: false,
         cookie_string: "session=abc; theme=dark".into(),
         cookies: vec![
             kv("c-session", "session", "abc", true),
@@ -313,6 +316,7 @@ pub fn full_saved_request() -> SavedRequest {
         jwt_algo: "HS256".into(),
         pre_request_script: "env.set(\"started\", now())\n".into(),
         test_script: "test(\"ok\", status == 200)\n".into(),
+        postman: None,
     }
 }
 
@@ -426,6 +430,7 @@ pub fn sample_collection() -> ImportedCollection {
             name: "Storefront API".into(),
             created_at: 1_785_000_000_000,
             source: None,
+            postman: None,
         },
         requests: vec![root_first, root_second],
         groups: vec![
@@ -444,7 +449,9 @@ pub fn sample_collection() -> ImportedCollection {
                     sort_order: 0,
                     requests: vec![full, upload],
                     groups: Vec::new(),
+                    postman: None,
                 }],
+                postman: None,
             },
             ImportedGroup {
                 id: "grp-empty".into(),
@@ -454,6 +461,7 @@ pub fn sample_collection() -> ImportedCollection {
                 sort_order: 1,
                 requests: Vec::new(),
                 groups: Vec::new(),
+                postman: None,
             },
         ],
     }
@@ -469,6 +477,7 @@ pub fn second_collection() -> ImportedCollection {
             name: "Auth service".into(),
             created_at: 1_785_000_100_000,
             source: None,
+            postman: None,
         },
         requests: vec![req],
         groups: Vec::new(),
@@ -493,6 +502,7 @@ pub fn environments() -> Vec<AppEnvironment> {
                 ("base_url", "http://localhost:8080"),
                 ("token", "dev-token"),
             ]),
+            secret_keys: Default::default(),
             is_active: false,
         },
         AppEnvironment {
@@ -503,6 +513,7 @@ pub fn environments() -> Vec<AppEnvironment> {
                 ("token", "{{vault_token}}"),
                 ("empty", ""),
             ]),
+            secret_keys: Default::default(),
             is_active: true,
         },
     ]

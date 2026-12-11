@@ -16,6 +16,7 @@ const MIGRATIONS: &[Migration] = &[
     history_by_time,
     collection_source,
     history_response,
+    postman_metadata,
 ];
 
 /// Opens (creating if needed) `rustman.db` in `data_dir` and brings its
@@ -138,6 +139,22 @@ fn history_response(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     add_column(tx, "history", "response_json", "TEXT")
 }
 
+/// Private Postman metadata as JSON. The existing columns stay readable by
+/// builds that detect this version and open the workspace read-only.
+fn postman_metadata(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    add_column(tx, "collections", "postman", "TEXT")?;
+    add_column(tx, "groups", "postman", "TEXT")?;
+    add_column(tx, "environments", "secret_keys", "TEXT")
+}
+
+pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+        params![table, column],
+        |r| r.get(0),
+    )
+}
+
 /// Adds a column unless it is already there, which it is in databases that
 /// were migrated before `user_version` was tracked.
 fn add_column(
@@ -146,12 +163,7 @@ fn add_column(
     column: &str,
     declaration: &str,
 ) -> rusqlite::Result<()> {
-    let exists: bool = tx.query_row(
-        "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
-        params![table, column],
-        |r| r.get(0),
-    )?;
-    if !exists {
+    if !has_column(tx, table, column)? {
         tx.execute_batch(&format!(
             "ALTER TABLE {table} ADD COLUMN {column} {declaration}"
         ))?;

@@ -47,6 +47,7 @@ fn serve_at_host(state: &mut AppState, response: Vec<u8>) -> std::thread::JoinHa
             ("token".to_owned(), "t0k".to_owned()),
         ]
         .into(),
+        secret_keys: Default::default(),
         is_active: true,
     }];
     server

@@ -304,9 +304,35 @@ async fn text_only_forms_are_urlencoded() {
 }
 
 #[tokio::test]
+async fn explicit_multipart_sends_text_even_when_the_only_file_row_is_disabled() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(url, BodyType::FormData);
+    req.force_multipart = true;
+    req.headers = vec![param("Content-Type", "application/x-www-form-urlencoded")];
+    let mut disabled = file("avatar", "avatar.png", b"png", "image/png");
+    disabled.enabled = false;
+    req.form_data_fields = vec![field("name", "rustman +&"), disabled];
+
+    send_to_test_server(&req).await;
+    let wire = server.join().unwrap();
+    let types = wire.header("content-type");
+    assert_eq!(types.len(), 1, "{}", wire.head);
+    let boundary = types[0]
+        .strip_prefix("multipart/form-data; boundary=")
+        .expect("the form supplies a multipart boundary");
+    assert_eq!(
+        wire.body_text(),
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nrustman +&\r\n--{boundary}--\r\n"
+        )
+    );
+}
+
+#[tokio::test]
 async fn urlencoded_body_encodes_values_and_omits_disabled_rows() {
     let (url, server) = serve_once(ok());
     let mut request = post(url, BodyType::UrlEncoded);
+    request.force_multipart = true;
     let mut skipped = field("skip", "ignored");
     skipped.enabled = false;
     request.form_data_fields = vec![field("name", "你好 +&"), skipped, field("name", "second")];

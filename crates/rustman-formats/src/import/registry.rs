@@ -2,7 +2,7 @@
 
 use rustman_core::text::head_capped;
 
-use super::{ImportOutcome, httpie_export, native_import, postman, swagger};
+use super::{ImportOutcome, httpie_export, native_import, postman, postman_environment, swagger};
 
 /// Bytes of a file the importers look at to recognise it.
 const SNIFF_BYTES: usize = 4096;
@@ -21,6 +21,10 @@ pub trait Importer: Send + Sync {
     fn name(&self) -> &'static str;
     /// How sure this importer is, from the start of the file.
     fn sniff(&self, head: &str) -> Confidence;
+    /// Some export formats declare their identity at the end of the file.
+    fn sniff_document(&self, head: &str, _text: &str) -> Confidence {
+        self.sniff(head)
+    }
     fn import(&self, text: &str) -> Result<ImportOutcome, String>;
 }
 
@@ -35,6 +39,7 @@ impl FormatRegistry {
         Self {
             importers: vec![
                 Box::new(Postman),
+                Box::new(PostmanEnvironment),
                 Box::new(Native),
                 Box::new(HttpieExport),
                 Box::new(OpenApi),
@@ -57,7 +62,7 @@ impl FormatRegistry {
         let mut ranked: Vec<(&dyn Importer, Confidence)> = self
             .importers
             .iter()
-            .map(|importer| (importer.as_ref(), importer.sniff(head)))
+            .map(|importer| (importer.as_ref(), importer.sniff_document(head, text)))
             .collect();
         ranked.sort_by_key(|&(_, confidence)| std::cmp::Reverse(confidence));
         ranked
@@ -114,6 +119,46 @@ impl Default for FormatRegistry {
 }
 
 struct Postman;
+
+struct PostmanEnvironment;
+
+impl Importer for PostmanEnvironment {
+    fn name(&self) -> &'static str {
+        "Postman environment"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        if (head.contains("\"_postman_variable_scope\"") && head.contains("\"environment\""))
+            || (head.contains("\"_postman_exported_using\"") && head.contains("\"values\""))
+        {
+            Confidence::Possible
+        } else {
+            Confidence::No
+        }
+    }
+
+    fn sniff_document(&self, head: &str, text: &str) -> Confidence {
+        #[derive(serde::Deserialize)]
+        struct Scope {
+            #[serde(rename = "_postman_variable_scope")]
+            kind: Option<String>,
+        }
+
+        // A scope-like string inside an environment value or a collection
+        // script does not identify the document.
+        if text.contains("\"_postman_variable_scope\"")
+            && serde_json::from_str::<Scope>(text)
+                .is_ok_and(|scope| scope.kind.as_deref() == Some("environment"))
+        {
+            return Confidence::Certain;
+        }
+        self.sniff(head)
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        postman_environment::import(text)
+    }
+}
 
 impl Importer for Postman {
     fn name(&self) -> &'static str {
@@ -291,7 +336,20 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Rustman collection, HTTPie export, OpenAPI spec or line list."
+            "Not a Postman collection, Postman environment, Rustman collection, HTTPie export, OpenAPI spec or line list."
         );
+    }
+
+    #[test]
+    fn a_large_environment_keeps_its_format_when_the_scope_is_past_the_sniff_limit() {
+        let text = format!(
+            r#"{{"name":"Dev","values":[{{"key":"text","value":"https://schema.getpostman.com/{}"}}],"_postman_variable_scope":"environment"}}"#,
+            "x".repeat(SNIFF_BYTES)
+        );
+        let (name, outcome) = FormatRegistry::standard()
+            .import_with_format(&text)
+            .unwrap();
+        assert_eq!(name, "Postman environment");
+        assert_eq!(outcome.environments[0].name, "Dev");
     }
 }

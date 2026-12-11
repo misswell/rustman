@@ -14,6 +14,7 @@ fn collection(id: &str) -> Collection {
         name: id.into(),
         created_at: 0,
         source: None,
+        postman: None,
     }
 }
 

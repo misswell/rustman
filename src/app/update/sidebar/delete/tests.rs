@@ -27,6 +27,7 @@ fn workspace(state: &mut AppState) -> (String, String) {
         name: "Acme API".into(),
         created_at: 0,
         source: None,
+        postman: None,
     };
     storage::create_collection(db, &acme).unwrap();
     let users = Group::new("acme".into(), true, "Users".into(), 0);
@@ -170,6 +171,7 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
             id: id.into(),
             name: id.into(),
             variables: HashMap::from([("token".to_owned(), format!("{id}-secret"))]),
+            secret_keys: Default::default(),
             is_active: active,
         };
         storage::save_environment(&state.db(), &env).unwrap();

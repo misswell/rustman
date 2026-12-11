@@ -403,6 +403,7 @@ pub(crate) mod tests {
             id: "e".into(),
             name: "e".into(),
             variables: [("token".to_owned(), "old".to_owned())].into(),
+            secret_keys: Default::default(),
             is_active: true,
         }
     }

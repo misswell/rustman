@@ -35,6 +35,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            secret_keys: Default::default(),
             is_active: true,
         }
     }

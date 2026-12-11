@@ -46,6 +46,44 @@ async fn curl_round_trips_through_a_saved_request() {
 }
 
 #[tokio::test]
+async fn postman_migration_survives_reopening_and_respects_export_permissions() {
+    let dir = TempDir::new("service-postman-migration");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let document =
+        include_str!("../../../tests/fixtures/postman/migration.postman_collection.json");
+    let summary = service
+        .import_postman(document, None, Origin::Mcp)
+        .await
+        .unwrap();
+    assert_eq!(
+        (summary.requests, summary.groups, summary.environments),
+        (3, 2, 1)
+    );
+    assert_eq!(summary.postman_report.unwrap().scripts_preserved, 4);
+    let id = service.list_collections().remove(0).id;
+    drop(service);
+
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    assert!(service.export_postman(&id, true).is_err());
+    let public = service.export_postman(&id, false).unwrap();
+    assert!(!public.contains("local-example-secret"));
+    assert!(!public.contains("text/javascript"));
+
+    let mut settings = service.settings();
+    settings.permission = rustman_service::PermissionMode::FullAccess;
+    service.set_settings(settings);
+    let exported = service.export_postman(&id, true).unwrap();
+    let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    let original: serde_json::Value = serde_json::from_str(document).unwrap();
+    assert_eq!(original["event"], exported["event"]);
+    assert_eq!(original["item"][1]["event"], exported["item"][1]["event"]);
+    assert_eq!(
+        original["item"][1]["item"][0]["item"][0],
+        exported["item"][1]["item"][0]["item"][0]
+    );
+}
+
+#[tokio::test]
 async fn postman_and_openapi_documents_import_and_export() {
     let dir = TempDir::new("service-docs");
     let service = Service::open_owned(dir.path()).await.unwrap();

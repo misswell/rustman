@@ -1,8 +1,6 @@
 use rustman_core::domain::model::Auth;
 use rustman_core::domain::request::{HttpMethod, graphql_body};
-use rustman_core::domain::resolved::{
-    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
-};
+use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 use rustman_core::url::percent_encode;
 
 /// The request as a multi-line `curl` command, one option per line. Fails
@@ -20,6 +18,7 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
     parts.push(format!("--url {}", shell_escape(&req.full_url())));
     let auth = req.auth.header();
     let auth_name = auth.as_ref().map(|&(name, _)| name);
+    let explicit_multipart = matches!(&req.body, ResolvedBody::Multipart(_));
     parts.extend(
         auth.as_ref()
             .and_then(|(name, value)| auth_arg(&req.auth, name, value)),
@@ -29,6 +28,7 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         req.headers
             .iter()
             .filter(|(name, _)| !auth_name.is_some_and(|auth| auth.eq_ignore_ascii_case(name)))
+            .filter(|(name, _)| !(explicit_multipart && name.eq_ignore_ascii_case("content-type")))
             .map(|(name, value)| header_arg(name, value)),
     );
     if let Auth::Cookie { cookies } = &req.auth {
@@ -104,14 +104,23 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
                 raw(&graphql_body(query, variables)?)
             }
         }
-        ResolvedBody::Form(fields) => form_args(fields),
+        ResolvedBody::Form(fields) => form_args(fields, body.is_multipart()),
+        ResolvedBody::Multipart(fields) => {
+            let args = form_args(fields, true);
+            if args.is_empty() {
+                // No cURL form option represents zero parts.
+                vec![
+                    header_arg("Content-Type", "multipart/form-data; boundary=rustman"),
+                    "--data-raw ''".to_owned(),
+                ]
+            } else {
+                args
+            }
+        }
     })
 }
 
-/// Without any file the form goes as `--data-urlencode`, matching how
-/// Rustman sends it.
-fn form_args(fields: &[ResolvedField<'_>]) -> Vec<String> {
-    let multipart = is_multipart_form(fields);
+fn form_args(fields: &[ResolvedField<'_>], multipart: bool) -> Vec<String> {
     fields
         .iter()
         .filter(|f| !f.name.is_empty())
@@ -211,6 +220,24 @@ mod tests {
         let parsed = crate::curl::parse(&cmd);
         assert_eq!(parsed.form[0].value, "@not-a-file;type=x");
         assert!(!parsed.form[0].is_file);
+    }
+
+    #[test]
+    fn explicit_multipart_exports_text_as_form_parts() {
+        let mut req = resolved(
+            Auth::None,
+            ResolvedBody::Multipart(vec![text("note", "@literal;type=x")]),
+        );
+        req.headers
+            .push("Content-Type", "multipart/form-data; boundary=old");
+        let cmd = export(&req).unwrap();
+
+        assert!(!cmd.contains("boundary=old"), "{cmd}");
+        let parsed = crate::curl::parse(&cmd);
+        assert_eq!(parsed.form.len(), 1);
+        assert_eq!(parsed.form[0].value, "@literal;type=x");
+        assert!(!parsed.form[0].is_file);
+        assert!(parsed.urlencoded_fields.is_empty());
     }
 
     #[test]

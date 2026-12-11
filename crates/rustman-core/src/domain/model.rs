@@ -9,7 +9,7 @@
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 
-use super::collection::SavedRequest;
+use super::collection::{PostmanRequestMetadata, SavedRequest};
 use super::ids::{CollectionId, GroupId, RequestId};
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 use crate::jwt::make_jwt;
@@ -33,10 +33,13 @@ pub struct Request {
     pub params: Vec<KeyValue>,
     pub headers: Vec<KeyValue>,
     pub body: BodySettings,
+    /// Send the form body as multipart even without enabled file fields.
+    pub force_multipart: bool,
     pub auth: AuthSettings,
     /// What the scripting `cookie()` built-in reads. Not sent.
     pub script_cookies: Vec<KeyValue>,
     pub scripts: Scripts,
+    pub postman: Option<Box<PostmanRequestMetadata>>,
 }
 
 /// The pre-request and test scripts.
@@ -420,6 +423,7 @@ impl From<SavedRequest> for Request {
                 graphql_variables: r.graphql_variables,
                 form: r.form_data_fields,
             },
+            force_multipart: r.force_multipart,
             auth: AuthSettings {
                 active: r.auth_type.into(),
                 basic: BasicAuth {
@@ -447,6 +451,7 @@ impl From<SavedRequest> for Request {
                 pre_request: r.pre_request_script,
                 test: r.test_script,
             },
+            postman: r.postman,
         }
     }
 }
@@ -482,6 +487,7 @@ impl From<Request> for SavedRequest {
             api_key_value: api_key.value,
             api_key_location: api_key.location,
             form_data_fields: r.body.form,
+            force_multipart: r.force_multipart,
             cookie_string: cookie.cookies,
             cookies: r.script_cookies,
             jwt_secret: jwt.secret,
@@ -489,6 +495,7 @@ impl From<Request> for SavedRequest {
             jwt_algo: JWT_ALGO.to_owned(),
             pre_request_script: r.scripts.pre_request,
             test_script: r.scripts.test,
+            postman: r.postman,
         }
     }
 }
@@ -518,6 +525,8 @@ struct SavedRequestRef<'a> {
     api_key_value: &'a str,
     api_key_location: &'a ApiKeyLocation,
     form_data_fields: &'a [FormField],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    force_multipart: bool,
     cookie_string: &'a str,
     cookies: &'a [KeyValue],
     jwt_secret: &'a str,
@@ -525,6 +534,8 @@ struct SavedRequestRef<'a> {
     jwt_algo: &'a str,
     pre_request_script: &'a str,
     test_script: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    postman: &'a Option<Box<PostmanRequestMetadata>>,
 }
 
 impl Serialize for Request {
@@ -551,6 +562,7 @@ impl Serialize for Request {
             api_key_value: &auth.api_key.value,
             api_key_location: &auth.api_key.location,
             form_data_fields: &body.form,
+            force_multipart: self.force_multipart,
             cookie_string: &auth.cookie.cookies,
             cookies: &self.script_cookies,
             jwt_secret: &auth.jwt.secret,
@@ -558,6 +570,7 @@ impl Serialize for Request {
             jwt_algo: JWT_ALGO,
             pre_request_script: &self.scripts.pre_request,
             test_script: &self.scripts.test,
+            postman: &self.postman,
         }
         .serialize(serializer)
     }
@@ -566,6 +579,66 @@ impl Serialize for Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn force_multipart_is_optional_and_preserved_by_request_conversion() {
+        let mut saved = SavedRequest::new_in("collection".into(), "request".into());
+        saved.body_type = BodyType::FormData;
+        let legacy = serde_json::to_value(&saved).unwrap();
+        assert!(legacy.get("force_multipart").is_none());
+        let legacy_request: Request = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy_request.force_multipart);
+        assert_eq!(
+            serde_json::to_value(&legacy_request).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
+
+        saved.force_multipart = true;
+        let request = Request::from(saved.clone());
+        assert!(request.resolve(None).body.is_multipart());
+        let encoded = serde_json::to_value(request).unwrap();
+        assert_eq!(encoded["force_multipart"], true);
+        assert_eq!(encoded, serde_json::to_value(&saved).unwrap());
+        let restored: Request = serde_json::from_value(encoded).unwrap();
+        assert!(SavedRequest::from(restored).force_multipart);
+    }
+
+    #[test]
+    fn postman_metadata_survives_model_and_saved_serialization() {
+        let mut saved = SavedRequest::new_in("collection".into(), "request".into());
+        let legacy = serde_json::to_value(&saved).unwrap();
+        assert!(legacy.get("postman").is_none());
+        let legacy_request: Request = serde_json::from_value(legacy).unwrap();
+        assert!(legacy_request.postman.is_none());
+        assert!(
+            serde_json::to_value(&legacy_request)
+                .unwrap()
+                .get("postman")
+                .is_none()
+        );
+
+        let metadata: PostmanRequestMetadata = serde_json::from_value(serde_json::json!({
+            "item": {"event": [{"listen": "custom", "nested": [1, null]}]},
+            "request": {"custom": {"enabled": true}}
+        }))
+        .unwrap();
+        saved.postman = Some(Box::new(metadata.clone()));
+        let duplicate = saved.duplicate_in("other".into(), "copy".into());
+        assert_eq!(duplicate.postman.as_deref(), Some(&metadata));
+        let request: Request = saved.clone().into();
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            serde_json::to_value(&saved).unwrap()
+        );
+        let restored: Request =
+            serde_json::from_value(serde_json::to_value(&request).unwrap()).unwrap();
+        let restored_saved: SavedRequest = restored.into();
+        assert_eq!(restored_saved.postman.as_deref(), Some(&metadata));
+        assert_eq!(
+            serde_json::to_value(PostmanRequestMetadata::default()).unwrap(),
+            serde_json::json!({})
+        );
+    }
 
     fn every_scheme_filled() -> AuthSettings {
         AuthSettings {

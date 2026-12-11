@@ -413,6 +413,7 @@ mod response_tests {
             id: id.into(),
             name: id.into(),
             variables: [("token".to_owned(), "old".to_owned())].into(),
+            secret_keys: Default::default(),
             is_active,
         }
     }

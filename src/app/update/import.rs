@@ -9,7 +9,6 @@ use std::fmt::Write as _;
 
 use iced::Task;
 use rustman_core::run::SendOptions;
-use rustman_core::store::Change;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
@@ -77,6 +76,11 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             Task::none()
         }
 
+        ImportMsg::ClosePostmanReport => {
+            state.sidebar.postman_report = None;
+            Task::none()
+        }
+
         ImportMsg::ClashResolved(choice) => {
             clash::resolve(state, choice);
             Task::none()
@@ -103,16 +107,25 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
 }
 
 fn add(state: &mut AppState, outcome: ImportOutcome) {
+    clash::add(state, outcome);
+}
+
+fn report_import(
+    state: &mut AppState,
+    outcome: ImportOutcome,
+    imported: usize,
+    environments_added: usize,
+) {
     outcome.log_warnings();
-    for mut env in outcome.environments {
-        if state.environments.iter().any(|e| e.name == env.name) {
-            continue;
-        }
-        env.is_active = state.environments.is_empty();
-        state.write(vec![Change::PutEnvironment(env.clone())]);
-        state.environments.push(env);
-    }
-    clash::add(state, outcome.collections, 0, outcome.warnings);
+    state.status_message = Some(if let Some(report) = outcome.postman_report {
+        let counts = format!("{} · {environments_added} environments added", report.summary());
+        state.sidebar.postman_report = Some((counts.clone(), outcome.warnings.clone()));
+        let mut status = counts;
+        append_warnings(&mut status, &outcome.warnings);
+        status
+    } else {
+        import_summary(imported, &outcome.warnings)
+    });
 }
 
 /// Fetches `what` off the UI thread with the app's HTTP client, so its TLS
@@ -224,13 +237,17 @@ fn import_summary(requests: usize, warnings: &[String]) -> String {
         "Imported {requests} request{}",
         if requests == 1 { "" } else { "s" }
     );
+    append_warnings(&mut summary, warnings);
+    summary
+}
+
+fn append_warnings(summary: &mut String, warnings: &[String]) {
     if warnings.is_empty() {
-        return summary;
+        return;
     }
     let s = if warnings.len() == 1 { "" } else { "s" };
     let _ = write!(summary, " · {} warning{s}: ", warnings.len());
     summary.push_str(&rustman_core::text::listed(warnings, WARNINGS_LISTED));
-    summary
 }
 
 /// Ask where to save `json`, write it, and report the outcome. Cancelling
@@ -285,6 +302,10 @@ mod tests {
     use super::{import_summary, write_atomically};
     use crate::services::import::ImportOutcome;
     use crate::test_support::TempDir;
+
+    const POSTMAN_WITH_DEFAULTS: &str = r#"{"info":{"name":"Shop","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "variable":[{"key":"base","value":"https://shop.example"}],
+        "item":[{"name":"List","request":{"method":"GET","url":"{{base}}/items"}}]}"#;
 
     #[test]
     fn the_import_summary_names_what_did_not_carry_over() {
@@ -384,18 +405,12 @@ mod tests {
 
     #[test]
     fn a_postman_file_s_variables_arrive_as_an_environment_once() {
-        let postman = r#"{"info":{"name":"Shop","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-            "variable":[{"key":"base","value":"https://shop.example"}],
-            "item":[{"name":"List","request":{"method":"GET","url":"{{base}}/items"}}]}"#;
         let dir = TempDir::new("postman-variables");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        for _ in 0..2 {
-            let outcome =
-                crate::services::import::import_collection(postman).expect("valid Postman file");
-            let _ = crate::app::update::update(
-                &mut state,
-                crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
-            );
+        for url in ["https://shop.example", "https://other.example"] {
+            let postman = POSTMAN_WITH_DEFAULTS.replace("https://shop.example", url);
+            let outcome = crate::services::import::import_collection(&postman).unwrap();
+            super::add(&mut state, outcome);
         }
         let [env] = state.environments.as_slice() else {
             panic!("{:?}", state.environments)
@@ -409,10 +424,75 @@ mod tests {
             env.variables.get("base").map(String::as_str),
             Some("https://shop.example")
         );
+        let (summary, warnings) = state.sidebar.postman_report.as_ref().unwrap();
+        assert!(summary.contains("0 environments added"));
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("environment named \"Shop\" already exists"));
         let _ = state.db();
         let reloaded = crate::app::boot::load(dir.path().to_path_buf());
         assert_eq!(reloaded.environments.len(), 1, "saved, and not added twice");
         assert!(reloaded.environments[0].is_active);
+    }
+
+    #[test]
+    fn postman_defaults_roll_back_when_a_collection_request_fails_to_save() {
+        let dir = TempDir::new("postman-atomic-import");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state
+            .db()
+            .execute_batch(
+                "CREATE TRIGGER reject_import BEFORE INSERT ON requests BEGIN
+                    SELECT RAISE(ABORT, 'test rejection');
+                 END;",
+            )
+            .unwrap();
+
+        let outcome = crate::services::import::import_collection(POSTMAN_WITH_DEFAULTS).unwrap();
+        super::add(&mut state, outcome);
+
+        assert_eq!(state.store.as_ref().unwrap().failed_so_far().len(), 1);
+        drop(state);
+        let reloaded = crate::app::boot::load(dir.path().to_path_buf());
+        assert!(reloaded.collections.is_empty());
+        assert!(reloaded.environments.is_empty());
+    }
+
+    #[test]
+    fn postman_defaults_wait_for_the_collection_clash_choice() {
+        use crate::message::ClashChoice;
+
+        let dir = TempDir::new("postman-clash-defaults");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let outcome = crate::services::import::import_collection(POSTMAN_WITH_DEFAULTS).unwrap();
+        crate::app::tree::insert_collection(&mut state, outcome.collections[0].clone());
+
+        super::add(&mut state, outcome.clone());
+        assert!(state.sidebar.import_clash.is_some());
+        assert!(state.environments.is_empty());
+        super::clash::resolve(&mut state, ClashChoice::Skip);
+        assert!(state.environments.is_empty());
+
+        super::add(&mut state, outcome);
+        super::clash::resolve(&mut state, ClashChoice::Copy);
+        assert_eq!(state.environments.len(), 1);
+        assert_eq!(state.collections.len(), 2);
+    }
+
+    #[test]
+    fn a_standalone_postman_environment_needs_no_collection() {
+        let dir = TempDir::new("postman-environment-only");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let outcome = crate::services::import::import_collection(
+            r#"{"name":"Shop","_postman_variable_scope":"environment","values":[{"key":"base","value":"https://shop.example"}]}"#,
+        )
+        .unwrap();
+        super::add(&mut state, outcome);
+        assert!(state.collections.is_empty());
+        assert_eq!(state.active_env().unwrap().name, "Shop");
+        let _ = state.db();
+        drop(state);
+        let reloaded = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(reloaded.active_env().unwrap().name, "Shop");
     }
 
     #[test]

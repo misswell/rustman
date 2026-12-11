@@ -80,6 +80,7 @@ fn collection() -> (Collection, Vec<SavedRequest>) {
         name: "Shop".into(),
         created_at: 0,
         source: None,
+        postman: None,
     };
     let requests = vec![
         request(&collection, "Healthy", "/ok", 0),
@@ -202,6 +203,7 @@ fn saved_workspace(data_dir: &Path, base: &str) {
             ("token".to_owned(), "from-env".to_owned()),
         ]
         .into(),
+        secret_keys: Default::default(),
         is_active: false,
     };
     let mut changes = vec![
@@ -325,6 +327,83 @@ fn a_postman_collection_s_variables_are_used_under_the_given_ones() {
         .collect();
     assert!(heads[0].contains("x-token: from-collection"), "{heads:?}");
     assert!(heads[1].contains("x-token: typed"), "{heads:?}");
+}
+
+#[test]
+fn a_postman_environment_file_layers_variables_and_skips_disabled_values() {
+    let dir = TempDir::new("cli-postman-environment");
+    let (base, server) = serve();
+    let collection = serde_json::json!({
+        "info": {"name": "PM", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [{"name": "Ping", "request": {
+            "method": "GET", "url": "{{base}}/ok",
+            "header": [
+                {"key": "X-Token", "value": "{{token}}"},
+                {"key": "X-Choice", "value": "{{choice}}"},
+                {"key": "X-Disabled", "value": "{{disabled}}"}
+            ]
+        }}],
+        "variable": [
+            {"key": "base", "value": "http://127.0.0.1:1"},
+            {"key": "token", "value": "collection-token"},
+            {"key": "choice", "value": "collection-choice"},
+            {"key": "disabled", "value": "collection-fallback"}
+        ]
+    });
+    let environment = serde_json::json!({
+        "name": "Local", "_postman_variable_scope": "environment",
+        "values": [
+            {"key": "base", "value": base, "enabled": true},
+            {"key": "token", "value": "env-token", "enabled": true},
+            {"key": "choice", "value": "env-choice", "enabled": true},
+            {"key": "disabled", "value": "private-value", "enabled": false}
+        ]
+    });
+    let collection_path = dir.path().join("collection.json");
+    let environment_path = dir.path().join("environment.json");
+    std::fs::write(&collection_path, collection.to_string()).unwrap();
+    std::fs::write(&environment_path, environment.to_string()).unwrap();
+    let file = collection_path.to_string_lossy();
+    let env_file = environment_path.to_string_lossy();
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--env-file",
+        &env_file,
+        "--var",
+        "token=cli-token",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let received = heads(&server);
+    assert_eq!(received.len(), 1);
+    let head = received[0].to_ascii_lowercase();
+    assert!(head.contains("x-token: cli-token"), "{head}");
+    assert!(head.contains("x-choice: env-choice"), "{head}");
+    assert!(head.contains("x-disabled: collection-fallback"), "{head}");
+    assert!(!head.contains("private-value"), "{head}");
+
+    let output = cli(&["run", &env_file]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("Postman environment, not a collection"),
+        "{}",
+        stderr(&output)
+    );
+    let output = cli(&["run", &file, "--env-file", &file]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("not a standalone Postman environment"),
+        "{}",
+        stderr(&output)
+    );
+    let output = cli(&["run", &file, "--env", "Local", "--env-file", &env_file]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("--env and --env-file cannot be used together"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

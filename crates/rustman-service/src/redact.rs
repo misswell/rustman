@@ -162,6 +162,7 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
         return request.clone();
     }
     let mut out = request.clone();
+    out.postman = None;
     for field in [
         &mut out.bearer_token,
         &mut out.basic_pass,
@@ -275,15 +276,15 @@ pub(crate) fn history_response_for_output(
     (response, masking)
 }
 
-/// `environment` as a tool may show it. Variables whose name looks like a
-/// credential are masked; names and order stay.
+/// `environment` as a tool may show it. Explicit secrets and credentials
+/// recognized by name are both masked.
 pub fn environment_for_output(env: &AppEnvironment, include_secrets: bool) -> AppEnvironment {
     if include_secrets {
         return env.clone();
     }
     let mut out = env.clone();
     for (name, value) in &mut out.variables {
-        if is_credential_name(name) && is_secret_value(value) {
+        if env.secret_keys.contains(name) || (is_credential_name(name) && is_secret_value(value)) {
             MASK.clone_into(value);
         }
     }
@@ -371,6 +372,7 @@ mod tests {
                 ("API_TOKEN".into(), "abc".into()),
                 ("BASE_URL".into(), "https://api.test".into()),
             ]),
+            secret_keys: Default::default(),
             is_active: true,
         };
         let shown = environment_for_output(&env, false);

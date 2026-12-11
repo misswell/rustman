@@ -977,6 +977,7 @@ impl Service {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_owned(),
             variables,
+            secret_keys: Default::default(),
             is_active: false,
         };
         self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
@@ -1003,6 +1004,9 @@ impl Service {
             environment.name = name.to_owned();
         }
         if let Some(variables) = variables {
+            environment
+                .secret_keys
+                .retain(|key| variables.contains_key(key));
             environment.variables = variables;
         }
         self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
@@ -1075,6 +1079,7 @@ impl Service {
         self.authorize(Action::Delete, confirm)?;
         let mut environment = self.get_environment(environment_id)?;
         environment.variables.remove(name);
+        environment.secret_keys.remove(name);
         self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
             .await?;
         Ok(environment)

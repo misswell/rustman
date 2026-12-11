@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::collection::{Collection, SavedRequest};
 
@@ -14,6 +15,9 @@ pub struct Group {
     pub name: String,
     /// Manual order among siblings; lower sorts first.
     pub sort_order: i64,
+    /// Opaque Postman folder fields, kept locally because they may contain secrets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postman: Option<Box<Map<String, Value>>>,
 }
 
 impl Group {
@@ -30,6 +34,7 @@ impl Group {
             parent_is_collection,
             name,
             sort_order,
+            postman: None,
         }
     }
 }
@@ -44,6 +49,8 @@ pub struct ImportedGroup {
     pub sort_order: i64,
     pub requests: Vec<SavedRequest>,
     pub groups: Vec<ImportedGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postman: Option<Box<Map<String, Value>>>,
 }
 
 impl From<&ImportedGroup> for Group {
@@ -55,6 +62,7 @@ impl From<&ImportedGroup> for Group {
             parent_is_collection: g.parent_is_collection,
             name: g.name.clone(),
             sort_order: g.sort_order,
+            postman: g.postman.clone(),
         }
     }
 }
@@ -147,6 +155,7 @@ fn subtree(
             sort_order: g.sort_order,
             requests: direct_requests(requests, &g.id, false),
             groups: subtree(groups, requests, &g.id, false),
+            postman: g.postman.clone(),
         })
         .collect()
 }
@@ -178,6 +187,7 @@ mod tests {
             parent_is_collection,
             name: id.into(),
             sort_order: order,
+            postman: None,
         }
     }
 
@@ -209,6 +219,7 @@ mod tests {
             name: "c".into(),
             created_at: 0,
             source: None,
+            postman: None,
         };
         let tree = ImportedCollection::from_parts(collection, &groups, &requests);
 

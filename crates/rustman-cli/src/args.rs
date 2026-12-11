@@ -14,7 +14,8 @@ collection saved in the app.
 Options:
   --request <NAME>   Send only the requests with this name or id
   --env <NAME>       Expand {{variables}} from this saved environment (name or id)
-  --var <KEY=VALUE>  Set a variable, over --env; repeatable
+  --env-file <PATH>  Expand variables from a Postman environment file
+  --var <KEY=VALUE>  Set a variable, over the selected environment; repeatable
   --timeout <MS>     Timeout per request, in milliseconds [default: 30000]
   --insecure         Accept invalid TLS certificates
   --no-scripts       Don't run pre-request and test scripts
@@ -40,6 +41,7 @@ pub(crate) struct RunOptions {
     pub(crate) source: String,
     pub(crate) request: Option<String>,
     pub(crate) env: Option<String>,
+    pub(crate) env_file: Option<PathBuf>,
     pub(crate) vars: Vec<(String, String)>,
     pub(crate) timeout: Duration,
     pub(crate) insecure: bool,
@@ -75,6 +77,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
         source: String::new(),
         request: None,
         env: None,
+        env_file: None,
         vars: Vec::new(),
         timeout: Duration::from_secs(30),
         insecure: false,
@@ -98,6 +101,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
         match flag.as_str() {
             "--request" => options.request = Some(value()?),
             "--env" => options.env = Some(value()?),
+            "--env-file" => options.env_file = Some(PathBuf::from(value()?)),
             "--var" => {
                 let var = value()?;
                 let (key, value) = var
@@ -122,6 +126,9 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
         }
     }
     options.source = source.ok_or("missing SOURCE")?;
+    if options.env.is_some() && options.env_file.is_some() {
+        return Err("--env and --env-file cannot be used together".to_owned());
+    }
     Ok(options)
 }
 
@@ -182,6 +189,18 @@ mod tests {
             "unknown option '--nope'"
         );
         assert_eq!(run(&["a", "--env"]).unwrap_err(), "--env needs a value");
+        assert_eq!(
+            run(&["a", "--env-file"]).unwrap_err(),
+            "--env-file needs a value"
+        );
+        assert_eq!(
+            run(&["a", "--env", "x", "--env-file=y"]).unwrap_err(),
+            "--env and --env-file cannot be used together"
+        );
+        assert_eq!(
+            run(&["a", "--env-file", "env.json"]).unwrap().env_file,
+            Some(PathBuf::from("env.json"))
+        );
         assert_eq!(
             run(&["a", "--var", "x"]).unwrap_err(),
             "--var takes KEY=VALUE, not 'x'"

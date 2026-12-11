@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 
@@ -19,6 +20,18 @@ pub struct Collection {
     /// fetched again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CollectionSource>,
+    /// Opaque Postman fields, kept locally because they may contain secrets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postman: Option<Box<PostmanCollectionMetadata>>,
+}
+
+/// Opaque Postman fields retained at the document and `info` scopes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostmanCollectionMetadata {
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub document: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub info: Map<String, Value>,
 }
 
 /// The document a collection was imported from, and what the last fetch of
@@ -74,8 +87,18 @@ impl Collection {
             name,
             created_at: crate::time::now_millis(),
             source: None,
+            postman: None,
         }
     }
+}
+
+/// Opaque Postman fields retained at item and request scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostmanRequestMetadata {
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub item: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub request: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A request as saved in a collection, a history entry or a git file.
@@ -107,6 +130,9 @@ pub struct SavedRequest {
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
     pub form_data_fields: Vec<FormField>,
+    /// Send `FormData` as multipart even without enabled file fields.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub force_multipart: bool,
     pub cookie_string: String,
     pub cookies: Vec<KeyValue>,
     #[serde(default)]
@@ -117,6 +143,8 @@ pub struct SavedRequest {
     pub jwt_algo: String,
     pub pre_request_script: String,
     pub test_script: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postman: Option<Box<PostmanRequestMetadata>>,
 }
 
 impl SavedRequest {
@@ -164,6 +192,7 @@ impl SavedRequest {
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
             form_data_fields: Vec::new(),
+            force_multipart: false,
             cookie_string: String::new(),
             cookies: Vec::new(),
             jwt_secret: String::new(),
@@ -171,6 +200,7 @@ impl SavedRequest {
             jwt_algo: default_jwt_algo(),
             pre_request_script: String::new(),
             test_script: String::new(),
+            postman: None,
         }
     }
 }

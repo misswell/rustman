@@ -208,7 +208,11 @@ pub fn read_commit_collections(
 impl LoadedCollections {
     fn add(&mut self, id: &str, bytes: &[u8]) {
         match as_collection(id, bytes) {
-            Content::Readable(file) => self.collections.push(file.into()),
+            Content::Readable(file) => {
+                let mut collection = file.into();
+                rustman_core::secrets::strip_postman_metadata(&mut collection);
+                self.collections.push(collection);
+            }
             Content::Unreadable(problem) => self.unreadable.push(UnreadableFile {
                 file: format!("{id}.json"),
                 problem,

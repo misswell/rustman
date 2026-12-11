@@ -2,17 +2,26 @@ use rusqlite::{Connection, params};
 use rustman_core::domain::collection::{Collection, CollectionSource};
 
 use crate::error::{DbError, atomically};
-use crate::groups;
 use crate::rows::decode;
+use crate::{groups, schema};
 
 pub(crate) fn all(conn: &Connection) -> Result<Vec<Collection>, DbError> {
-    let mut stmt = conn
-        .prepare("SELECT id, name, created_at, source FROM collections ORDER BY created_at ASC")?;
+    // An older app can still be holding the writer lock before the migration.
+    let columns = if schema::has_column(conn, "collections", "postman")? {
+        "id, name, created_at, source, postman"
+    } else {
+        "id, name, created_at, source, NULL"
+    };
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {columns} FROM collections ORDER BY created_at ASC"
+    ))?;
     let rows = stmt.query_map([], |r| {
         let id: String = r.get(0)?;
         let source: Option<String> = r.get(3)?;
+        let postman: Option<String> = r.get(4)?;
         Ok(Collection {
             source: source.and_then(|json| decode(&json, "source of collection", &id)),
+            postman: postman.and_then(|json| decode(&json, "Postman metadata of collection", &id)),
             id,
             name: r.get(1)?,
             created_at: r.get(2)?,
@@ -22,19 +31,30 @@ pub(crate) fn all(conn: &Connection) -> Result<Vec<Collection>, DbError> {
 }
 
 pub(crate) fn insert(conn: &Connection, c: &Collection) -> Result<(), DbError> {
+    let postman = c
+        .postman
+        .as_deref()
+        .map(serde_json::to_string)
+        .transpose()?;
     conn.execute(
-        "INSERT INTO collections (id, name, created_at, source) VALUES (?1, ?2, ?3, ?4)",
-        params![c.id, c.name, c.created_at, source_json(c.source.as_ref())?],
+        "INSERT INTO collections (id, name, created_at, source, postman) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![c.id, c.name, c.created_at, source_json(c.source.as_ref())?, postman],
     )?;
     Ok(())
 }
 
-/// Inserts `c`, or renames the collection with its id and sets its source.
+/// Inserts `c`, or updates the name, source and metadata of the collection with its id.
 pub(crate) fn upsert(conn: &Connection, c: &Collection) -> Result<(), DbError> {
+    let postman = c
+        .postman
+        .as_deref()
+        .map(serde_json::to_string)
+        .transpose()?;
     conn.execute(
-        "INSERT INTO collections (id, name, created_at, source) VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, source = excluded.source",
-        params![c.id, c.name, c.created_at, source_json(c.source.as_ref())?],
+        "INSERT INTO collections (id, name, created_at, source, postman) VALUES (?1, ?2, ?3, ?4, ?5) \
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, source = excluded.source, \
+         postman = excluded.postman",
+        params![c.id, c.name, c.created_at, source_json(c.source.as_ref())?, postman],
     )?;
     Ok(())
 }

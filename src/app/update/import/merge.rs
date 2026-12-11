@@ -16,8 +16,9 @@ use crate::state::source::RefreshSummary;
 /// then name within the same folder; folders match by name level by level.
 pub(super) fn merge(local: &ImportedCollection, mut upstream: ImportedCollection) -> (ImportedCollection, RefreshSummary) {
     let collection_id = local.collection.id.as_str();
+    let from_postman = upstream.collection.postman.is_some();
     let reserved: HashSet<String> = upstream.all_groups().iter().map(|g| g.id.clone()).collect();
-    place_groups(&mut upstream.groups, &local.groups, collection_id, true, &reserved);
+    place_groups(&mut upstream.groups, &local.groups, collection_id, true, &reserved, from_postman);
 
     let mine = local.all_requests();
     let mut source = upstream.collection.source.take();
@@ -54,17 +55,27 @@ pub(super) fn merge(local: &ImportedCollection, mut upstream: ImportedCollection
     if let Some(source) = &mut source {
         source.rekey_operations(&renamed);
     }
+    let postman = upstream.collection.postman.take().or_else(|| local.collection.postman.clone());
+    summary.postman_metadata_changed = postman != local.collection.postman
+        || group_postman_metadata(&upstream) != group_postman_metadata(local);
     upstream.collection = Collection {
         source,
+        postman,
         ..local.collection.clone()
     };
     (upstream, summary)
 }
 
+fn group_postman_metadata(collection: &ImportedCollection) -> BTreeMap<&str, &serde_json::Map<String, serde_json::Value>> {
+    collection.all_groups().into_iter()
+        .filter_map(|group| Some((group.id.as_str(), group.postman.as_deref()?)))
+        .collect()
+}
+
 /// Gives each folder of `theirs` the id of the folder of `mine` it matches
 /// (by id, then by name), and its parent's id. A folder of `mine` whose id
 /// is also in the document (`reserved`) is only ever matched by that id.
-fn place_groups(theirs: &mut [ImportedGroup], mine: &[ImportedGroup], parent_id: &str, parent_is_collection: bool, reserved: &HashSet<String>) {
+fn place_groups(theirs: &mut [ImportedGroup], mine: &[ImportedGroup], parent_id: &str, parent_is_collection: bool, reserved: &HashSet<String>, from_postman: bool) {
     let mut taken = vec![false; mine.len()];
     for group in theirs {
         let found = mine.iter().position(|g| g.id == group.id).or_else(|| {
@@ -74,6 +85,9 @@ fn place_groups(theirs: &mut [ImportedGroup], mine: &[ImportedGroup], parent_id:
             Some(i) => {
                 taken[i] = true;
                 group.id.clone_from(&mine[i].id);
+                if !from_postman {
+                    group.postman.clone_from(&mine[i].postman);
+                }
                 &mine[i].groups
             }
             None => &[],
@@ -84,7 +98,7 @@ fn place_groups(theirs: &mut [ImportedGroup], mine: &[ImportedGroup], parent_id:
             request.group_id = Some(group.id.clone());
         }
         let id = group.id.clone();
-        place_groups(&mut group.groups, children, &id, false, reserved);
+        place_groups(&mut group.groups, children, &id, false, reserved, from_postman);
     }
 }
 
@@ -151,7 +165,11 @@ fn route(request: &SavedRequest) -> String {
 /// rows they match, so [`keep_local_secrets`] can find them.
 fn adopt(theirs: &mut SavedRequest, mine: &SavedRequest) {
     theirs.id.clone_from(&mine.id);
-    if theirs.auth_type == AuthType::None {
+    let from_postman = theirs.postman.is_some();
+    if !from_postman {
+        theirs.postman.clone_from(&mine.postman);
+    }
+    if !from_postman && theirs.auth_type == AuthType::None {
         adopt_auth(theirs, mine);
     }
     for (their_script, my_script) in [
@@ -169,6 +187,11 @@ fn adopt(theirs: &mut SavedRequest, mine: &SavedRequest) {
     carry_ids(&mut theirs.params, &mine.params);
     carry_ids(&mut theirs.cookies, &mine.cookies);
     carry_ids(&mut theirs.form_data_fields, &mine.form_data_fields);
+    // The source has a complete auth decision, including inherited no-auth.
+    // A credential header removed there must stay off the wire too.
+    if from_postman {
+        return;
+    }
     let mut stripped = mine.clone();
     rustman_core::secrets::strip_secrets(&mut stripped);
     for (row, blanked) in mine.headers.iter().zip(&stripped.headers) {
@@ -246,6 +269,32 @@ mod tests {
     use crate::domain::collection::CollectionSource;
     use crate::domain::request::HttpMethod;
 
+    #[test]
+    fn postman_refresh_honors_explicit_noauth_and_removal_of_a_credential_header() {
+        let original = serde_json::json!({
+            "info": {"name": "Auth"},
+            "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "local-token"}]},
+            "item": [{"name": "Ping", "request": {
+                "url": "https://example.test/ping",
+                "header": [{"key": "X-Api-Key", "value": "local-key"}]
+            }}]
+        });
+        let edited = serde_json::json!({
+            "info": {"name": "Auth"},
+            "item": [{"name": "Ping", "request": {
+                "url": "https://example.test/ping", "auth": {"type": "noauth"}
+            }}]
+        });
+        let imported = |document: serde_json::Value| {
+            crate::services::import::postman::import(&document.to_string()).unwrap().collections.remove(0)
+        };
+        let (updated, summary) = merge(&imported(original), imported(edited));
+        let request = &updated.requests[0];
+        assert_eq!(summary.changed, ["Ping"]);
+        assert_eq!(request.auth_type, AuthType::None);
+        assert!(request.headers.is_empty());
+    }
+
     fn request(id: &str, name: &str, method: HttpMethod, url: &str, group: Option<&str>) -> SavedRequest {
         let mut r = SavedRequest::new_in_group("c".into(), group.map(Into::into), name.into(), 0);
         r.id = id.into();
@@ -261,6 +310,7 @@ mod tests {
             parent_is_collection: true,
             name: name.into(),
             sort_order: 0,
+            postman: None,
             requests,
             groups: Vec::new(),
         }

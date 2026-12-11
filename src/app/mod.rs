@@ -316,6 +316,7 @@ impl AppState {
             || self.sidebar.folder_dialog.is_some()
             || self.sidebar.confirm_delete.is_some()
             || self.sidebar.import_clash.is_some()
+            || self.sidebar.postman_report.is_some()
             || self.refresh.is_some()
             || self.curl_modal_open
             || self.import_dialog_open

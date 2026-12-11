@@ -8,7 +8,7 @@ use rustman_core::domain::group::Group;
 use rustman_core::domain::model::Request;
 use rustman_core::domain::request::{BodyType, FormField, FormFieldType, HttpMethod, KeyValue};
 use rustman_core::store::Change;
-use rustman_formats::import::{ExportOptions, ImportOutcome};
+use rustman_formats::import::{ExportOptions, FormatRegistry, ImportOutcome, PostmanReport};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -24,6 +24,8 @@ pub struct ImportSummary {
     pub groups: usize,
     pub environments: usize,
     pub warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub postman_report: Option<PostmanReport>,
 }
 
 fn new_collection(name: &str) -> Collection {
@@ -37,6 +39,7 @@ fn new_collection(name: &str) -> Collection {
         )
         .unwrap_or(i64::MAX),
         source: None,
+        postman: None,
     }
 }
 
@@ -115,6 +118,7 @@ impl Service {
                     },
                     name: group.name.clone(),
                     sort_order: group.sort_order,
+                    postman: group.postman.clone(),
                 }));
                 groups += 1;
             }
@@ -131,7 +135,15 @@ impl Service {
                 requests += 1;
             }
         }
-        let warnings = outcome.warnings;
+        let mut warnings = outcome.warnings;
+        let mut postman_report = outcome.postman_report;
+        if target_collection.is_some()
+            && let Some(report) = &mut postman_report
+            && report.requests + report.folders > 0
+        {
+            report.compatibility = rustman_formats::import::PostmanCompatibility::Partial;
+            warnings.push("Importing into an existing collection leaves the target collection's metadata in place. Import as a new collection to retain the source collection's metadata".to_owned());
+        }
         let environments = changes
             .iter()
             .filter(|change| matches!(change, Change::PutEnvironment(_)))
@@ -143,6 +155,7 @@ impl Service {
             groups,
             environments,
             warnings,
+            postman_report,
         })
     }
 
@@ -286,8 +299,14 @@ impl Service {
         target_collection: Option<&str>,
         origin: Origin,
     ) -> Result<ImportSummary, ServiceError> {
-        let outcome =
-            rustman_formats::import::postman::import(document).map_err(ServiceError::Invalid)?;
+        let (_, outcome) = FormatRegistry::standard()
+            .import_with_format(document)
+            .map_err(ServiceError::Invalid)?;
+        if outcome.postman_report.is_none() {
+            return Err(ServiceError::Invalid(
+                "Expected a Postman collection or environment".to_owned(),
+            ));
+        }
         self.import_outcome(outcome, target_collection, origin)
             .await
     }

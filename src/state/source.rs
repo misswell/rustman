@@ -69,16 +69,21 @@ pub struct RefreshSummary {
     pub added: Vec<String>,
     pub changed: Vec<String>,
     pub removed: Vec<String>,
+    pub postman_metadata_changed: bool,
 }
 
 impl RefreshSummary {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty() && !self.postman_metadata_changed
     }
 
     /// "3 added, 1 changed, 2 removed".
     pub fn counts(&self) -> String {
-        format!("{} added, {} changed, {} removed", self.added.len(), self.changed.len(), self.removed.len())
+        let mut counts = format!("{} added, {} changed, {} removed", self.added.len(), self.changed.len(), self.removed.len());
+        if self.postman_metadata_changed {
+            counts.push_str(" · Postman collection metadata changed");
+        }
+        counts
     }
 
     /// "Added: a; b; c; and 2 more", for each kind of change there is.
@@ -98,7 +103,7 @@ mod tests {
     #[test]
     fn a_summary_counts_every_kind_and_names_the_first_few() {
         let names = |n: usize| (1..=n).map(|i| format!("r{i}")).collect::<Vec<_>>();
-        let summary = RefreshSummary { added: names(5), changed: names(1), removed: Vec::new() };
+        let summary = RefreshSummary { added: names(5), changed: names(1), ..RefreshSummary::default() };
         assert_eq!(summary.counts(), "5 added, 1 changed, 0 removed");
         assert_eq!(summary.details(), ["Added: r1; r2; r3; and 2 more", "Changed: r1"]);
         assert!(!summary.is_empty());

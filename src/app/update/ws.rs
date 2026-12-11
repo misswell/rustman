@@ -127,6 +127,7 @@ mod tests {
             id: "e".into(),
             name: "e".into(),
             variables: [("host".to_owned(), "echo.example".to_owned())].into(),
+            secret_keys: Default::default(),
             is_active: true,
         }];
         state.tabs.active_tab_mut().set_url("wss://{{host}}/socket".to_owned());

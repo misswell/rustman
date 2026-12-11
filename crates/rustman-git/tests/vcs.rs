@@ -3,12 +3,13 @@
 
 use git2::Repository;
 use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::group::ImportedCollection;
+use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_git::vcs::*;
 use rustman_testkit::{
     COLLECTION_ID, GLOBAL_PRE_REQUEST_SCRIPT, GLOBAL_TEST_SCRIPT, TempDir, as_written,
     full_saved_request, kv, sample_collection, second_collection,
 };
+use serde_json::json;
 
 fn me() -> GitIdentity {
     GitIdentity {
@@ -541,6 +542,42 @@ fn a_changed_variable_reference_follows_git() {
     local.bearer_token = "real-local-token".into();
     keep_local_secrets(&mut incoming, std::slice::from_ref(&local));
     assert_eq!(incoming.requests[0].bearer_token, "real-local-token");
+}
+
+#[test]
+fn postman_metadata_stays_local_when_loading_git() {
+    let mut local = sample_collection();
+    local.collection.postman =
+        serde_json::from_value(json!({"document": {"x-local": "collection"}})).unwrap();
+    let group = &mut local.groups[0].groups[0];
+    group.postman = serde_json::from_value(json!({"x-local": "folder"})).unwrap();
+    group.requests[0].postman =
+        serde_json::from_value(json!({"item": {"x-local": "request"}})).unwrap();
+
+    let dir = repo("postman-metadata");
+    write_working_tree(dir.path(), std::slice::from_ref(&local), "", "").unwrap();
+    let path = dir.path().join(format!("{COLLECTION_ID}.json"));
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("x-local"));
+
+    let mut injected = serde_json::to_value(&local).unwrap();
+    injected["groups"][1]["postman"] = json!({"x-remote": "ignore"});
+    std::fs::write(path, serde_json::to_vec(&injected).unwrap()).unwrap();
+
+    let groups: Vec<Group> = local.all_groups().into_iter().map(Group::from).collect();
+    let requests: Vec<SavedRequest> = local.all_requests().into_iter().cloned().collect();
+    let commit_id = commit(dir.path(), &me(), "injected fields").unwrap();
+    for mut loaded in [
+        load_collections_from(dir.path()).unwrap(),
+        read_commit_collections(dir.path(), &commit_id).unwrap(),
+    ] {
+        let incoming = &mut loaded.collections[0];
+        assert!(incoming.collection.postman.is_none());
+        assert!(incoming.all_groups().iter().all(|g| g.postman.is_none()));
+        assert!(incoming.all_requests().iter().all(|r| r.postman.is_none()));
+
+        keep_local_postman_metadata(incoming, Some(&local.collection), &groups, &requests);
+        assert_eq!(as_written(incoming), as_written(&local));
+    }
 }
 
 // ── History and branches ──────────────────────────────────────────────────────

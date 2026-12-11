@@ -188,7 +188,10 @@ jobs:
     needs: prepare
     permissions:
       contents: write
-    runs-on: macos-latest
+    # Pinned rather than `macos-latest`: on 2026-12-11 the `latest` pool
+    # left this job queued for fifteen minutes three dispatches running,
+    # which GitHub then cancels, while the named image takes work.
+    runs-on: macos-15
 
     steps:
       - uses: actions/checkout@v4

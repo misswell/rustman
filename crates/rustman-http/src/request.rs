@@ -5,9 +5,7 @@ use reqwest::{Client, Method, RequestBuilder};
 use rustman_core::domain::headers::Headers;
 use rustman_core::domain::model::Auth;
 use rustman_core::domain::request::{HttpMethod, graphql_body};
-use rustman_core::domain::resolved::{
-    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
-};
+use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 
 use crate::auth::auth_header;
 use crate::error::SendError;
@@ -32,13 +30,21 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     } = request;
     let has_payload =
         !headers.is_empty() || !matches!(auth, Auth::None) || !matches!(body, ResolvedBody::None);
-    if matches!(&body, ResolvedBody::Form(fields) if is_multipart_form(fields)) {
+    let multipart = body.is_multipart();
+    if matches!(&body, ResolvedBody::Multipart(_)) {
+        // The multipart encoder supplies the only Content-Type with its boundary.
+        headers.retain(|name, _| !name.eq_ignore_ascii_case(CONTENT_TYPE.as_str()));
+    } else if multipart {
         headers.retain(|name, value| !is_multipart_type(name, value));
     }
     let builder = client.request(reqwest_method(&method), url);
-    let request = with_body(builder.headers(header_map(headers, &auth)?), body)?
-        .build()
-        .map_err(SendError::Transport)?;
+    let request = with_body(
+        builder.headers(header_map(headers, &auth)?),
+        body,
+        multipart,
+    )?
+    .build()
+    .map_err(SendError::Transport)?;
     Ok(Built {
         request,
         has_payload,
@@ -91,7 +97,11 @@ fn header_map(headers: Headers, auth: &Auth<String>) -> Result<HeaderMap, SendEr
     Ok(map)
 }
 
-fn with_body(builder: RequestBuilder, body: ResolvedBody<'_>) -> Result<RequestBuilder, SendError> {
+fn with_body(
+    builder: RequestBuilder,
+    body: ResolvedBody<'_>,
+    multipart: bool,
+) -> Result<RequestBuilder, SendError> {
     Ok(match body {
         ResolvedBody::None => builder,
         ResolvedBody::Json(text) | ResolvedBody::Text(text) if text.is_empty() => builder,
@@ -104,16 +114,18 @@ fn with_body(builder: RequestBuilder, body: ResolvedBody<'_>) -> Result<RequestB
         ResolvedBody::GraphQl { query, variables } => {
             builder.body(graphql_body(&query, &variables).map_err(SendError::GraphQl)?)
         }
-        ResolvedBody::Form(fields) => with_form(builder, fields)?,
+        ResolvedBody::Form(fields) | ResolvedBody::Multipart(fields) => {
+            with_form(builder, fields, multipart)?
+        }
     })
 }
 
-/// Urlencoded unless [`is_multipart_form`].
 fn with_form(
     builder: RequestBuilder,
     fields: Vec<ResolvedField<'_>>,
+    multipart: bool,
 ) -> Result<RequestBuilder, SendError> {
-    if !is_multipart_form(&fields) {
+    if !multipart {
         let pairs: Vec<(&str, &str)> = fields
             .iter()
             .filter_map(|f| match &f.value {

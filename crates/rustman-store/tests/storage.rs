@@ -1,10 +1,11 @@
 //! Write → read round trips through a real database file, one table at a time.
 
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rustman_core::domain::collection::{Collection, SavedRequest};
+use rustman_core::domain::collection::{Collection, PostmanCollectionMetadata, SavedRequest};
 use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_core::domain::history::{HISTORY_BODY_LIMIT, OmittedContent, OmittedPart};
 use rustman_core::domain::request::FormFieldType;
+use rustman_core::store::{Change, WorkspaceStore};
 use rustman_store::history_entry as history_entry_by_id;
 use rustman_store::*;
 use rustman_testkit::{
@@ -12,6 +13,7 @@ use rustman_testkit::{
     history_entry, request_variants, sample_collection, second_collection,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// A fresh database in its own temp dir. Bind as `let (_dir, conn)` so the
 /// connection drops before the directory is removed.
@@ -66,12 +68,14 @@ fn collections_round_trip_in_creation_order() {
         name: "Newer".into(),
         created_at: 20,
         source: None,
+        postman: None,
     };
     let older = Collection {
         id: "a".into(),
         name: "Older".into(),
         created_at: 10,
         source: None,
+        postman: None,
     };
     create_collection(&conn, &newer).unwrap();
     create_collection(&conn, &older).unwrap();
@@ -82,6 +86,48 @@ fn collections_round_trip_in_creation_order() {
     update_collection(&conn, "a", "Renamed").unwrap();
     assert_eq!(get_collections(&conn).unwrap()[0].name, "Renamed");
     assert!(create_collection(&conn, &got[0]).is_err(), "ids are unique");
+}
+
+#[test]
+fn private_postman_metadata_survives_storage_and_tree_conversion() {
+    let (dir, conn) = db();
+    let mut sample = sample_collection();
+    sample.collection.postman = Some(Box::new(PostmanCollectionMetadata {
+        document: [("variable".into(), json!([{"value": "private"}]))]
+            .into_iter()
+            .collect(),
+        info: [("description".into(), json!("description"))]
+            .into_iter()
+            .collect(),
+    }));
+    let folder = &mut sample.groups[0].groups[0];
+    folder.postman = Some(Box::new(
+        [("event".into(), json!([{"listen": "test"}]))]
+            .into_iter()
+            .collect(),
+    ));
+    store(&conn, &sample);
+    drop(conn);
+
+    let mut db = SqliteStore::open(dir.path()).unwrap();
+    let workspace = db.load_workspace().unwrap();
+    let mut collection = workspace.collections[0].clone();
+    let tree =
+        ImportedCollection::from_parts(collection.clone(), &workspace.groups, &workspace.requests);
+    assert_eq!(tree.collection.postman, sample.collection.postman);
+    assert_eq!(
+        tree.groups[0].groups[0].postman,
+        sample.groups[0].groups[0].postman
+    );
+    assert!(tree.groups[0].postman.is_none());
+
+    collection.postman = None;
+    db.apply(&[Change::PutCollection(collection)]).unwrap();
+    assert!(
+        db.load_workspace().unwrap().collections[0]
+            .postman
+            .is_none()
+    );
 }
 
 #[test]
@@ -317,6 +363,59 @@ fn environments_round_trip_with_one_active() {
 
     delete_environment(&conn, "env-prod").unwrap();
     assert_eq!(get_environments(&conn).unwrap().len(), 1);
+}
+
+#[test]
+fn environment_secret_flags_round_trip_through_workspace() {
+    let dir = TempDir::new("environment-secret-flags");
+    let mut store = SqliteStore::open(dir.path()).unwrap();
+    let mut env = environments().remove(0);
+    env.variables
+        .insert("pin".into(), "private-pin-value".into());
+    env.secret_keys.insert("pin".into());
+    store.apply(&[Change::PutEnvironment(env.clone())]).unwrap();
+    drop(store);
+
+    let mut store = SqliteStore::open(dir.path()).unwrap();
+    let mut loaded = store.load_workspace().unwrap().environments.remove(0);
+    assert_eq!(loaded.secret_keys, env.secret_keys);
+    assert_eq!(loaded.variables, env.variables);
+
+    loaded.secret_keys.clear();
+    store.apply(&[Change::PutEnvironment(loaded)]).unwrap();
+    let stored: Option<String> = store
+        .connection()
+        .query_row("SELECT secret_keys FROM environments", [], |row| row.get(0))
+        .unwrap();
+    assert!(stored.is_none());
+}
+
+#[test]
+fn legacy_read_only_environments_load_without_secret_flags() {
+    let dir = TempDir::new("legacy-environment-secret-flags");
+    let path = dir.path().join("legacy.sqlite");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE environments (
+             id TEXT PRIMARY KEY, name TEXT NOT NULL, variables TEXT NOT NULL, is_active INTEGER NOT NULL
+         );
+         INSERT INTO environments VALUES ('legacy', 'Legacy', '{\"host\":\"example.test\"}', 1);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let read_only =
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let env = get_environments(&read_only).unwrap().remove(0);
+    assert_eq!(env.variables["host"], "example.test");
+    assert!(env.is_active);
+    assert!(env.secret_keys.is_empty());
+    assert!(
+        serde_json::to_value(env)
+            .unwrap()
+            .get("secret_keys")
+            .is_none()
+    );
 }
 
 #[test]

@@ -14,6 +14,7 @@ fn app() -> (AppState, TempDir) {
             name: id.into(),
             created_at: 0,
             source: None,
+            postman: None,
         };
         storage::create_collection(&state.db(), &collection).unwrap();
         state.collections.push(collection);

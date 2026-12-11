@@ -1,10 +1,10 @@
 //! Postman collections: import of the v2.0 and v2.1 formats, export as v2.1.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use rustman_core::domain::{
-    collection::{Collection, SavedRequest},
+    collection::{Collection, PostmanCollectionMetadata, PostmanRequestMetadata, SavedRequest},
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
@@ -14,7 +14,7 @@ use rustman_core::domain::{
 };
 use rustman_core::text::is_json_document;
 
-use super::{ExportOptions, ImportOutcome};
+use super::{ExportOptions, ImportOutcome, PostmanCompatibility, PostmanReport};
 
 // ── The Postman format ────────────────────────────────────────────────────────
 
@@ -23,14 +23,18 @@ struct PostmanCollection {
     info: PostmanInfo,
     item: Vec<PostmanItem>,
     /// Inherited by every folder and request that doesn't set its own.
-    auth: Option<PostmanAuth>,
+    auth: Option<Value>,
     /// The collection's variables, read by [`variables`].
     variable: Option<Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
 struct PostmanInfo {
     name: String,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 /// One entry of an `item` list. Postman tells a folder from a request only
@@ -56,17 +60,22 @@ struct RawItem {
     request: Option<Value>,
     /// A folder's auth. A request's auth lives inside `request`.
     auth: Option<Value>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 struct PostmanFolder {
     name: String,
     item: Vec<PostmanItem>,
     auth: Option<PostmanAuth>,
+    extra: Map<String, Value>,
 }
 
 struct PostmanRequestItem {
     name: String,
     request: PostmanRequest,
+    extra: Map<String, Value>,
+    original: Map<String, Value>,
 }
 
 /// Why an entry of an `item` list can't be imported. `serde_json` appends the
@@ -109,29 +118,52 @@ impl TryFrom<RawItem> for PostmanItem {
             item,
             request,
             auth,
+            mut extra,
         } = raw;
         if let Some(item) = item {
-            let auth = auth
-                .map(serde_json::from_value)
+            let parsed_auth = auth
+                .as_ref()
+                .map(PostmanAuth::deserialize)
                 .transpose()
                 .map_err(|reason| ItemError::FolderAuth {
                     name: name.clone(),
                     reason,
                 })?;
-            return Ok(Self::Folder(Box::new(PostmanFolder { name, item, auth })));
+            if let Some(auth) = auth {
+                extra.insert("auth".to_owned(), auth);
+            }
+            return Ok(Self::Folder(Box::new(PostmanFolder {
+                name,
+                item,
+                auth: parsed_auth,
+                extra,
+            })));
         }
-        let request = match request {
+        let (request, original) = match request {
             // Both schema versions allow the short form `"request": "<url>"`.
-            Some(Value::String(url)) => PostmanRequest::from_url(url),
-            Some(value) => serde_json::from_value(value).map_err(|reason| ItemError::Request {
-                name: name.clone(),
-                reason,
-            })?,
+            Some(Value::String(url)) => (PostmanRequest::from_url(url), Map::new()),
+            Some(value) => {
+                let parsed =
+                    PostmanRequest::deserialize(&value).map_err(|reason| ItemError::Request {
+                        name: name.clone(),
+                        reason,
+                    })?;
+                let original = match value {
+                    Value::Object(object) => object,
+                    _ => Map::new(),
+                };
+                (parsed, original)
+            }
             None => return Err(ItemError::Unrecognised { name }),
         };
+        if let Some(auth) = auth {
+            extra.insert("auth".to_owned(), auth);
+        }
         Ok(Self::Request(Box::new(PostmanRequestItem {
             name,
             request,
+            extra,
+            original,
         })))
     }
 }
@@ -140,7 +172,7 @@ impl TryFrom<RawItem> for PostmanItem {
 struct PostmanRequest {
     method: Option<String>,
     url: Option<PostmanUrl>,
-    header: Option<Vec<PostmanHeader>>,
+    header: Option<PostmanHeaders>,
     body: Option<PostmanBody>,
     auth: Option<PostmanAuth>,
 }
@@ -226,6 +258,42 @@ struct PostmanHeader {
     disabled: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "an array of header rows or raw header text")]
+enum PostmanHeaders {
+    Rows(Vec<PostmanHeader>),
+    Text(String),
+}
+
+impl PostmanHeaders {
+    fn rows(&self) -> (Vec<KeyValue>, usize) {
+        match self {
+            Self::Rows(headers) => (
+                headers
+                    .iter()
+                    .map(|h| key_value(&h.key, &h.value, h.disabled))
+                    .collect(),
+                0,
+            ),
+            Self::Text(text) => {
+                let mut headers = Vec::new();
+                let mut skipped = 0;
+                for line in text.lines().filter(|line| !line.trim().is_empty()) {
+                    if let Some((key, value)) = line
+                        .split_once(':')
+                        .filter(|(key, _)| !key.trim().is_empty())
+                    {
+                        headers.push(key_value(key.trim(), value.trim(), false));
+                    } else {
+                        skipped += 1;
+                    }
+                }
+                (headers, skipped)
+            }
+        }
+    }
+}
+
 /// A query param or an `urlencoded` body field.
 #[derive(Deserialize)]
 struct PostmanParam {
@@ -238,6 +306,8 @@ struct PostmanParam {
 #[derive(Deserialize)]
 struct PostmanBody {
     mode: Option<String>,
+    #[serde(default)]
+    disabled: bool,
     raw: Option<String>,
     options: Option<PostmanBodyOptions>,
     formdata: Option<Vec<PostmanFormField>>,
@@ -368,12 +438,76 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let file: PostmanCollection =
         serde_json::from_str(json).map_err(|e| format!("Invalid Postman JSON: {e}"))?;
     let variables = variables(file.variable.as_ref());
-    let (collection, warnings) = convert(file);
+    let secret_keys = file
+        .variable
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("type").and_then(Value::as_str) == Some("secret"))
+        .filter_map(|row| {
+            row.get("key")
+                .or_else(|| row.get("id"))
+                .and_then(Value::as_str)
+        })
+        .map(str::to_owned)
+        .collect();
+    let (collection, mut warnings) = convert(file)?;
+    validate_metadata_depth(&collection)?;
+    let variables: std::collections::HashMap<_, _> = variables.into_iter().collect();
+    let requests = collection.all_requests();
+    let mut report = PostmanReport {
+        requests: requests.len(),
+        folders: collection.all_groups().len(),
+        variables: variables.len(),
+        ..PostmanReport::default()
+    };
+    if let Some(metadata) = &collection.collection.postman {
+        report.scripts_preserved += script_count(&metadata.document);
+    }
+    for folder in collection.all_groups() {
+        if let Some(metadata) = &folder.postman {
+            report.scripts_preserved += script_count(metadata);
+        }
+    }
+    for request in requests {
+        if let Some(metadata) = &request.postman {
+            report.scripts_preserved += script_count(&metadata.item);
+            report.examples_preserved += metadata
+                .item
+                .get("response")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+        }
+        report.files_to_attach += request
+            .form_data_fields
+            .iter()
+            .filter(|field| {
+                field.enabled
+                    && field.field_type == FormFieldType::File
+                    && field.file_data.is_none()
+            })
+            .count();
+    }
+    if report.files_to_attach > 0 {
+        warnings.push(format!(
+            "{} multipart fields need a local file selected before sending",
+            report.files_to_attach
+        ));
+    }
+    if !warnings.is_empty() {
+        report.compatibility = if report.requests == 0 && report.variables == 0 {
+            PostmanCompatibility::Unsupported
+        } else {
+            PostmanCompatibility::Partial
+        };
+    }
     let environments = (!variables.is_empty())
         .then(|| AppEnvironment {
             id: uuid::Uuid::new_v4().to_string(),
             name: collection.collection.name.clone(),
-            variables: variables.into_iter().collect(),
+            variables,
+            secret_keys,
             is_active: false,
         })
         .into_iter()
@@ -382,32 +516,128 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
         collections: vec![collection],
         environments,
         warnings,
+        postman_report: Some(report),
         ..ImportOutcome::default()
     })
 }
 
+fn script_count(metadata: &Map<String, Value>) -> usize {
+    metadata
+        .get("event")
+        .and_then(Value::as_array)
+        .map_or(0, |events| {
+            events
+                .iter()
+                .filter(|event| event.get("script").is_some())
+                .count()
+        })
+}
+
+/// Postman fields gain enclosing objects in Rustman's saved request and
+/// collection formats. Leave room below serde_json's 128-level limit so
+/// metadata that imports also decodes after a save.
+fn validate_metadata_depth(collection: &ImportedCollection) -> Result<(), String> {
+    const LIMIT: usize = 120;
+
+    fn fits(value: &Value, remaining: usize) -> bool {
+        match value {
+            Value::Object(object) => {
+                remaining > 0 && object.values().all(|value| fits(value, remaining - 1))
+            }
+            Value::Array(array) => {
+                remaining > 0 && array.iter().all(|value| fits(value, remaining - 1))
+            }
+            _ => true,
+        }
+    }
+
+    fn maps_fit<'a>(
+        maps: impl IntoIterator<Item = &'a Map<String, Value>>,
+        reserve: usize,
+    ) -> bool {
+        maps.into_iter().all(|map| {
+            map.values()
+                .all(|value| fits(value, LIMIT.saturating_sub(reserve)))
+        })
+    }
+
+    fn items_fit(groups: &[ImportedGroup], requests: &[SavedRequest], reserve: usize) -> bool {
+        requests.iter().all(|request| {
+            request
+                .postman
+                .as_deref()
+                .is_none_or(|postman| maps_fit([&postman.item, &postman.request], reserve))
+        }) && groups.iter().all(|group| {
+            maps_fit(group.postman.as_deref(), reserve)
+                && items_fit(&group.groups, &group.requests, reserve + 2)
+        })
+    }
+
+    let root_fits = collection
+        .collection
+        .postman
+        .as_deref()
+        .is_none_or(|postman| maps_fit([&postman.document, &postman.info], 0));
+    if root_fits && items_fit(&collection.groups, &collection.requests, 0) {
+        Ok(())
+    } else {
+        Err("The Postman metadata is nested too deeply to save and reopen safely.".to_owned())
+    }
+}
+
 /// The collection a parsed file describes, plus warnings about what it
 /// held that Rustman can't represent.
-fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
-    let collection = Collection::new(file.info.name);
+fn convert(file: PostmanCollection) -> Result<(ImportedCollection, Vec<String>), String> {
+    let mut collection = Collection::new(file.info.name);
     let mut importer = Importer {
         collection_id: collection.id.clone(),
         warnings: Vec::new(),
     };
-    let root_auth = importer.auth(file.auth.as_ref(), &Auth::None, &collection.name);
+    if let Some(list) = &file.variable {
+        let valid = list.as_array().is_some_and(|rows| {
+            let keys: std::collections::HashSet<_> = variables(Some(list))
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            keys.len() == rows.len()
+        });
+        if !valid {
+            importer.warnings.push("Collection variables include disabled, duplicate, or invalid entries that Rustman cannot import as environment values".to_owned());
+        }
+    }
+    let parsed_auth = file
+        .auth
+        .as_ref()
+        .map(PostmanAuth::deserialize)
+        .transpose()
+        .map_err(|e| format!("Invalid Postman collection auth: {e}"))?;
+    let root_auth = importer.auth(parsed_auth.as_ref(), &Auth::None, &collection.name);
+    let mut document = file.extra;
+    if let Some(auth) = file.auth {
+        document.insert("auth".to_owned(), auth);
+    }
+    if let Some(variables) = file.variable {
+        document.insert("variable".to_owned(), variables);
+    }
+    importer.check_events(&document, "Collection");
+    importer.check_extensions(&document, &["event", "auth", "variable"], "The collection");
+    collection.postman = Some(Box::new(PostmanCollectionMetadata {
+        document,
+        info: file.info.extra,
+    }));
     // Folders become groups, so the imported tree matches what the user sees
     // in Postman.
     let root = Parent {
         group_id: None,
         auth: &root_auth,
     };
-    let (requests, groups) = importer.items(root, &file.item);
+    let (requests, groups) = importer.items(root, file.item);
     let converted = ImportedCollection {
         collection,
         requests,
         groups,
     };
-    (converted, importer.warnings)
+    Ok((converted, importer.warnings))
 }
 
 /// One import run: the collection every request belongs to, at any depth,
@@ -426,19 +656,41 @@ struct Parent<'a> {
 }
 
 impl Importer {
+    fn check_extensions(&mut self, fields: &Map<String, Value>, known: &[&str], location: &str) {
+        let count = fields
+            .keys()
+            .filter(|key| !known.contains(&key.as_str()))
+            .count();
+        if count > 0 {
+            self.warnings.push(format!(
+                "{location} has {count} additional Postman fields preserved for export only"
+            ));
+        }
+    }
+
+    fn check_events(&mut self, metadata: &Map<String, Value>, location: &str) {
+        if let Some(events) = metadata.get("event")
+            && events.as_array().is_none_or(|events| !events.is_empty())
+        {
+            self.warnings.push(format!(
+                "{location} has Postman events preserved for export; its JavaScript cannot run yet"
+            ));
+        }
+    }
+
     /// One `item` list as (requests, folders). Both share one ordering
     /// sequence, as they do in Postman.
     fn items(
         &mut self,
         parent: Parent<'_>,
-        items: &[PostmanItem],
+        items: Vec<PostmanItem>,
     ) -> (Vec<SavedRequest>, Vec<ImportedGroup>) {
         let mut requests = Vec::new();
         let mut groups = Vec::new();
         for (order, item) in (0_i64..).zip(items) {
             match item {
-                PostmanItem::Request(item) => requests.push(self.request(parent, item, order)),
-                PostmanItem::Folder(folder) => groups.push(self.folder(parent, folder, order)),
+                PostmanItem::Request(item) => requests.push(self.request(parent, *item, order)),
+                PostmanItem::Folder(folder) => groups.push(self.folder(parent, *folder, order)),
             }
         }
         (requests, groups)
@@ -447,31 +699,38 @@ impl Importer {
     fn folder(
         &mut self,
         parent: Parent<'_>,
-        folder: &PostmanFolder,
+        folder: PostmanFolder,
         sort_order: i64,
     ) -> ImportedGroup {
         let id = uuid::Uuid::new_v4().to_string();
+        self.check_events(&folder.extra, "A folder");
+        self.check_extensions(
+            &folder.extra,
+            &["id", "description", "event", "auth"],
+            "A folder",
+        );
         let auth = self.auth(folder.auth.as_ref(), parent.auth, &folder.name);
         let inside = Parent {
             group_id: Some(&id),
             auth: &auth,
         };
-        let (requests, groups) = self.items(inside, &folder.item);
+        let (requests, groups) = self.items(inside, folder.item);
         ImportedGroup {
             parent_id: parent.group_id.unwrap_or(&self.collection_id).to_owned(),
             parent_is_collection: parent.group_id.is_none(),
-            name: folder.name.clone(),
+            name: folder.name,
             sort_order,
             requests,
             groups,
             id,
+            postman: (!folder.extra.is_empty()).then(|| Box::new(folder.extra)),
         }
     }
 
     fn request(
         &mut self,
         parent: Parent<'_>,
-        item: &PostmanRequestItem,
+        item: PostmanRequestItem,
         sort_order: i64,
     ) -> SavedRequest {
         let r = &item.request;
@@ -496,15 +755,61 @@ impl Importer {
             }
         };
         (req.url, req.params) = url_and_params(r.url.as_ref());
-        req.headers = r
-            .header
-            .iter()
-            .flatten()
-            .map(|h| key_value(&h.key, &h.value, h.disabled))
-            .collect();
+        if let Some(headers) = &r.header {
+            let (rows, skipped) = headers.rows();
+            req.headers = rows;
+            if skipped > 0 {
+                self.warnings.push(format!(
+                    "A request has {skipped} unrecognized raw header lines preserved for export"
+                ));
+            }
+        }
         ImportedBody::from_postman(r.body.as_ref()).apply_to(&mut req);
+        if let Some(body) = &r.body {
+            if body.mode.as_deref().is_some_and(|mode| {
+                !matches!(mode, "none" | "raw" | "graphql" | "urlencoded" | "formdata")
+            }) {
+                self.warnings.push("A request uses an unsupported Postman body mode and was imported without a body".to_owned());
+            }
+            if body.formdata.iter().flatten().any(|field| {
+                field.field_type == "file"
+                    && field
+                        .src
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .is_some_and(|sources| sources.len() > 1)
+            }) {
+                self.warnings.push(
+                    "A multipart field references multiple files. All paths are preserved for export and the editor shows the first"
+                        .to_owned(),
+                );
+            }
+        }
         self.auth(r.auth.as_ref(), parent.auth, &item.name)
             .apply_to(&mut req);
+        let mut original = item.original;
+        original.retain(|key, value| match key.as_str() {
+            "method" => value.as_str() != Some(req.method.as_str()),
+            "url" => *value != export_url(&req),
+            "header" => *value != Value::Array(export_headers(&req)),
+            "body" => *value != export_body(&req),
+            _ => true,
+        });
+        self.check_extensions(
+            &item.extra,
+            &["id", "description", "auth", "event", "response"],
+            "A request item",
+        );
+        self.check_extensions(
+            &original,
+            &["method", "url", "header", "body", "auth", "description"],
+            "A request",
+        );
+        self.check_events(&item.extra, "A request");
+        req.postman = Some(Box::new(PostmanRequestMetadata {
+            item: item.extra,
+            request: original,
+        }));
         req
     }
 
@@ -541,8 +846,10 @@ fn url_and_params(url: Option<&PostmanUrl>) -> (String, Vec<KeyValue>) {
         .flatten()
         .map(|p| key_value(&p.key, p.value.as_deref().unwrap_or_default(), p.disabled))
         .collect();
-    let url = match raw.find('?') {
-        Some(i) if !params.is_empty() => raw[..i].to_owned(),
+    let fragment_start = raw.find('#').unwrap_or(raw.len());
+    let (before_fragment, fragment) = raw.split_at(fragment_start);
+    let url = match before_fragment.split_once('?') {
+        Some((base, _)) if !params.is_empty() => format!("{base}{fragment}"),
         _ => raw,
     };
     let path_variables = variables(object.variable.as_ref());
@@ -634,15 +941,15 @@ impl ImportedBody {
         }
     }
 
-    fn form(form_fields: Vec<FormField>) -> Self {
+    fn form(body_type: BodyType, form_fields: Vec<FormField>) -> Self {
         Self {
             form_fields,
-            ..Self::new(BodyType::FormData, String::new())
+            ..Self::new(body_type, String::new())
         }
     }
 
     fn from_postman(body: Option<&PostmanBody>) -> Self {
-        let Some(body) = body else {
+        let Some(body) = body.filter(|body| !body.disabled) else {
             return Self::new(BodyType::None, String::new());
         };
         match body.mode.as_deref() {
@@ -656,12 +963,12 @@ impl ImportedBody {
                 Self::new(raw_body_type(language, &text), text)
             }
             Some("graphql") => Self::graphql(body.graphql.as_ref()),
-            Some("formdata") => {
-                Self::form(body.formdata.iter().flatten().map(formdata_field).collect())
-            }
-            // Rustman sends a form without file fields as
-            // application/x-www-form-urlencoded, so this keeps the request as is.
+            Some("formdata") => Self::form(
+                BodyType::FormData,
+                body.formdata.iter().flatten().map(formdata_field).collect(),
+            ),
             Some("urlencoded") => Self::form(
+                BodyType::UrlEncoded,
                 body.urlencoded
                     .iter()
                     .flatten()
@@ -690,10 +997,29 @@ impl ImportedBody {
     }
 
     fn apply_to(self, req: &mut SavedRequest) {
+        req.force_multipart = self.body_type == BodyType::FormData;
         req.body_type = self.body_type;
         req.body = self.text;
         req.graphql_variables = self.graphql_variables;
         req.form_data_fields = self.form_fields;
+    }
+
+    fn matches(&self, req: &SavedRequest) -> bool {
+        let fields = self.form_fields.iter().zip(&req.form_data_fields);
+        self.body_type == req.body_type
+            && (self.body_type == BodyType::FormData) == req.force_multipart
+            && self.text == req.body
+            && self.graphql_variables == req.graphql_variables
+            && self.form_fields.len() == req.form_data_fields.len()
+            && fields.into_iter().all(|(a, b)| {
+                a.key == b.key
+                    && a.value == b.value
+                    && a.enabled == b.enabled
+                    && a.field_type == b.field_type
+                    && a.file_name == b.file_name
+                    && a.file_data == b.file_data
+                    && a.mime_type == b.mime_type
+            })
     }
 }
 
@@ -714,7 +1040,7 @@ fn raw_body_type(language: Option<&str>, text: &str) -> BodyType {
 
 /// A request's auth once Postman's inheritance is resolved, limited to the
 /// schemes Rustman can send.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Auth {
     None,
     Bearer {
@@ -736,6 +1062,15 @@ enum Auth {
 }
 
 impl Auth {
+    fn resolve(raw: Option<&Value>, inherited: &Self) -> Self {
+        match raw
+            .filter(|value| !value.is_null())
+            .and_then(|value| PostmanAuth::deserialize(value).ok())
+        {
+            Some(auth) if auth.kind != "inherit" => Self::from_postman(&auth).unwrap_or(Self::None),
+            _ => inherited.clone(),
+        }
+    }
     /// `auth` as Rustman sends it, or `None` for a scheme it can't send
     /// (oauth2, digest, awsv4, …).
     fn from_postman(auth: &PostmanAuth) -> Option<Self> {
@@ -847,34 +1182,81 @@ fn json_object(text: &str) -> Option<serde_json::Map<String, Value>> {
 
 /// The collection as a Postman v2.1 file.
 pub fn export(imported: &ImportedCollection, options: ExportOptions) -> String {
+    let postman_order = imported.collection.postman.is_some();
     let imported = options.apply(imported);
-    let col = json!({
-        "info": {
-            "_postman_id": imported.collection.id,
-            "name": imported.collection.name,
-            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-        },
-        "item": export_items(&imported.groups, &imported.requests),
-    });
+    let (mut document, mut info) = imported.collection.postman.as_deref().map_or_else(
+        || (Map::new(), Map::new()),
+        |metadata| (metadata.document.clone(), metadata.info.clone()),
+    );
+    info.entry("_postman_id")
+        .or_insert_with(|| json!(imported.collection.id));
+    info.insert("name".to_owned(), json!(imported.collection.name));
+    info.insert(
+        "schema".to_owned(),
+        json!("https://schema.getpostman.com/json/collection/v2.1.0/collection.json"),
+    );
+    let inherited = Auth::resolve(document.get("auth"), &Auth::None);
+    normalize_auth(&mut document);
+    document.insert("info".to_owned(), Value::Object(info));
+    document.insert(
+        "item".to_owned(),
+        Value::Array(export_items(
+            &imported.groups,
+            &imported.requests,
+            &inherited,
+            postman_order,
+        )),
+    );
 
-    serde_json::to_string_pretty(&col).expect("a JSON value always serializes")
+    serde_json::to_string_pretty(&document).expect("a JSON value always serializes")
 }
 
-/// One parent's children as a Postman `item` list: folders first, then
-/// requests, in the order the sidebar shows them.
-fn export_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value> {
-    groups
+/// An imported Postman tree has one ordering sequence across both kinds of
+/// child. A native tree keeps the folders-first order of the existing export.
+fn export_items(
+    groups: &[ImportedGroup],
+    requests: &[SavedRequest],
+    inherited: &Auth,
+    postman_order: bool,
+) -> Vec<Value> {
+    let mut items: Vec<_> = groups
         .iter()
-        .map(export_group)
-        .chain(requests.iter().map(export_request))
-        .collect()
+        .map(|group| {
+            (
+                group.sort_order,
+                export_group(group, inherited, postman_order),
+            )
+        })
+        .chain(
+            requests
+                .iter()
+                .map(|req| (req.sort_order, export_request(req, inherited))),
+        )
+        .collect();
+    if postman_order {
+        items.sort_by_key(|(order, _)| *order);
+    }
+    items.into_iter().map(|(_, item)| item).collect()
 }
 
-fn export_group(group: &ImportedGroup) -> Value {
-    json!({ "name": group.name, "item": export_items(&group.groups, &group.requests) })
+fn export_group(group: &ImportedGroup, parent_auth: &Auth, postman_order: bool) -> Value {
+    let mut item = group.postman.as_deref().cloned().unwrap_or_default();
+    let inherited = Auth::resolve(item.get("auth"), parent_auth);
+    normalize_auth(&mut item);
+    item.insert("name".to_owned(), json!(group.name));
+    item.insert(
+        "item".to_owned(),
+        Value::Array(export_items(
+            &group.groups,
+            &group.requests,
+            &inherited,
+            postman_order,
+        )),
+    );
+    Value::Object(item)
 }
 
-fn export_request(req: &SavedRequest) -> Value {
+fn export_headers(req: &SavedRequest) -> Vec<Value> {
     let mut headers: Vec<Value> = req
         .headers
         .iter()
@@ -886,16 +1268,95 @@ fn export_request(req: &SavedRequest) -> Value {
         headers.push(json!({ "key": "Cookie", "value": req.cookie_string, "disabled": false }));
     }
 
-    json!({
-        "name": req.name,
-        "request": {
-            "auth": export_auth(req),
-            "method": req.method.as_str(),
-            "header": headers,
-            "url": export_url(req),
-            "body": export_body(req),
+    headers
+}
+
+fn request_fields(req: &SavedRequest) -> Map<String, Value> {
+    Map::from_iter([
+        ("auth".to_owned(), export_auth(req)),
+        ("method".to_owned(), json!(req.method.as_str())),
+        ("header".to_owned(), Value::Array(export_headers(req))),
+        ("url".to_owned(), export_url(req)),
+        ("body".to_owned(), export_body(req)),
+    ])
+}
+
+fn export_request(req: &SavedRequest, inherited: &Auth) -> Value {
+    let mut request = request_fields(req);
+    let mut item = Map::new();
+    if let Some(metadata) = &req.postman {
+        item.clone_from(&metadata.item);
+        let current = Auth::resolve(request.get("auth"), &Auth::None);
+        let previous = Auth::resolve(metadata.request.get("auth"), inherited);
+        if current == previous && req.auth_type != AuthType::Cookie {
+            request.remove("auth");
         }
-    })
+        for (key, value) in &metadata.request {
+            if !request.contains_key(key) || original_matches(key, value, req) {
+                request.insert(key.clone(), value.clone());
+            }
+        }
+        normalize_auth(&mut request);
+    }
+    item.insert("name".to_owned(), json!(req.name));
+    item.insert("request".to_owned(), Value::Object(request));
+    Value::Object(item)
+}
+
+/// Reuse the original Postman spelling while the corresponding editable
+/// field still represents it. This also keeps source-only details such as
+/// path variables and multipart file arrays out of the live request.
+fn original_matches(key: &str, value: &Value, req: &SavedRequest) -> bool {
+    match key {
+        "method" => value.as_str().is_some_and(|name| {
+            name.parse::<HttpMethod>().unwrap_or(HttpMethod::Get) == req.method
+        }),
+        "body" => Option::<PostmanBody>::deserialize(value)
+            .is_ok_and(|body| ImportedBody::from_postman(body.as_ref()).matches(req)),
+        "url" => Option::<PostmanUrl>::deserialize(value).is_ok_and(|url| {
+            let (url, params) = url_and_params(url.as_ref());
+            let (raw, params) = reconcile_url_params(&url, &params);
+            let (current_raw, current_params) = reconcile_url_params(&req.url, &req.params);
+            raw == current_raw && same_rows(&params, &current_params)
+        }),
+        "header" => {
+            req.auth_type != AuthType::Cookie
+                && Option::<PostmanHeaders>::deserialize(value).is_ok_and(|headers| {
+                    let (rows, _) = headers
+                        .as_ref()
+                        .map_or_else(|| (Vec::new(), 0), PostmanHeaders::rows);
+                    same_rows(&rows, &req.headers)
+                })
+        }
+        _ => false,
+    }
+}
+
+fn same_rows(left: &[KeyValue], right: &[KeyValue]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| a.key == b.key && a.value == b.value && a.enabled == b.enabled)
+}
+
+/// v2.0 allowed auth settings as a map. v2.1 needs an attribute list.
+fn normalize_auth(fields: &mut Map<String, Value>) {
+    let Some(auth) = fields.get_mut("auth").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(kind) = auth.get("type").and_then(Value::as_str).map(str::to_owned) else {
+        return;
+    };
+    if let Some(settings @ Value::Object(_)) = auth.get_mut(&kind)
+        && let Value::Object(map) = settings.take()
+    {
+        *settings = Value::Array(
+            map.into_iter()
+                .map(|(key, value)| json!({ "key": key, "value": value }))
+                .collect(),
+        );
+    }
 }
 
 /// `url.raw` holds only the enabled params, so the `query` list is where a
@@ -917,7 +1378,7 @@ fn export_body(req: &SavedRequest) -> Value {
     match req.body_type {
         BodyType::Json => raw_body(&req.body, "json"),
         BodyType::Text => raw_body(&req.body, "text"),
-        BodyType::FormData => export_form(&req.form_data_fields),
+        BodyType::FormData => export_form(&req.form_data_fields, req.force_multipart),
         BodyType::UrlEncoded => {
             let fields: Vec<_> = req
                 .form_data_fields
@@ -925,7 +1386,7 @@ fn export_body(req: &SavedRequest) -> Value {
                 .filter(|f| f.field_type == FormFieldType::Text)
                 .cloned()
                 .collect();
-            export_form(&fields)
+            export_form(&fields, false)
         }
         BodyType::GraphQL => json!({
             "mode": "graphql",
@@ -949,8 +1410,8 @@ fn raw_body(text: &str, language: &str) -> Value {
 /// A form with no file field goes out as `urlencoded`, which is how Rustman
 /// sends it. Any file field, even a disabled one, makes it `formdata`, since
 /// `urlencoded` has no way to keep that field.
-fn export_form(fields: &[FormField]) -> Value {
-    if !fields.iter().any(|f| f.field_type == FormFieldType::File) {
+fn export_form(fields: &[FormField], force_multipart: bool) -> Value {
+    if !force_multipart && !fields.iter().any(|f| f.field_type == FormFieldType::File) {
         let rows: Vec<Value> = fields
             .iter()
             .map(|f| json!({ "key": f.key, "value": f.value, "disabled": !f.enabled }))
@@ -1486,7 +1947,7 @@ mod import_export_tests {
         );
         assert!(
             e.contains(
-                "request \"Bad headers\" is invalid: invalid type: integer `5`, expected a sequence"
+                "request \"Bad headers\" is invalid: an array of header rows or raw header text"
             ),
             "{e}"
         );
@@ -1818,7 +2279,7 @@ mod import_export_tests {
                 }}}
             ]
         }"#;
-        let (ic, warnings) = convert(serde_json::from_str(text).unwrap());
+        let (ic, warnings) = convert(serde_json::from_str(text).unwrap()).unwrap();
         assert_eq!(ic.all_requests().len(), 4);
         assert!(
             ic.all_requests()
@@ -1863,7 +2324,7 @@ mod import_export_tests {
     fn urlencoded_bodies_import_as_text_form_fields() {
         let ic = storefront();
         let refresh = request(&ic, "Refresh token");
-        assert_eq!(refresh.body_type, BodyType::FormData);
+        assert_eq!(refresh.body_type, BodyType::UrlEncoded);
         assert_eq!(
             form_rows(refresh),
             [
@@ -1899,7 +2360,7 @@ mod import_export_tests {
         assert_eq!(exported["item"][0]["request"]["body"]["mode"], "urlencoded");
 
         let got = round_trip(login.clone());
-        assert_eq!(got.body_type, BodyType::FormData);
+        assert_eq!(got.body_type, BodyType::UrlEncoded);
         assert_eq!(form_rows(&got), form_rows(&login));
     }
 

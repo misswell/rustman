@@ -284,6 +284,7 @@ mod tests {
             id: "env".into(),
             name: "env".into(),
             variables: [("token".to_owned(), "old".to_owned())].into(),
+            secret_keys: Default::default(),
             is_active: true,
         }];
         let (url, server) =
@@ -381,6 +382,7 @@ mod tests {
             parent_is_collection: false,
             name: id.into(),
             sort_order: 0,
+            postman: None,
         };
         state.groups = vec![group("a", "b"), group("b", "a")];
         let placement = Placement {

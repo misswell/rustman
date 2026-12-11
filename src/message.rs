@@ -631,6 +631,7 @@ pub enum ImportMsg {
     ExportCollectionJson(String),
     ExportAllCollections,
     CollectionsImported(crate::services::import::ImportOutcome),
+    ClosePostmanReport,
     /// Start card: fill in the sample request and send it.
     SampleRequested,
     /// The answer to an imported collection whose ids are taken.

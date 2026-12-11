@@ -9,6 +9,7 @@ use rustman_core::store::Change;
 
 use crate::app::AppState;
 use crate::domain::collection::{Collection, SavedRequest};
+use crate::domain::environment::AppEnvironment;
 use crate::domain::group::{Group, ImportedCollection};
 
 /// The saved request a tab links to, if it still exists.
@@ -77,6 +78,15 @@ pub fn collection_from_state(state: &AppState, col: &Collection) -> ImportedColl
 /// and group/collection links matching the tree. Re-applying the same
 /// collection replaces its old subtree (idempotent).
 pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
+    insert_collection_with_environments(state, imported, Vec::new());
+}
+
+/// Import variable defaults in the same write as the first accepted tree.
+pub(super) fn insert_collection_with_environments(
+    state: &mut AppState,
+    imported: ImportedCollection,
+    environments: Vec<AppEnvironment>,
+) {
     let col = imported.collection.clone();
     let requests: Vec<SavedRequest> = imported.all_requests().into_iter().cloned().collect();
     let groups: Vec<Group> = imported.all_groups().into_iter().map(Group::from).collect();
@@ -85,7 +95,10 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     let moved = moved_in(&state.groups, &old_group_ids, &groups);
 
     // One transaction: an import that fails halfway leaves the old tree.
-    let mut changes = Vec::with_capacity(2 + old_group_ids.len() + moved.len() + groups.len() + requests.len());
+    let mut changes = Vec::with_capacity(
+        environments.len() + 2 + old_group_ids.len() + moved.len() + groups.len() + requests.len(),
+    );
+    changes.extend(environments.iter().cloned().map(Change::PutEnvironment));
     changes.push(Change::PutCollection(col.clone()));
     changes.push(Change::DeleteRequestsIn { collection_id: col.id.clone() });
     changes.extend(old_group_ids.iter().chain(&moved).map(|id| Change::DeleteGroup { id: id.clone() }));
@@ -93,10 +106,12 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     changes.extend(requests.iter().map(|r| Change::PutRequest(Box::new(r.clone()))));
     state.write(changes);
 
+    state.environments.extend(environments);
     if exists {
         if let Some(existing) = state.collections.iter_mut().find(|c| c.id == col.id) {
             existing.name = col.name.clone();
             existing.source.clone_from(&col.source);
+            existing.postman.clone_from(&col.postman);
         }
     } else {
         state.collections.push(col.clone());
@@ -468,6 +483,7 @@ mod drop_tests {
             name: id.to_owned(),
             created_at: 0,
             source: None,
+            postman: None,
         }
     }
 
@@ -478,6 +494,7 @@ mod drop_tests {
             parent_is_collection,
             name: id.to_owned(),
             sort_order: order,
+            postman: None,
         }
     }
 

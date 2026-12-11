@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
+use rustman_core::domain::collection::{Collection, SavedRequest};
+use rustman_core::domain::group::{Group, ImportedCollection, ImportedGroup};
 use rustman_core::domain::request::KeyValue;
 use rustman_core::secrets::{is_secret_value, strip_secrets};
 
@@ -25,6 +25,38 @@ pub fn keep_local_secrets(incoming: &mut ImportedCollection, local: &[SavedReque
         if let Some(mine) = local.get(theirs.id.as_str()) {
             merge(theirs, mine);
         }
+    });
+}
+
+/// Restores private Postman metadata by stable id when applying a Git tree.
+/// Remote-only rows start without metadata, even if the Git file has some.
+pub fn keep_local_postman_metadata<'a>(
+    incoming: &mut ImportedCollection,
+    local_collection: Option<&Collection>,
+    local_groups: &[Group],
+    local_requests: impl IntoIterator<Item = &'a SavedRequest>,
+) {
+    let groups: HashMap<&str, &Group> = local_groups.iter().map(|g| (g.id.as_str(), g)).collect();
+    let requests: HashMap<&str, &SavedRequest> = local_requests
+        .into_iter()
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+
+    fn restore_groups(groups: &mut [ImportedGroup], local: &HashMap<&str, &Group>) {
+        for group in groups {
+            group.postman = local.get(group.id.as_str()).and_then(|g| g.postman.clone());
+            restore_groups(&mut group.groups, local);
+        }
+    }
+
+    incoming.collection.postman = local_collection
+        .filter(|c| c.id == incoming.collection.id)
+        .and_then(|c| c.postman.clone());
+    restore_groups(&mut incoming.groups, &groups);
+    for_each_request(incoming, |request| {
+        request.postman = requests
+            .get(request.id.as_str())
+            .and_then(|r| r.postman.clone());
     });
 }
 

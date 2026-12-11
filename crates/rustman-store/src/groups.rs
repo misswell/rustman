@@ -4,15 +4,24 @@ use rusqlite::{Connection, params};
 use rustman_core::domain::group::Group;
 
 use crate::error::{DbError, atomically};
+use crate::rows::decode;
+use crate::schema;
 
 pub(crate) fn all(conn: &Connection) -> Result<Vec<Group>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, parent_id, parent_is_collection, name, sort_order \
-         FROM groups ORDER BY sort_order ASC, rowid ASC",
-    )?;
+    let columns = if schema::has_column(conn, "groups", "postman")? {
+        "id, parent_id, parent_is_collection, name, sort_order, postman"
+    } else {
+        "id, parent_id, parent_is_collection, name, sort_order, NULL"
+    };
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {columns} FROM groups ORDER BY sort_order ASC, rowid ASC"
+    ))?;
     let rows = stmt.query_map([], |r| {
+        let id: String = r.get(0)?;
+        let postman: Option<String> = r.get(5)?;
         Ok(Group {
-            id: r.get(0)?,
+            postman: postman.and_then(|json| decode(&json, "Postman metadata of group", &id)),
+            id,
             parent_id: r.get(1)?,
             parent_is_collection: r.get(2)?,
             name: r.get(3)?,
@@ -23,15 +32,21 @@ pub(crate) fn all(conn: &Connection) -> Result<Vec<Group>, DbError> {
 }
 
 pub(crate) fn insert(conn: &Connection, g: &Group) -> Result<(), DbError> {
+    let postman = g
+        .postman
+        .as_deref()
+        .map(serde_json::to_string)
+        .transpose()?;
     conn.execute(
-        "INSERT INTO groups (id, parent_id, parent_is_collection, name, sort_order) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO groups (id, parent_id, parent_is_collection, name, sort_order, postman) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             g.id,
             g.parent_id,
             g.parent_is_collection,
             g.name,
-            g.sort_order
+            g.sort_order,
+            postman,
         ],
     )?;
     Ok(())

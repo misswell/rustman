@@ -508,6 +508,7 @@ mod tests {
             id: id.to_owned(),
             name: name.to_owned(),
             variables: std::collections::HashMap::new(),
+            secret_keys: Default::default(),
             is_active: false,
         }
     }

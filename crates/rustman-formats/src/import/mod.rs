@@ -4,6 +4,7 @@
 pub mod httpie;
 pub mod httpie_export;
 pub mod postman;
+mod postman_environment;
 mod registry;
 pub mod swagger;
 mod yaml;
@@ -28,8 +29,49 @@ pub struct ImportOutcome {
     /// New and inactive, e.g. a Postman collection's own variables.
     pub environments: Vec<AppEnvironment>,
     pub warnings: Vec<String>,
+    pub postman_report: Option<PostmanReport>,
     /// The OpenAPI `operationId` each request was made from, by request id.
     pub operation_ids: BTreeMap<String, String>,
+}
+
+/// Counts from a Postman document, safe to expose in import summaries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PostmanReport {
+    pub requests: usize,
+    pub folders: usize,
+    pub variables: usize,
+    pub scripts_preserved: usize,
+    pub examples_preserved: usize,
+    pub files_to_attach: usize,
+    pub compatibility: PostmanCompatibility,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostmanCompatibility {
+    #[default]
+    Complete,
+    Partial,
+    Unsupported,
+}
+
+impl PostmanReport {
+    pub fn summary(&self) -> String {
+        let status = match self.compatibility {
+            PostmanCompatibility::Complete => "Compatible",
+            PostmanCompatibility::Partial => "Partially compatible",
+            PostmanCompatibility::Unsupported => "Unsupported for execution",
+        };
+        format!(
+            "{status} · {} requests · {} folders · {} variables · {} scripts and {} examples preserved · {} files to attach",
+            self.requests,
+            self.folders,
+            self.variables,
+            self.scripts_preserved,
+            self.examples_preserved,
+            self.files_to_attach,
+        )
+    }
 }
 
 impl ImportOutcome {

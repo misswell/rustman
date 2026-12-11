@@ -96,7 +96,13 @@ fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, ServiceError> {
 }
 
 fn snapshot(service: &Service) -> Result<Value, ServiceError> {
-    let snapshot = service.snapshot();
+    let mut snapshot = service.snapshot();
+    for collection in &mut snapshot.workspace.collections {
+        collection.postman = None;
+    }
+    for group in &mut snapshot.workspace.groups {
+        group.postman = None;
+    }
     let requests: Vec<_> = snapshot
         .workspace
         .requests
@@ -141,7 +147,11 @@ fn list_collections(service: &Service, params: Value) -> Result<Value, ServiceEr
     #[derive(Deserialize)]
     struct Any {}
     let _: Any = from_params(params)?;
-    to_value(&json!({"collections": service.list_collections()}))
+    let mut collections = service.list_collections();
+    for collection in &mut collections {
+        collection.postman = None;
+    }
+    to_value(&json!({"collections": collections}))
 }
 
 fn get_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -152,6 +162,7 @@ fn get_collection(service: &Service, params: Value) -> Result<Value, ServiceErro
         return to_value(&tree);
     }
     let mut tree = tree;
+    rustman_core::secrets::strip_postman_metadata(&mut tree);
     for request in tree.all_requests_mut() {
         *request = crate::redact::request_for_output(request, false);
     }
@@ -192,7 +203,11 @@ async fn delete_collection(service: &Service, params: Value) -> Result<Value, Se
 
 fn list_groups(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: ListParams = from_params(params)?;
-    to_value(&json!({"groups": service.list_groups(params.collection_id.as_deref())}))
+    let mut groups = service.list_groups(params.collection_id.as_deref());
+    for group in &mut groups {
+        group.postman = None;
+    }
+    to_value(&json!({"groups": groups}))
 }
 
 #[derive(Debug, Deserialize)]
@@ -222,7 +237,9 @@ async fn update_group(service: &Service, params: Value) -> Result<Value, Service
     service
         .rename_group(&params.id, &params.name, Origin::Mcp)
         .await?;
-    to_value(&service.get_group(&params.id)?)
+    let mut group = service.get_group(&params.id)?;
+    group.postman = None;
+    to_value(&group)
 }
 
 async fn delete_group(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1488,6 +1505,55 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn imported_postman_metadata_is_private_in_rpc_output() {
+        let service = Service::in_memory(crate::ServiceSettings {
+            permission: crate::PermissionMode::FullAccess,
+            ..crate::ServiceSettings::default()
+        })
+        .unwrap();
+        let mut imported = rustman_testkit::sample_collection();
+        imported.collection.postman =
+            serde_json::from_value(json!({"info": {"x-private": "private-collection"}})).unwrap();
+        let folder = &mut imported.groups[0].groups[0];
+        folder.postman = serde_json::from_value(json!({"x-private": "private-folder"})).unwrap();
+        let old_group_id = folder.id.clone();
+        folder.requests[0].postman =
+            serde_json::from_value(json!({"item": {"x-private": "private-request"}})).unwrap();
+        let id = imported.collection.id.clone();
+        service
+            .import_outcome(vec![imported].into(), None, Origin::Mcp)
+            .await
+            .unwrap();
+        let groups = service.list_groups(Some(&id));
+        let group = groups.iter().find(|group| group.postman.is_some()).unwrap();
+        assert_ne!(group.id, old_group_id);
+
+        for (method, params) in [
+            ("workspace.snapshot", json!({})),
+            ("collections.list", json!({})),
+            ("collections.get", json!({"id": id})),
+            ("collections.update", json!({"id": id, "name": "Renamed"})),
+            ("groups.list", json!({"collection_id": id})),
+            ("groups.update", json!({"id": group.id, "name": "Renamed"})),
+        ] {
+            let result = dispatch(&service, method, params).await.unwrap();
+            assert!(!result.to_string().contains("x-private"), "{method}");
+        }
+
+        let result = dispatch(
+            &service,
+            "collections.get",
+            json!({"id": id, "include_secrets": true}),
+        )
+        .await
+        .unwrap()
+        .to_string();
+        for private in ["private-collection", "private-folder", "private-request"] {
+            assert!(result.contains(private));
+        }
+    }
+
+    #[tokio::test]
     async fn clear_history_needs_only_confirmation() {
         let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
         let result = dispatch(&service, "history.clear", json!({"confirm": true}))
@@ -1541,6 +1607,7 @@ mod tests {
             parent_is_collection: false,
             name: id.to_owned(),
             sort_order: 0,
+            postman: None,
         };
         let workspace = Workspace {
             groups: vec![group("a", "b"), group("b", "a")],

@@ -4,7 +4,7 @@
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, GetPromptRequestParams, ReadResourceRequestParams};
 use rustman_mcp::{Backend, RustmanServer};
-use rustman_service::{Service, ServiceSettings};
+use rustman_service::{PermissionMode, Service, ServiceSettings};
 use serde_json::json;
 
 const TOOL_NAMES: &[&str] = &[
@@ -68,7 +68,16 @@ async fn connect() -> (
     rmcp::service::RunningService<rmcp::RoleClient, ()>,
     tokio::task::JoinHandle<()>,
 ) {
-    let service = Service::in_memory(ServiceSettings::default()).expect("in-memory service");
+    connect_with(ServiceSettings::default()).await
+}
+
+async fn connect_with(
+    settings: ServiceSettings,
+) -> (
+    rmcp::service::RunningService<rmcp::RoleClient, ()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let service = Service::in_memory(settings).expect("in-memory service");
     let server = RustmanServer::new(Backend::Local(service));
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
     let task = tokio::spawn(async move {
@@ -198,6 +207,109 @@ async fn crud_and_environment_tools_reach_the_service() {
         .await
         .expect("delete_collection");
     assert_eq!(deleted.is_error, Some(false));
+
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn typed_postman_environment_secrets_are_masked_in_mcp_outputs() {
+    let (client, task) = connect_with(ServiceSettings {
+        permission: PermissionMode::FullAccess,
+        ..ServiceSettings::default()
+    })
+    .await;
+    let secret = concat!("example-pin-", "4816");
+    let document = json!({
+        "name": "Imported",
+        "_postman_variable_scope": "environment",
+        "values": [
+            {"key": "pin", "value": secret, "type": "secret", "enabled": true},
+            {"key": "host", "value": "example.test", "type": "default"},
+        ],
+    });
+    let call = async |tool: &'static str, arguments: serde_json::Value| {
+        let result = client
+            .call_tool(
+                CallToolRequestParams::new(tool)
+                    .with_arguments(arguments.as_object().expect("tool arguments").clone()),
+            )
+            .await
+            .expect("MCP call");
+        assert_ne!(result.is_error, Some(true), "{tool}: {result:?}");
+        result.structured_content.expect("structured result")
+    };
+
+    let imported = call(
+        "import_postman_collection",
+        json!({"json": document.to_string()}),
+    )
+    .await;
+    assert_eq!(imported["environments"], 1);
+    assert!(!imported.to_string().contains(secret));
+
+    let listed = call("list_environments", json!({})).await;
+    let env = &listed["environments"][0];
+    let id = env["id"].as_str().expect("imported environment id");
+    assert_eq!(env["variables"]["pin"], "***");
+    assert_eq!(env["variables"]["host"], "example.test");
+    for tool in ["get_environment", "get_environment_variables"] {
+        let shown = call(tool, json!({"id": id})).await;
+        assert_eq!(shown["variables"]["pin"], "***");
+        assert!(!shown.to_string().contains(secret));
+    }
+    let resource = client
+        .read_resource(ReadResourceRequestParams::new("rustman://environments"))
+        .await
+        .expect("environment resource");
+    let resource = serde_json::to_string(&resource).unwrap();
+    assert!(!resource.contains(secret));
+    assert!(resource.contains("example.test"));
+
+    let other = call("create_environment", json!({"name": "Empty"})).await;
+    let diff = call(
+        "compare_environments",
+        json!({"left": id, "right": other["id"]}),
+    )
+    .await;
+    assert_eq!(
+        diff["only_left"],
+        json!([{"key": "host", "value": "example.test"}, {"key": "pin", "value": "***"}])
+    );
+    let revealed = call(
+        "get_environment",
+        json!({"id": id, "include_secrets": true}),
+    )
+    .await;
+    assert_eq!(revealed["variables"]["pin"], secret);
+    let collection = call("create_collection", json!({"name": "Test requests"})).await;
+    let request = call(
+        "create_request",
+        json!({
+            "collection_id": collection["id"],
+            "name": "Use environment",
+            "method": "GET",
+            "url": "https://{{host}}/verify",
+            "headers": [{"key": "X-Pin", "value": "{{pin}}"}],
+        }),
+    )
+    .await;
+    let exported = call(
+        "export_curl",
+        json!({"id": request["id"], "environment_id": id}),
+    )
+    .await;
+    let command = exported["command"].as_str().expect("cURL command");
+    assert!(command.contains("example.test"));
+    assert!(command.contains("X-Pin: ***"));
+    assert!(!command.contains(secret));
+
+    let edited = call(
+        "set_environment_variable",
+        json!({"environment_id": id, "name": "pin", "value": "new-private-pin"}),
+    )
+    .await;
+    assert_eq!(edited["variables"]["pin"], "***");
 
     client.cancel().await.expect("cancel");
     task.await.expect("server task");

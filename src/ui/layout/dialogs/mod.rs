@@ -176,7 +176,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         crate::ui::settings::setting_row(
             t,
             t.tr("Include secrets", "包含敏感信息"),
-            t.tr("Passwords, tokens, API keys, cookies and credential headers are left out unless this is on. {{variables}} are always kept.", "开启后才会包含密码、令牌、API 密钥、Cookie 和凭据请求头。{{variables}} 始终保留。"),
+            t.tr("Also exports credentials and original Postman metadata, which may contain secrets in scripts and examples.", "同时导出凭据和原始 Postman 元数据。脚本和响应示例可能含有敏感信息。"),
             crate::ui::settings::switch(
                 t,
                 state.sidebar.export_include_secrets,
@@ -193,6 +193,22 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         dismiss: Message::Import(ImportMsg::CloseExportDialog),
     }
     .view(t)
+}
+
+pub(super) fn postman_import_report<'a>(
+    t: &'a Tokens,
+    (summary, warnings): &'a (String, Vec<String>),
+) -> Element<'a, Message> {
+    let dismiss = Message::Import(ImportMsg::ClosePostmanReport);
+    let warnings = column(warnings.iter().map(|warning| paragraph(t, warning.as_str()))).spacing(SPACE_MD);
+    Dialog {
+        width: WIDE,
+        title: title(t, t.tr("Postman import report", "Postman 导入报告")),
+        subtitle: Some(paragraph(t, summary.as_str())),
+        body: container(iced::widget::scrollable(warnings).height(Length::Shrink)).max_height(240).into(),
+        footer: vec![cancel(t, t.tr("Close", "关闭"), dismiss.clone())],
+        dismiss,
+    }.view(t)
 }
 
 /// One choice in a dialog: an icon tile, a title and a line of detail.

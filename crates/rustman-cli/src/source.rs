@@ -1,10 +1,11 @@
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::ImportedCollection;
 use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
-use rustman_formats::import::{ImportOutcome, import_collection};
+use rustman_formats::import::{FormatRegistry, ImportOutcome};
 use rustman_store::{SqliteStore, open_app_data};
 use serde::Deserialize;
 
@@ -15,7 +16,7 @@ pub(crate) struct Loaded {
     pub(crate) collections: Vec<ImportedCollection>,
     /// The app's global scripts, for a collection saved in the app.
     pub(crate) global: Scripts,
-    /// The `--env` environment, or an empty one, with the `--var`s set and
+    /// The selected environment, or an empty one, with the `--var`s set and
     /// a file's own variables, like a Postman collection's, under both. It
     /// lives for the whole run, so what one request's scripts set, the next
     /// one reads.
@@ -38,17 +39,26 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         ),
         _ => (imported(file)?, Scripts::default()),
     };
-    let mut env = match (&options.env, workspace) {
-        (Some(name), Some(ws)) => saved_env(ws, name)?,
+    let mut env = match (&options.env, &options.env_file, workspace) {
+        (Some(name), _, Some(ws)) => saved_env(ws, name)?,
+        (_, Some(file), _) => imported_environment(file)?,
         _ => AppEnvironment {
             id: "rustman-cli".to_owned(),
             name: "rustman-cli".to_owned(),
             variables: Default::default(),
+            secret_keys: Default::default(),
             is_active: true,
         },
     };
-    for (key, value) in outcome.environments.into_iter().flat_map(|e| e.variables) {
-        env.variables.entry(key).or_insert(value);
+    for defaults in outcome.environments {
+        for (key, value) in defaults.variables {
+            if let Entry::Vacant(entry) = env.variables.entry(key) {
+                if defaults.secret_keys.contains(entry.key()) {
+                    env.secret_keys.insert(entry.key().clone());
+                }
+                entry.insert(value);
+            }
+        }
     }
     env.variables.extend(options.vars.iter().cloned());
     Ok(Loaded {
@@ -140,11 +150,44 @@ fn unique<'a, T>(
 }
 
 fn imported(file: &Path) -> Result<ImportOutcome, String> {
+    let (format, outcome) = import_file(file)?;
+    if format == "Postman environment" {
+        return Err(format!(
+            "{} is a Postman environment, not a collection; use --env-file",
+            file.display()
+        ));
+    }
+    Ok(outcome)
+}
+
+fn imported_environment(file: &Path) -> Result<AppEnvironment, String> {
+    let (format, mut outcome) = import_file(file)?;
+    if format != "Postman environment"
+        || outcome.environments.len() != 1
+        || !outcome.collections.is_empty()
+    {
+        return Err(format!(
+            "{} is not a standalone Postman environment",
+            file.display()
+        ));
+    }
+    outcome
+        .environments
+        .pop()
+        .ok_or_else(|| format!("{} contains no environment", file.display()))
+}
+
+fn import_file(file: &Path) -> Result<(&'static str, ImportOutcome), String> {
     let text = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let outcome = import_collection(&text)?;
+    let (format, outcome) = FormatRegistry::standard()
+        .import_with_format(&text)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Some(report) = &outcome.postman_report {
+        eprintln!("rustman-cli: {}: {}", file.display(), report.summary());
+    }
     for warning in &outcome.warnings {
         eprintln!("rustman-cli: {}: {warning}", file.display());
     }
-    Ok(outcome)
+    Ok((format, outcome))
 }

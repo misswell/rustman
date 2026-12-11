@@ -4,14 +4,36 @@ use rusqlite::{Connection, params};
 use rustman_core::domain::environment::AppEnvironment;
 
 use crate::error::{DbError, atomically};
+use crate::schema;
 
 pub(crate) fn all(conn: &Connection) -> Result<Vec<AppEnvironment>, DbError> {
-    let mut stmt =
-        conn.prepare("SELECT id, name, variables, is_active FROM environments ORDER BY name ASC")?;
+    // The writer may still be running an older build, before this migration.
+    let secret_column = if schema::has_column(conn, "environments", "secret_keys")? {
+        "secret_keys"
+    } else {
+        "NULL"
+    };
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT id, name, variables, is_active, {secret_column} FROM environments ORDER BY name ASC"
+    ))?;
     let rows = stmt.query_map([], |r| {
         let id: String = r.get(0)?;
+        let variables = variables(r.get_ref(2)?.as_str()?, &id);
+        let secret_keys = match r.get_ref(4)? {
+            rusqlite::types::ValueRef::Null => Default::default(),
+            stored => stored
+                .as_str()
+                .ok()
+                .and_then(|json| serde_json::from_str(json).ok())
+                .unwrap_or_else(|| {
+                    // Unreadable flags must never make stored secrets visible.
+                    crate::rows::skipped(format_args!("secret flags of environment {id}"));
+                    variables.keys().cloned().collect()
+                }),
+        };
         Ok(AppEnvironment {
-            variables: variables(r.get_ref(2)?.as_str()?, &id),
+            variables,
+            secret_keys,
             id,
             name: r.get(1)?,
             is_active: r.get(3)?,
@@ -36,21 +58,26 @@ fn variables(json: &str, env_id: &str) -> HashMap<String, String> {
 /// what is still there to be repaired.
 pub(crate) fn save(conn: &Connection, env: &AppEnvironment) -> Result<(), DbError> {
     let variables = serde_json::to_string(&env.variables)?;
+    let secret_keys = (!env.secret_keys.is_empty())
+        .then(|| serde_json::to_string(&env.secret_keys))
+        .transpose()?;
     atomically(conn, || {
         if env.is_active {
             conn.execute("UPDATE environments SET is_active=0", [])?;
         }
         conn.execute(
-            "INSERT INTO environments (id, name, variables, is_active) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO environments (id, name, variables, is_active, secret_keys)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET
                  name = excluded.name,
                  is_active = excluded.is_active,
+                 secret_keys = excluded.secret_keys,
                  variables = CASE
                      WHEN excluded.variables = '{}' AND NOT json_valid(environments.variables)
                      THEN environments.variables
                      ELSE excluded.variables
                  END",
-            params![env.id, env.name, variables, env.is_active],
+            params![env.id, env.name, variables, env.is_active, secret_keys],
         )?;
         Ok(())
     })

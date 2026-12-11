@@ -132,6 +132,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
+            secret_keys: Default::default(),
             is_active: true,
         }
     }

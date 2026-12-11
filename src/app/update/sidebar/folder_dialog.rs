@@ -103,6 +103,7 @@ mod tests {
             name: id.into(),
             created_at: 0,
             source: None,
+            postman: None,
         });
     }
 

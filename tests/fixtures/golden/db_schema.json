@@ -27,6 +27,13 @@
       "not_null": false,
       "default": null,
       "primary_key": false
+    },
+    {
+      "name": "postman",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": false
     }
   ],
   "environments": [
@@ -93,6 +100,13 @@
       "type": "INTEGER",
       "not_null": true,
       "default": "0",
+      "primary_key": false
+    },
+    {
+      "name": "postman",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
       "primary_key": false
     }
   ],

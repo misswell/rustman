@@ -3,54 +3,115 @@
 //! collections only ever come in as a copy, so nothing here is overwritten
 //! unasked.
 
+use rustman_core::store::Change;
+
 use crate::app::AppState;
-use crate::app::tree::{insert_collection, root_collection_of};
+use crate::app::tree::{insert_collection_with_environments, root_collection_of};
+use crate::domain::environment::AppEnvironment;
 use crate::domain::group::{ImportedCollection, ImportedGroup};
 use crate::message::ClashChoice;
+use crate::services::import::{ImportOutcome, PostmanCompatibility};
 use crate::state::sidebar::{Clash, ImportClash};
 
-/// Adds `collections` in order until one clashes; that one waits for an
+pub(super) fn add(state: &mut AppState, mut outcome: ImportOutcome) {
+    if outcome.collections.is_empty() {
+        let environments = take_environments(state, &mut outcome);
+        let added = environments.len();
+        if added != 0 {
+            state.write(
+                environments.iter().cloned().map(Change::PutEnvironment).collect(),
+            );
+            state.environments.extend(environments);
+        }
+        super::report_import(state, outcome, 0, added);
+    } else {
+        add_collections(state, outcome, 0, 0);
+    }
+}
+
+/// Adds collections in order until one clashes; that one waits for an
 /// answer with the rest queued behind it. Once all are in, the status line
 /// sums up the batch.
-pub(super) fn add(state: &mut AppState, collections: Vec<ImportedCollection>, mut imported: usize, warnings: Vec<String>) {
-    let mut rest = collections.into_iter();
+fn add_collections(
+    state: &mut AppState,
+    mut outcome: ImportOutcome,
+    mut imported: usize,
+    mut environments_added: usize,
+) {
+    let mut rest = std::mem::take(&mut outcome.collections).into_iter();
     while let Some(collection) = rest.next() {
         match clash(state, &collection) {
             None => {
                 imported += collection.all_requests().len();
-                insert_collection(state, collection);
+                environments_added += insert(state, collection, &mut outcome);
             }
             Some(clash) => {
+                outcome.collections = rest.collect();
                 state.sidebar.import_clash = Some(ImportClash {
                     collection,
                     clash,
-                    queued: rest.collect(),
+                    remaining: outcome,
                     imported,
-                    warnings,
+                    environments_added,
                 });
                 return;
             }
         }
     }
-    state.status_message = Some(super::import_summary(imported, &warnings));
+    super::report_import(state, outcome, imported, environments_added);
 }
 
 pub(super) fn resolve(state: &mut AppState, choice: ClashChoice) {
-    let Some(pending) = state.sidebar.import_clash.take() else { return };
-    let requests = pending.collection.all_requests().len();
-    let added = match (choice, &pending.clash) {
-        (ClashChoice::Replace, Clash::Replaces { .. }) => {
-            insert_collection(state, pending.collection);
-            requests
-        }
-        (ClashChoice::Copy, _) => {
-            let copy = as_copy(state, pending.collection);
-            insert_collection(state, copy);
-            requests
-        }
-        _ => 0,
+    let Some(mut pending) = state.sidebar.import_clash.take() else {
+        return;
     };
-    add(state, pending.queued, pending.imported + added, pending.warnings);
+    let accepted = match (choice, &pending.clash) {
+        (ClashChoice::Replace, Clash::Replaces { .. }) => Some(pending.collection),
+        (ClashChoice::Copy, _) => Some(as_copy(state, pending.collection)),
+        _ => None,
+    };
+    if let Some(collection) = accepted {
+        pending.imported += collection.all_requests().len();
+        pending.environments_added += insert(state, collection, &mut pending.remaining);
+    }
+    add_collections(
+        state,
+        pending.remaining,
+        pending.imported,
+        pending.environments_added,
+    );
+}
+
+fn insert(state: &mut AppState, collection: ImportedCollection, outcome: &mut ImportOutcome) -> usize {
+    let environments = take_environments(state, outcome);
+    let added = environments.len();
+    insert_collection_with_environments(state, collection, environments);
+    added
+}
+
+fn take_environments(state: &AppState, outcome: &mut ImportOutcome) -> Vec<AppEnvironment> {
+    let mut added = Vec::new();
+    for mut environment in std::mem::take(&mut outcome.environments) {
+        let existing = || state.environments.iter().chain(&added);
+        if existing().any(|e| e.name == environment.name) {
+            if let Some(report) = &mut outcome.postman_report {
+                if report.compatibility == PostmanCompatibility::Complete {
+                    report.compatibility = PostmanCompatibility::Partial;
+                }
+                outcome.warnings.push(format!(
+                    "An environment named {:?} already exists. The existing environment was kept",
+                    environment.name,
+                ));
+            }
+            continue;
+        }
+        while existing().any(|e| e.id == environment.id) {
+            environment.id = fresh();
+        }
+        environment.is_active = state.environments.is_empty() && added.is_empty();
+        added.push(environment);
+    }
+    added
 }
 
 fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {

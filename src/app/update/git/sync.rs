@@ -34,6 +34,7 @@ pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message
     let changed = changed_since(state, &base);
     let (mut collections, elsewhere) = split_claimed(state, &repo_id, loaded.collections);
     collections.retain(|c| !changed.contains(&c.collection.id));
+    restore_local_data(state, &mut collections);
     let incoming: HashSet<&str> = collections
         .iter()
         .map(|c| c.collection.id.as_str())
@@ -63,7 +64,7 @@ pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message
     let mut ids: Vec<String> = incoming.iter().map(|id| (*id).to_owned()).collect();
     ids.extend(kept);
     let before = open_requests(state);
-    apply(state, collections);
+    super::apply_sync(state, collections);
     super::apply_global_script(state, global_script);
     resync_tabs(state, &before);
     if let Some(repo) = state.git_repos.iter_mut().find(|r| r.id == repo_id) {
@@ -87,7 +88,7 @@ pub(super) fn repo_added(state: &mut AppState, payload: RepoAddPayload) -> Task<
         return Task::none();
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let (collections, elsewhere) = split_claimed(state, &id, loaded.collections);
+    let (mut collections, elsewhere) = split_claimed(state, &id, loaded.collections);
     let mut notes = unreadable_notes(&loaded.unreadable, &[]);
     notes.extend(elsewhere);
     let count = collections.len();
@@ -99,7 +100,8 @@ pub(super) fn repo_added(state: &mut AppState, payload: RepoAddPayload) -> Task<
         state.git.local_only.retain(|kept| !ids.contains(kept));
         repos::save_local_only(&state.data_dir, &state.git.local_only);
     }
-    apply(state, collections);
+    restore_local_data(state, &mut collections);
+    super::apply_sync(state, collections);
     super::apply_global_script(state, global_script);
     state.git_repos.push(GitRepo {
         id: id.clone(),
@@ -160,15 +162,27 @@ fn split_claimed(
     (mine, notes)
 }
 
-/// Writes `collections` into the workspace, keeping the secrets git
-/// doesn't carry.
-fn apply(state: &mut AppState, mut collections: Vec<ImportedCollection>) {
-    for incoming in &mut collections {
-        if let Some(local) = state.requests.get(&incoming.collection.id) {
-            vcs::keep_local_secrets(incoming, local);
-        }
+/// Match Postman metadata before any sync writes: a request or folder can
+/// move out of a collection that the checkout removes entirely.
+fn restore_local_data(state: &AppState, collections: &mut [ImportedCollection]) {
+    let requests_by_id: HashMap<_, _> = state
+        .requests
+        .values()
+        .flatten()
+        .map(|request| (request.id.as_str(), request))
+        .collect();
+    for incoming in collections {
+        let id = &incoming.collection.id;
+        let collection = state.collections.iter().find(|c| &c.id == id);
+        let requests = state.requests.get(id).map_or(&[][..], Vec::as_slice);
+        vcs::keep_local_secrets(incoming, requests);
+        let local_requests: Vec<_> = incoming
+            .all_requests()
+            .into_iter()
+            .filter_map(|request| requests_by_id.get(request.id.as_str()).copied())
+            .collect();
+        vcs::keep_local_postman_metadata(incoming, collection, &state.groups, local_requests);
     }
-    super::apply_sync(state, collections);
 }
 
 /// The saved request behind each linked tab, as JSON, to tell afterwards
@@ -296,5 +310,86 @@ pub(super) fn with_notes(label: String, notes: &[String]) -> String {
         label
     } else {
         format!("{label}. {}", notes.join(". "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustman_core::secrets::strip_postman_metadata;
+    use rustman_testkit::{sample_collection, second_collection};
+
+    use super::*;
+    use crate::app::tree::{collection_from_state, insert_collection};
+    use crate::domain::collection::PostmanRequestMetadata;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn checkout_preserves_metadata_on_moves_from_a_deleted_collection() {
+        let dir = TempDir::new("git-moved-postman-metadata");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let mut source = sample_collection();
+        let mut destination = second_collection();
+        let source_id = source.collection.id.clone();
+        let destination_id = destination.collection.id.clone();
+
+        let metadata = serde_json::Map::from_iter([(
+            "description".to_owned(),
+            serde_json::json!("Local Postman description"),
+        )]);
+        let request_metadata = Box::new(PostmanRequestMetadata {
+            item: metadata.clone(),
+            ..PostmanRequestMetadata::default()
+        });
+        source.requests[0].postman = Some(request_metadata.clone());
+        source.groups[0].postman = Some(Box::new(metadata.clone()));
+        source.groups[0].requests[0].postman = Some(request_metadata.clone());
+        insert_collection(&mut state, source.clone());
+        insert_collection(&mut state, destination.clone());
+        let base = state
+            .collections
+            .iter()
+            .map(|collection| collection_from_state(&state, collection))
+            .collect();
+
+        let mut root = source.requests.remove(0);
+        root.collection_id.clone_from(&destination_id);
+        let mut folder = source.groups.remove(0);
+        folder.parent_id.clone_from(&destination_id);
+        folder.groups.clear();
+        folder.requests[0].collection_id.clone_from(&destination_id);
+        let folder_id = folder.id.clone();
+        let request_ids = [root.id.clone(), folder.requests[0].id.clone()];
+        destination.requests.push(root);
+        destination.groups.push(folder);
+        strip_postman_metadata(&mut destination);
+
+        let _ = synced(
+            &mut state,
+            SyncPayload {
+                repo_id: repos::LOCAL_ID.to_owned(),
+                base,
+                loaded: vcs::LoadedCollections {
+                    collections: vec![destination],
+                    ..vcs::LoadedCollections::default()
+                },
+                label: "Checkout: done".to_owned(),
+                global_script: None,
+            },
+        );
+        assert!(state.store.as_ref().unwrap().failed_so_far().is_empty());
+        drop(state);
+
+        let reloaded = crate::app::boot::load(dir.path().to_path_buf());
+        assert!(reloaded.collections.iter().all(|c| c.id != source_id));
+        let folder = reloaded.groups.iter().find(|g| g.id == folder_id).unwrap();
+        assert_eq!(folder.parent_id, destination_id);
+        assert_eq!(folder.postman.as_deref(), Some(&metadata));
+        for id in request_ids {
+            let request = reloaded.requests[&destination_id]
+                .iter()
+                .find(|request| request.id == id)
+                .unwrap();
+            assert_eq!(request.postman.as_deref(), Some(request_metadata.as_ref()));
+        }
     }
 }

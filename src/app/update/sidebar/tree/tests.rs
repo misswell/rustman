@@ -19,6 +19,7 @@ fn app() -> (AppState, TempDir) {
             name: cid.into(),
             created_at: 0,
             source: None,
+            postman: None,
         };
         storage::create_collection(&state.db(), &collection).unwrap();
         state.collections.push(collection);
@@ -293,6 +294,7 @@ fn an_environment_title_uses_the_same_undo_history() {
         id: "env".into(),
         name: "dev".into(),
         variables: Default::default(),
+        secret_keys: Default::default(),
         is_active: false,
     });
     send(
@@ -579,6 +581,7 @@ fn bench_tree_view() {
             name: format!("Collection {c}"),
             created_at: 0,
             source: None,
+            postman: None,
         });
         state.sidebar.expanded.insert(cid.clone());
         for g in 0..5 {

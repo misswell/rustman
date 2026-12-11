@@ -14,6 +14,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 id: uuid::Uuid::new_v4().to_string(),
                 name: format!("Environment {}", state.environments.len() + 1),
                 variables: HashMap::new(),
+                secret_keys: Default::default(),
                 is_active: state.environments.is_empty(),
             };
             save(state, &env);
@@ -57,7 +58,7 @@ fn toggle_edit(state: &mut AppState, id: String) {
         .environments
         .iter()
         .find(|e| e.id == id)
-        .map(|e| variable_rows(e.variables.iter()))
+        .map(|e| variable_rows(e.variables.iter(), &e.secret_keys))
         .unwrap_or_default();
     state.sidebar.env_editing = Some(id);
     state.sidebar.env_edit_rows = rows;
@@ -132,22 +133,30 @@ fn remove_row(state: &mut AppState, env_id: &str, row: &str) {
     rekey(state, env_id, &[removed.key.trim()]);
 }
 
-/// Stores each of `keys` with the value of the first row holding it, or
-/// drops it when no row does. Blank keys are never stored.
+/// Stores the first row for each touched key, with its secret flag. The
+/// editor keeps the flag on the row while its key is blank or shadowed.
 fn rekey(state: &mut AppState, env_id: &str, keys: &[&str]) {
     let Some(env) = state.environments.iter_mut().find(|e| e.id == env_id) else {
         return;
     };
     for &key in keys.iter().filter(|k| !k.is_empty()) {
+        env.secret_keys.remove(key);
         match state
             .sidebar
             .env_edit_rows
             .iter()
             .find(|r| r.key.trim() == key)
         {
-            Some(row) => env.variables.insert(key.to_owned(), row.value.clone()),
-            None => env.variables.remove(key),
-        };
+            Some(row) => {
+                env.variables.insert(key.to_owned(), row.value.clone());
+                if row.is_secret {
+                    env.secret_keys.insert(key.to_owned());
+                }
+            }
+            None => {
+                env.variables.remove(key);
+            }
+        }
     }
     save_by_id(state, env_id);
 }
@@ -241,6 +250,34 @@ mod tests {
             write_value(&mut state, &id, r, value);
         }
         (state, dir, id)
+    }
+
+    #[test]
+    fn a_secret_flag_follows_its_row_through_value_edits_and_renames() {
+        let (mut state, _dir, id) = editing(&[("pin", "4816"), ("count", "2")]);
+        state.environments[0].secret_keys.insert("pin".into());
+        let pin = row(&state, 0);
+        write_value(&mut state, &id, pin.clone(), "6391");
+        assert!(state.environments[0].secret_keys.contains("pin"));
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), pin.clone(), String::new()),
+        );
+        assert!(!state.environments[0].variables.contains_key("pin"));
+        assert!(state.environments[0].secret_keys.is_empty());
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), pin.clone(), "entry".into()),
+        );
+        let env = &state.environments[0];
+        assert_eq!(env.variables["entry"], "6391");
+        assert_eq!(env.variables["count"], "2");
+        assert!(env.secret_keys.contains("entry"));
+
+        send(&mut state, SidebarMsg::EnvironmentVarRemoved(id, pin));
+        assert!(state.environments[0].secret_keys.is_empty());
     }
 
     #[test]

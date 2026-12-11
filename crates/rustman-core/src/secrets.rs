@@ -52,8 +52,10 @@ pub fn is_credential_name(name: &str) -> bool {
 /// string whichever auth is active, every cookie row's value, the value of
 /// each header or text form row [`is_credential_name`] flags, and the password in the
 /// URL's `user:password@`. Names, enabled flags and row order stay. Params
-/// are left alone, so a value typed into one stays.
+/// are left alone, so a value typed into one stays. Opaque Postman metadata
+/// is removed because its contents can contain secrets anywhere.
 pub fn strip_secrets(request: &mut SavedRequest) {
+    request.postman = None;
     let auth = [
         &mut request.bearer_token,
         &mut request.basic_pass,
@@ -142,18 +144,37 @@ pub fn strip_source_secrets(source: &mut CollectionSource) {
 }
 
 /// [`strip_secrets`] for every request in `collection`, folders included,
-/// and [`strip_source_secrets`] for its source.
+/// and [`strip_source_secrets`] for its source. Opaque Postman fields are
+/// removed at every level because their contents may include secrets.
 pub fn strip_collection_secrets(collection: &mut ImportedCollection) {
     if let Some(source) = &mut collection.collection.source {
         strip_source_secrets(source);
     }
-    collection.requests.iter_mut().for_each(strip_secrets);
-    collection.groups.iter_mut().for_each(strip_group_secrets);
+    strip_collection_fields(collection, strip_secrets);
 }
 
-fn strip_group_secrets(group: &mut ImportedGroup) {
-    group.requests.iter_mut().for_each(strip_secrets);
-    group.groups.iter_mut().for_each(strip_group_secrets);
+/// Drops opaque Postman fields at every level of a collection tree.
+pub fn strip_postman_metadata(collection: &mut ImportedCollection) {
+    strip_collection_fields(collection, |request| request.postman = None);
+}
+
+fn strip_collection_fields(
+    collection: &mut ImportedCollection,
+    strip_request: fn(&mut SavedRequest),
+) {
+    fn strip_group_fields(group: &mut ImportedGroup, strip_request: fn(&mut SavedRequest)) {
+        group.postman = None;
+        group.requests.iter_mut().for_each(strip_request);
+        for child in &mut group.groups {
+            strip_group_fields(child, strip_request);
+        }
+    }
+
+    collection.collection.postman = None;
+    collection.requests.iter_mut().for_each(strip_request);
+    for group in &mut collection.groups {
+        strip_group_fields(group, strip_request);
+    }
 }
 
 #[cfg(test)]

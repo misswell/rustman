@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use crate::consts::{BODY_PASTE_LIMIT, VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
 use crate::domain::{
-    collection::SavedRequest,
+    collection::{PostmanRequestMetadata, SavedRequest},
     request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue},
     response::HttpResponse,
 };
@@ -145,6 +145,7 @@ pub struct RequestTabState {
     /// `GraphQL` (the query lives in `body_editor`).
     pub graphql_variables_editor: CodeEditor,
     pub form_fields: Vec<FormField>,
+    pub force_multipart: bool,
     /// Expanded editors for big form values, by field id. A value too big for
     /// an inline cell gets a preview row; expanding opens one bounded page in
     /// the same code-editor UI as the response viewer, fully editable with
@@ -165,6 +166,7 @@ pub struct RequestTabState {
     pub jwt_algo: String,
     pub pre_request_editor: CodeEditor,
     pub test_editor: CodeEditor,
+    pub postman: Option<Box<PostmanRequestMetadata>>,
     pub active_request_tab: crate::message::RequestTab,
     pub active_response_tab: crate::message::ResponseTab,
     pub response: Option<HttpResponse>,
@@ -293,6 +295,7 @@ pub struct EditSnapshot {
     jwt_subject: String,
     jwt_algo: String,
     body_type: BodyType,
+    force_multipart: bool,
     form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
 }
@@ -484,6 +487,7 @@ impl RequestTabState {
                 graphql_variables: self.graphql_variables_editor.content(),
                 form: self.form_fields.clone(),
             },
+            force_multipart: self.force_multipart,
             auth: AuthSettings {
                 active: self.auth_type.clone().into(),
                 basic: BasicAuth {
@@ -511,6 +515,7 @@ impl RequestTabState {
                 pre_request: self.pre_request_editor.content(),
                 test: self.test_editor.content(),
             },
+            postman: self.postman.clone(),
         }
     }
 
@@ -576,6 +581,7 @@ impl RequestTabState {
             body_editor: make_code_editor(text.body, text.body_syntax),
             graphql_variables_editor: make_code_editor(text.graphql_variables, "json"),
             form_fields: Vec::new(),
+            force_multipart: false,
             form_viewers: std::collections::HashMap::new(),
             auth_type: AuthType::None,
             bearer_token: String::new(),
@@ -591,6 +597,7 @@ impl RequestTabState {
             jwt_algo: "HS256".to_owned(),
             pre_request_editor: make_code_editor(text.pre_request_script, "txt"),
             test_editor: make_code_editor(text.test_script, "txt"),
+            postman: None,
             active_request_tab: crate::message::RequestTab::Params,
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
@@ -658,6 +665,7 @@ impl RequestTabState {
             jwt_subject: self.jwt_subject.clone(),
             jwt_algo: self.jwt_algo.clone(),
             body_type: self.body_type.clone(),
+            force_multipart: self.force_multipart,
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
             body: (keeps == Keeps::Body).then(|| {
                 Box::new(BodySnapshot {
@@ -699,6 +707,7 @@ impl RequestTabState {
             jwt_subject: replace(&mut self.jwt_subject, s.jwt_subject),
             jwt_algo: replace(&mut self.jwt_algo, s.jwt_algo),
             body_type,
+            force_multipart: replace(&mut self.force_multipart, s.force_multipart),
             form_fields,
             body,
         };
@@ -987,6 +996,7 @@ impl RequestTabState {
             params,
             body_type: req.body_type.clone(),
             form_fields: req.form_data_fields.clone(),
+            force_multipart: req.force_multipart,
             auth_type: req.auth_type.clone(),
             bearer_token: req.bearer_token.clone(),
             basic_user: req.basic_user.clone(),
@@ -999,6 +1009,7 @@ impl RequestTabState {
             jwt_secret: req.jwt_secret.clone(),
             jwt_subject: req.jwt_subject.clone(),
             jwt_algo: req.jwt_algo.clone(),
+            postman: req.postman.clone(),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
             ..Self::from_parts(EditorText {
                 url,
@@ -1060,6 +1071,7 @@ impl RequestTabState {
             params,
             body_type: snap.body_type,
             form_fields: snap.form_fields,
+            force_multipart: snap.force_multipart,
             auth_type: snap.auth_type,
             bearer_token: snap.bearer_token,
             basic_user: snap.basic_user,
@@ -1072,6 +1084,7 @@ impl RequestTabState {
             jwt_secret: snap.jwt_secret,
             jwt_subject: snap.jwt_subject,
             jwt_algo: snap.jwt_algo,
+            postman: snap.postman,
             saved_as: snap.saved_as,
             active_request_tab: snap.active_request_tab,
             active_response_tab: snap.active_response_tab,
@@ -1577,6 +1590,8 @@ pub struct TabSnapshot {
     #[serde(default)]
     pub graphql_variables: String,
     pub form_fields: Vec<FormField>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub force_multipart: bool,
     pub auth_type: AuthType,
     pub bearer_token: String,
     pub basic_user: String,
@@ -1595,6 +1610,8 @@ pub struct TabSnapshot {
     pub jwt_algo: String,
     pub pre_request_script: String,
     pub test_script: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postman: Option<Box<PostmanRequestMetadata>>,
     pub saved_as: Option<(String, String)>,
     #[serde(default)]
     pub active_request_tab: crate::message::RequestTab,
@@ -1621,6 +1638,7 @@ impl From<&RequestTabState> for TabSnapshot {
             body: t.body_editor.content(),
             graphql_variables: t.graphql_variables_editor.content(),
             form_fields: t.form_fields.clone(),
+            force_multipart: t.force_multipart,
             auth_type: t.auth_type.clone(),
             bearer_token: t.bearer_token.clone(),
             basic_user: t.basic_user.clone(),
@@ -1635,6 +1653,7 @@ impl From<&RequestTabState> for TabSnapshot {
             jwt_algo: t.jwt_algo.clone(),
             pre_request_script: t.pre_request_editor.content(),
             test_script: t.test_editor.content(),
+            postman: t.postman.clone(),
             saved_as: t.saved_as.clone(),
             active_request_tab: t.active_request_tab.clone(),
             active_response_tab: t.active_response_tab.clone(),
@@ -2016,6 +2035,56 @@ mod start_tests {
 #[cfg(test)]
 mod session_round_trip_tests {
     use super::*;
+
+    #[test]
+    fn explicit_multipart_survives_open_save_and_session_restore() {
+        let mut saved = SavedRequest::new_in("collection".into(), "request".into());
+        saved.body_type = BodyType::FormData;
+        saved.force_multipart = true;
+        let tab = RequestTabState::from_saved(&saved);
+        assert!(SavedRequest::from(tab.to_request()).force_multipart);
+
+        let encoded = serde_json::to_value(TabSnapshot::from(&tab)).unwrap();
+        assert_eq!(encoded["force_multipart"], true);
+        let decoded = serde_json::from_value(encoded).unwrap();
+        assert!(RequestTabState::from_snapshot(decoded).force_multipart);
+
+        let legacy = serde_json::to_value(TabSnapshot::from(&RequestTabState::new())).unwrap();
+        assert!(legacy.get("force_multipart").is_none());
+        let decoded: TabSnapshot = serde_json::from_value(legacy).unwrap();
+        assert!(!decoded.force_multipart);
+    }
+
+    #[test]
+    fn postman_metadata_survives_open_save_session_and_duplicate() {
+        let metadata: PostmanRequestMetadata = serde_json::from_value(serde_json::json!({
+            "item": {"custom": [1, {"nested": true}]},
+            "request": {"extension": {"value": "kept"}}
+        })).unwrap();
+        let mut saved = SavedRequest::new_in("collection".into(), "request".into());
+        saved.postman = Some(Box::new(metadata.clone()));
+        let tab = RequestTabState::from_saved(&saved);
+        let saved_again: SavedRequest = tab.to_request().into();
+        assert_eq!(saved_again.postman.as_deref(), Some(&metadata));
+
+        let snapshot: TabSnapshot = (&tab).into();
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        let restored = RequestTabState::from_snapshot(decoded);
+        assert_eq!(restored.postman.as_deref(), Some(&metadata));
+        let mut manager = TabManager { tabs: vec![restored], active: 0 };
+        let id = manager.active_tab().id.clone();
+        manager.duplicate(&id).unwrap();
+        assert_eq!(manager.active_tab().postman.as_deref(), Some(&metadata));
+        assert!(manager.active_tab().saved_as.is_none());
+        manager.active_tab_mut().reload_saved(&SavedRequest::new_in("c".into(), "blank".into()));
+        assert!(manager.active_tab().postman.is_none());
+
+        let blank: TabSnapshot = (&RequestTabState::new()).into();
+        let legacy = serde_json::to_value(blank).unwrap();
+        assert!(legacy.get("postman").is_none());
+        assert!(serde_json::from_value::<TabSnapshot>(legacy).unwrap().postman.is_none());
+    }
 
     fn restore(raw_body: &str) -> String {
         let mut tab = RequestTabState::new();

@@ -210,7 +210,7 @@ There are 54 tools, all discoverable through `tools/list`:
   `get_test_results`, `get_run_report`, `cancel_run`;
 - history: `list_history`, `get_history_detail`, `compare_responses`,
   `clear_history`;
-- import/export: `import_curl`, `export_curl`, `import_postman_collection`,
+- import/export: `import_curl`, `export_curl`, `import_postman_collection` (collections and standalone environments, with a compatibility report),
   `export_postman_collection`, `import_openapi`, `export_openapi`;
 - diagnostics: `compare_environments`, `validate_openapi`, `check_api_schema`,
   `generate_test_cases`, `analyze_response`, `benchmark_request`,
@@ -300,9 +300,10 @@ credential literals in pre-request and test scripts. Response JSON is masked by
 field name and credential-looking response headers are masked too. Any
 non-JSON response body is withheld from a non-full-access caller because there
 is no safe way to identify credentials inside arbitrary text. URL userinfo and
-credential query values are redacted. Environment variables whose names look
-like credentials are masked. Placeholders such as `{{API_TOKEN}}` are preserved
-so an agent can still understand the template.
+credential query values are redacted. Environment variables explicitly marked
+secret in a Postman import are masked, as are literal values for
+credential-looking names. Placeholders such as `{{API_TOKEN}}` are preserved
+in ordinary credential fields so an agent can still understand the template.
 
 Default output omits secrets; `full_access` plus `include_secrets: true` is
 required to reveal them. cURL, Postman and OpenAPI exports default to the same

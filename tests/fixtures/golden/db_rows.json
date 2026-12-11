@@ -4,7 +4,8 @@
       "id": "col-storefront",
       "name": "Storefront API",
       "created_at": 1785000000000,
-      "source": null
+      "source": null,
+      "postman": null
     }
   ],
   "groups": [
@@ -13,21 +14,24 @@
       "parent_id": "col-storefront",
       "parent_is_collection": 1,
       "name": "Catalog",
-      "sort_order": 0
+      "sort_order": 0,
+      "postman": null
     },
     {
       "id": "grp-products",
       "parent_id": "grp-catalog",
       "parent_is_collection": 0,
       "name": "Products",
-      "sort_order": 0
+      "sort_order": 0,
+      "postman": null
     },
     {
       "id": "grp-empty",
       "parent_id": "col-storefront",
       "parent_is_collection": 1,
       "name": "Empty folder",
-      "sort_order": 1
+      "sort_order": 1,
+      "postman": null
     }
   ],
   "requests": [
