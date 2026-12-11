@@ -8,6 +8,7 @@ use rustman_core::domain::response::HttpResponse;
 use rustman_core::run::{Runner, SendOptions as TransportOptions};
 use rustman_core::script::{prepare, run_tests};
 use rustman_core::store::Change;
+use rustman_core::variables::{Resolver, Scope};
 use rustman_http::ReqwestTransport;
 use rustman_script::Engine;
 use tokio_util::sync::CancellationToken;
@@ -122,13 +123,16 @@ impl Service {
                 tests: Vec::new(),
                 logs: prepared.logs,
                 script_error: Some(error),
+                variable_issues: Vec::new(),
                 history: None,
                 history_id: None,
             };
             return Ok(outcome);
         }
 
-        let resolved = model.resolve(env.as_ref());
+        let (variables, variable_issues) =
+            variables_for_send(self, &model, env.as_ref(), &options, &settings.globals);
+        let resolved = model.resolve(Some(&variables));
         let url = resolved.full_url();
         let response = match check_url(&settings.network, &url, true).await {
             Err(error) => HttpResponse {
@@ -188,6 +192,7 @@ impl Service {
             tests: tests.tests,
             logs: prepared.logs.into_iter().chain(tests.logs).collect(),
             script_error: tests.error,
+            variable_issues,
             history_id: history.as_ref().map(|entry| entry.id.clone()),
             history,
         })
@@ -229,6 +234,33 @@ impl Service {
         }
         responses.insert(request_id.to_owned(), response.clone());
     }
+}
+
+fn collection_for(
+    service: &Service,
+    id: &str,
+) -> Option<rustman_core::domain::collection::Collection> {
+    service
+        .snapshot()
+        .workspace
+        .collections
+        .into_iter()
+        .find(|collection| collection.id == id)
+}
+
+fn variables_for_send(
+    service: &Service,
+    model: &Request,
+    environment: Option<&AppEnvironment>,
+    options: &SendRequestOptions,
+    globals: &rustman_core::variables::Variables,
+) -> (AppEnvironment, Vec<rustman_core::variables::VariableIssue>) {
+    let collection = collection_for(service, model.collection_id.as_str());
+    Resolver::new(environment, collection.as_ref(), globals)
+        .with_overrides(Scope::Iteration, options.iteration_variables.clone())
+        .with_overrides(Scope::Local, options.local_variables.clone())
+        .with_overrides(Scope::Request, options.variable_overrides.clone())
+        .snapshot()
 }
 
 /// History entries get an id of their own, so opening one doesn't reopen the

@@ -44,6 +44,7 @@ pub mod http {
                     tests: Vec::new(),
                     logs: Vec::new(),
                     script_error: None,
+                    variable_issues: Vec::new(),
                     history: None,
                     history_id: None,
                 },

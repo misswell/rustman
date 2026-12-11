@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | HTTP | Partial | `rustman-http/src/transport.rs` 实现 `HttpTransport`；`tests/wire.rs` 覆盖实际传输、解码、限制和错误。 | 流式落盘、进度，HTTP/2 和 SSE 验收。 |
 | Auth | Partial | `rustman-core/src/domain/model.rs` 计算活动认证；`domain/resolved.rs` 构建请求；`rustman-http/tests/wire.rs` 核对线上请求。 | Digest、OAuth 生命周期、mTLS、OAuth 1.0、AWS SigV4、NTLM。 |
-| Environment | Partial | `rustman-core/src/template.rs` 替换占位符；`tests/fuzz_template.rs`；`rustman-cli/tests/cli.rs` 验证覆盖导入的 Postman 默认值。 | 完整作用域、多层引用、循环诊断和敏感类型。 |
+| Environment | Implemented | `variables.rs` 实现局部、迭代、环境、集合、全局和请求覆盖；支持递归、循环/未定义/深度诊断及常用动态变量。GUI、CLI、MCP 共用 service；单测和 `service::variable_scopes_resolve_once_through_the_shared_send_pipeline` 验证优先级及原值不变。 | 脚本宿主在解析后写入集合或全局作用域仍待 M7；GUI 尚无专门编辑 Local/Iteration 的 Runner 界面。 |
 | Collection | Implemented | `domain/group.rs` 的 `ImportedCollection::from_parts`，GUI `app/tree.rs`，`rustman-store/tests/workspace.rs`。 | 后续集合变量、脚本、Auth 和 schema 要扩展该模型。 |
 | Import | Partial | cURL parser、`import/postman.rs`、`import/swagger.rs`、`FormatRegistry`；`rustman-formats/tests/fuzz_import.rs` 与真实格式 fixture。 | Postman 脚本、示例和保真迁移；OpenAPI 完整 schema 及 security schemes。 |
 | Export | Partial | `native_export`、`postman::export`、`curl::export`；`src/golden_tests.rs` 和 `fuzz_curl.rs`。 | Postman 附加字段、来源和脚本回写。 |
@@ -22,6 +22,6 @@
 
 ## 验证记录
 
-在独立检出的 `21cd828` 上执行 `cargo test --locked --workspace --all-targets`，28 个测试套件共 994 项通过、0 项失败、12 项忽略。源码审计还发现 GUI/MCP 并行保存运行环境时会用旧快照覆盖其他变量修改，CLI 和 MCP 对无断言的 HTTP 失败计数不同。脚本输出在 MCP 的 RPC 层缺少与请求正文同等的脱敏检查。这些均为基线差距。
+基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。M2 在 `master` 上执行默认与 `--no-default-features` 两套 `cargo test --workspace --all-targets`，分别有 1031 和 1024 项通过、0 项失败、12 项忽略；库 crate 的 `cargo fmt --check` 与 Clippy `-D warnings` 通过。
 
 旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。

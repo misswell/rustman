@@ -151,6 +151,9 @@ pub struct SendRequestInput {
     /// Full access only: return response bodies and values unmasked.
     #[serde(default)]
     pub include_secrets: bool,
+    /// Highest-priority variables for this send only.
+    #[serde(default)]
+    pub variables: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -190,6 +193,9 @@ pub struct SendRawRequestInput {
     /// Full access only: return response bodies and values unmasked.
     #[serde(default)]
     pub include_secrets: bool,
+    /// Highest-priority variables for this send only.
+    #[serde(default)]
+    pub variables: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

@@ -63,7 +63,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     super::ipc::sync_service_settings(state);
-    let request = SavedRequest::from(state.tabs.active_tab().to_request());
+    let active = state.tabs.active_tab();
+    let mut request = SavedRequest::from(active.to_request());
+    if let Some((collection_id, _)) = &active.saved_as {
+        request.collection_id.clone_from(collection_id);
+    }
     let environment = state.active_env().cloned();
     let timeout = state.request_timeout();
 
@@ -126,6 +130,7 @@ fn send_error_result(tab_id: String, error: String) -> HttpResult {
             tests: Vec::new(),
             logs: Vec::new(),
             script_error: None,
+            variable_issues: Vec::new(),
             history: None,
             history_id: None,
         },

@@ -57,6 +57,9 @@ pub struct AppSession {
     pub global_pre_request_script: String,
     #[serde(default)]
     pub global_test_script: String,
+    /// One `key=value` per line; `secret:` marks a value for masking.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub global_variables_text: String,
     /// Git identity from Settings. `None` in sessions that predate it — boot
     /// then falls back to the repository's git config. Stored here as well
     /// because the git config only reports it when *both* parts are set, and

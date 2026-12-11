@@ -373,6 +373,7 @@ impl Service {
             body_limit: None,
             record_history: true,
             persist_environment: !options.isolate_environment,
+            ..SendRequestOptions::default()
         };
         let outcome = if options.isolate_environment {
             match self.get_request(id) {

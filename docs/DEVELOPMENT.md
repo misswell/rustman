@@ -206,7 +206,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Feature | Status | Notes |
 |---|---|---|
 | HTTP methods | works | Full reqwest send path through `ReqwestTransport`. |
-| Environment variables (`{{var}}`) | works, single scope | Single-pass, non-recursive replace over the active environment only. Applied to the URL, params, headers, auth fields, form fields, the JSON, Text or GraphQL body (query and variables), and WebSocket URLs. Whitespace inside the braces is ignored; an unknown name stays as written. A variable may hold a bare host or a full URL (see "Scheme defaulting happens after substitution"). |
+| Environment variables (`{{var}}`) | works | `rustman_core::variables` merges Request, Local, Iteration, Environment, Collection and Global scopes in that order. Values resolve recursively with cycle, missing-name and depth diagnostics. GUI, CLI and MCP use the service snapshot; runtime overrides never change the saved environment. Common `{{$...}}` dynamic values are supported. Unknown names stay as written. Applied to the URL, params, headers, auth fields, form fields, JSON/Text/GraphQL bodies and WebSocket URLs. |
 | Bodies | works | JSON and GraphQL imply `application/json`, Text implies `text/plain`, unless a header row or script sets `Content-Type`. Legacy forms use URL encoding until an enabled row holds a file. Explicit multipart forms also send text-only rows as multipart. |
 | File upload (multipart) | works | The file is read (devices, FIFOs and oversized files refused), stored base64 on the field, and sent as a part with a Content-Type guessed from its extension. Fully in memory, no streaming. |
 | Auth (Bearer, Basic, API key, Cookie, JWT HS256) | works | Values go through `substitute()`. The Auth tab's header replaces a header row with the same name. The Headers table also shows that header as a derived row (`AUTH_ROW_ID`, never stored as a header): editing it writes back to the auth settings, toggling or deleting it turns auth off, and undo checkpoints the auth fields. |
@@ -259,7 +259,7 @@ Map OpenAPI security schemes to auth. Then HAR import, and HAR or OpenAPI export
 
 ### 4. Variable scopes
 
-`AppEnvironment` is the only scope. Add collection and global stores merged with the active environment, dynamic values like `{{$guid}}` and `{{$timestamp}}`, and recursive, deterministic resolution. Flagging unresolved `{{tokens}}` before a send would help.
+M2 adds the shared variable resolver. The remaining work is script-driven mutation of Collection and Global scopes under the future JavaScript host, and Runner controls for Local and Iteration values.
 
 ### 5. Per-request timeout
 

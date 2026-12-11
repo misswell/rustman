@@ -128,6 +128,12 @@ pub struct SendRequestOptions {
     /// Scripts that set variables write them back to the environment. A
     /// concurrent batch turns this off so every task works on its own copy.
     pub persist_environment: bool,
+    /// Runtime values for one send, above environment and collection scopes.
+    pub variable_overrides: rustman_core::variables::Variables,
+    /// Values scoped to one request, above iteration and environment scopes.
+    pub local_variables: rustman_core::variables::Variables,
+    /// Per-iteration data, below local overrides and above the environment.
+    pub iteration_variables: rustman_core::variables::Variables,
 }
 
 impl Default for SendRequestOptions {
@@ -138,6 +144,9 @@ impl Default for SendRequestOptions {
             body_limit: None,
             record_history: false,
             persist_environment: true,
+            variable_overrides: Default::default(),
+            local_variables: Default::default(),
+            iteration_variables: Default::default(),
         }
     }
 }
@@ -163,6 +172,8 @@ pub struct SendOutcome {
     pub tests: Vec<rustman_core::script::TestResult>,
     pub logs: Vec<rustman_core::script::ScriptLog>,
     pub script_error: Option<String>,
+    /// Undefined or recursive values that stayed as placeholders.
+    pub variable_issues: Vec<rustman_core::variables::VariableIssue>,
     /// The history entry this send appended, when history was recorded.
     pub history: Option<rustman_core::domain::history::HistoryEntry>,
     pub history_id: Option<String>,

@@ -20,6 +20,7 @@ pub(crate) struct Outcome {
     /// Why nothing came back, or why a script didn't run to the end.
     pub(crate) error: Option<String>,
     pub(crate) tests: Vec<TestOutcome>,
+    pub(crate) variable_issues: Vec<String>,
     pub(crate) passed: bool,
 }
 
@@ -53,6 +54,7 @@ impl Outcome {
             passed: error.is_none() && response.status < 400 && tests.iter().all(|t| t.passed),
             error,
             tests,
+            variable_issues: Vec::new(),
         }
     }
 
@@ -81,6 +83,11 @@ impl Outcome {
             passed: error.is_none() && response.status < 400 && tests.iter().all(|t| t.passed),
             error,
             tests,
+            variable_issues: sent
+                .variable_issues
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 
@@ -95,6 +102,7 @@ impl Outcome {
             size: 0,
             error: Some(error),
             tests: Vec::new(),
+            variable_issues: Vec::new(),
             passed: false,
         }
     }
@@ -123,6 +131,9 @@ pub(crate) fn line(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
     }
     for test in outcome.tests.iter().filter(|t| !t.passed) {
         writeln!(out, "{:>29}failed: {}", "", test.name)?;
+    }
+    for issue in &outcome.variable_issues {
+        writeln!(out, "{:>29}variable: {issue}", "")?;
     }
     Ok(())
 }

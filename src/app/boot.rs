@@ -305,6 +305,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         default_timeout_ms: 30_000,
         global_pre_request_editor: iced::widget::text_editor::Content::new(),
         global_test_editor: iced::widget::text_editor::Content::new(),
+        global_variables_editor: iced::widget::text_editor::Content::new(),
         tls_options: crate::services::http::TlsOptions::default(),
         session_dirty: false,
         session_changed_at: std::time::Instant::now(),

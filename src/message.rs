@@ -793,6 +793,7 @@ pub enum SettingsMsg {
     GitEmailChanged(String),
     GlobalPreRequestScriptEdited(iced::widget::text_editor::Action),
     GlobalTestScriptEdited(iced::widget::text_editor::Action),
+    GlobalVariablesEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).
     TlsOptionToggled(TlsOption),
     /// Offer the local MCP endpoint to AI clients.

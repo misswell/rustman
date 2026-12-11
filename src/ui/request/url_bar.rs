@@ -39,6 +39,8 @@ const URL_MAX_HEIGHT: f32 = 120.0;
 pub fn view<'a>(
     tab: &'a RequestTabState,
     env: Option<&'a AppEnvironment>,
+    collection: Option<&'a crate::domain::collection::Collection>,
+    globals: &rustman_core::variables::Variables,
     environments: &'a [AppEnvironment],
     open_menu: Option<MenuId>,
     t: &'a Tokens,
@@ -63,7 +65,7 @@ pub fn view<'a>(
             .padding(Padding { left: SPACE_MD, ..Padding::ZERO }),
     );
     let mut outer = column![bar];
-    if let Some(preview) = expanded_url(tab, env, ws, t) {
+    if let Some(preview) = expanded_url(tab, env, collection, globals, ws, t) {
         outer = outer.push(preview);
     }
     outer.into()
@@ -391,13 +393,18 @@ fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnviro
 fn expanded_url<'a>(
     tab: &RequestTabState,
     env: Option<&AppEnvironment>,
+    collection: Option<&crate::domain::collection::Collection>,
+    globals: &rustman_core::variables::Variables,
     ws: bool,
     t: &'a Tokens,
 ) -> Option<Element<'a, Message>> {
-    if ws || env.is_none() || !tab.url.contains("{{") {
+    if ws || !tab.url.contains("{{") {
         return None;
     }
-    let mut url = rustman_core::template::resolve_url(&tab.url, env);
+    let mut resolver =
+        rustman_core::variables::Resolver::new(env, collection, globals);
+    let (variables, _) = resolver.snapshot();
+    let mut url = rustman_core::template::resolve_url(&tab.url, Some(&variables));
     if url.len() > PREVIEW_MAX_BYTES {
         url = format!("{}…", rustman_core::text::head_capped(&url, PREVIEW_MAX_BYTES));
     }

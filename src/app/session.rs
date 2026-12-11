@@ -67,6 +67,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         default_timeout_ms: state.default_timeout_ms,
         global_pre_request_script: state.global_pre_request_editor.text(),
         global_test_script: state.global_test_editor.text(),
+        global_variables_text: state.global_variables_editor.text(),
         git_user_name: Some(state.git_user_name.clone()),
         git_user_email: Some(state.git_user_email.clone()),
         tls_accept_invalid_certs: state.tls_options.accept_invalid_certs,
@@ -122,6 +123,8 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         iced::widget::text_editor::Content::with_text(&sess.global_pre_request_script);
     state.global_test_editor =
         iced::widget::text_editor::Content::with_text(&sess.global_test_script);
+    state.global_variables_editor =
+        iced::widget::text_editor::Content::with_text(&sess.global_variables_text);
     // `None` = a session from before the identity was saved here: keep what
     // boot read from the repository's git config.
     if let Some(name) = &sess.git_user_name {
@@ -252,6 +255,8 @@ mod round_trip_tests {
         state.global_pre_request_editor =
             iced::widget::text_editor::Content::with_text("set(\"a\", 1)");
         state.global_test_editor = iced::widget::text_editor::Content::with_text("assert(true)");
+        state.global_variables_editor =
+            iced::widget::text_editor::Content::with_text("host=example.test\nsecret:token=abc");
         send(&mut state, Message::Layout(LayoutMsg::ZoomIn));
         send(
             &mut state,
@@ -300,6 +305,10 @@ mod round_trip_tests {
         assert_eq!(
             restored.global_test_editor.text().trim_end(),
             "assert(true)"
+        );
+        assert_eq!(
+            restored.global_variables_editor.text(),
+            "host=example.test\nsecret:token=abc"
         );
         assert!(
             (restored.ui_scale - 1.1).abs() < 1e-9,

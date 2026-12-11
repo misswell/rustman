@@ -296,6 +296,9 @@ pub(crate) fn sync_service_settings(state: &crate::app::AppState) {
     let mut settings = service.settings();
     settings.global_pre_request_script = state.global_pre_request_editor.text();
     settings.global_test_script = state.global_test_editor.text();
+    let (globals, _) =
+        rustman_core::variables::Variables::parse_lines(&state.global_variables_editor.text());
+    settings.globals = globals;
     settings.timeout = state.request_timeout();
     settings.tls = state.tls_options.clone();
     if let Ok(permission) = state.mcp_permission_mode.parse() {

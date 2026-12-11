@@ -36,6 +36,13 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.global_test_editor.perform(action);
             crate::app::ipc::sync_service_settings(state);
         }
+        SettingsMsg::GlobalVariablesEdited(action) => {
+            state.global_variables_editor.perform(action);
+            let (_, errors) =
+                rustman_core::variables::Variables::parse_lines(&state.global_variables_editor.text());
+            state.status_message = errors.first().cloned();
+            crate::app::ipc::sync_service_settings(state);
+        }
         SettingsMsg::TlsOptionToggled(option) => {
             toggle_tls(state, option);
             crate::app::ipc::sync_service_settings(state);

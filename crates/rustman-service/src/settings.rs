@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use rustman_core::variables::Variables;
 use rustman_http::TlsOptions;
 
 use crate::error::ServiceError;
@@ -86,6 +87,8 @@ pub struct ServiceSettings {
     pub tls: TlsOptions,
     pub permission: PermissionMode,
     pub network: NetworkPolicy,
+    /// Values shared by every entry point below environment scope.
+    pub globals: Variables,
 }
 
 impl Default for ServiceSettings {
@@ -98,6 +101,7 @@ impl Default for ServiceSettings {
             tls: TlsOptions::default(),
             permission: PermissionMode::default(),
             network: NetworkPolicy::default(),
+            globals: Variables::default(),
         }
     }
 }
@@ -148,6 +152,17 @@ pub(crate) struct StoredSession {
     pub mcp_allow_public: bool,
     #[serde(default)]
     pub mcp_denied_hosts: Vec<String>,
+    #[serde(default)]
+    pub global_variables: Vec<StoredGlobalVariable>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct StoredGlobalVariable {
+    key: String,
+    #[serde(default)]
+    value: String,
+    #[serde(default)]
+    secret: bool,
 }
 
 fn default_timeout_ms() -> u64 {
@@ -183,6 +198,13 @@ impl StoredSession {
                 allow_public: self.mcp_allow_public,
                 denied_hosts: self.mcp_denied_hosts.clone(),
             },
+            globals: Variables::from_named_values(self.global_variables.iter().map(|variable| {
+                (
+                    variable.key.clone(),
+                    variable.value.clone(),
+                    variable.secret,
+                )
+            })),
             ..ServiceSettings::default()
         }
     }

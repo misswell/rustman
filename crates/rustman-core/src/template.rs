@@ -56,7 +56,7 @@ pub fn has_placeholder(text: &str) -> bool {
 }
 
 /// Where the first `{{name}}` in `text` is, and its name, trimmed.
-fn next_placeholder(text: &str) -> Option<(Range<usize>, &str)> {
+pub(crate) fn next_placeholder(text: &str) -> Option<(Range<usize>, &str)> {
     let mut from = 0;
     while let Some(i) = text[from..].find("{{") {
         let start = from + i;

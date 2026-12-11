@@ -32,6 +32,13 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         })),
     ]
     .spacing(SPACE_XL);
+    let globals = script(
+        t,
+        t.tr("Variables", "变量"),
+        text_editor(&state.global_variables_editor).on_action(|action| {
+            Message::Settings(SettingsMsg::GlobalVariablesEdited(action))
+        }),
+    );
     column![
         rows(
             t,
@@ -70,6 +77,15 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t.tr("Global scripts", "全局脚本"),
             t.tr("Run before every request's own pre-request and test scripts, for setup you'd otherwise repeat.", "在每个请求自身的请求前脚本和测试脚本之前运行，避免重复设置。"),
             scripts,
+        ),
+        section(
+            t,
+            t.tr("Global variables", "全局变量"),
+            t.tr(
+                "One key=value per line. Prefix a line with secret: to mask its value.",
+                "每行一个 key=value；在行首加 secret: 可将值标记为敏感信息。",
+            ),
+            globals,
         ),
     ]
     .spacing(SPACE_2XL)

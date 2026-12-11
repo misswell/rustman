@@ -2,6 +2,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
+use rustman_core::store::Change;
+use rustman_core::variables::Variables;
 use rustman_service::{
     Origin, PermissionMode, RequestDraft, RequestFilter, SendRequestOptions, Service,
     ServiceSettings,
@@ -913,6 +915,97 @@ async fn wait_run(service: &Service, run_id: &str) -> rustman_service::RunState 
         assert!(Instant::now() < deadline, "run did not finish: {state:?}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn variable_scopes_resolve_once_through_the_shared_send_pipeline() {
+    let service = Service::in_memory(settings()).unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut collection = service
+        .create_collection("Scopes", Origin::Mcp)
+        .await
+        .unwrap();
+    collection.postman = serde_json::from_value(serde_json::json!({
+        "variable": [
+            {"key": "host", "value": "collection"},
+            {"key": "path", "value": "collection"}
+        ]
+    }))
+    .unwrap();
+    service
+        .apply(vec![Change::PutCollection(collection.clone())], Origin::Mcp)
+        .await
+        .unwrap();
+    let request = service
+        .create_request(
+            &collection.id,
+            None,
+            &RequestDraft {
+                name: Some("Scoped".into()),
+                url: Some(format!("{url}/{{{{host}}}}/{{{{path}}}}")),
+                ..RequestDraft::default()
+            },
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let environment = service
+        .create_environment(
+            "dev",
+            [
+                ("host".to_owned(), "environment".to_owned()),
+                ("path".to_owned(), "environment".to_owned()),
+            ]
+            .into(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&environment.id), Origin::Mcp)
+        .await
+        .unwrap();
+    service.set_settings(ServiceSettings {
+        globals: Variables::from_pairs([
+            ("host".to_owned(), "global".to_owned()),
+            ("path".to_owned(), "global".to_owned()),
+        ]),
+        ..settings()
+    });
+
+    let outcome = service
+        .send_request(
+            &request.id,
+            SendRequestOptions {
+                environment_id: Some(environment.id.clone()),
+                variable_overrides: Variables::from_pairs([(
+                    "host".to_owned(),
+                    "request".to_owned(),
+                )]),
+                ..SendRequestOptions::default()
+            },
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.response.status, 200, "{:?}", outcome.response.error);
+    assert!(
+        outcome.variable_issues.is_empty(),
+        "{:?}",
+        outcome.variable_issues
+    );
+    assert_eq!(
+        service.get_environment(&environment.id).unwrap().variables["host"],
+        "environment"
+    );
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .starts_with("GET /request/environment")
+    );
 }
 
 fn serve_many(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec<String>>) {

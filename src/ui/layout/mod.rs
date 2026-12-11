@@ -241,7 +241,23 @@ fn icon_btn(
 fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
     let active_env = state.environments.iter().find(|e| e.is_active);
-    let url_bar = request::url_bar::view(active_tab, active_env, &state.environments, state.chrome.open_menu, t);
+    let collection = active_tab.saved_as.as_ref().and_then(|(id, _)| {
+        state
+            .collections
+            .iter()
+            .find(|collection| collection.id == *id)
+    });
+    let (globals, _) =
+        rustman_core::variables::Variables::parse_lines(&state.global_variables_editor.text());
+    let url_bar = request::url_bar::view(
+        active_tab,
+        active_env,
+        collection,
+        &globals,
+        &state.environments,
+        state.chrome.open_menu,
+        t,
+    );
 
     // Any *currently visible* code editor having focus means Cmd+Z/Cmd+Shift+Z
     // should stay scoped to that editor's own undo/redo, not the app-level

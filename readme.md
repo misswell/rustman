@@ -82,7 +82,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.
 - **Auth.** Bearer, Basic, API key (header or query), Cookie, and JWT (HS256). The header auth sends is mirrored as a row in the Headers table; edits there write back to the Auth tab, and Auth tab changes update the row.
 - **Bodies.** JSON, Text, GraphQL (query and variables), and forms. Forms default to URL encoding and switch to multipart for file uploads. Imported Postman `formdata` requests use multipart even with only text fields. A file's Content-Type is guessed from its extension. A text body is sent as `text/plain` unless you set a `Content-Type`.
-- **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. The URL bar shows the expanded URL under the field.
+- **Variables.** Request overrides, Local, Iteration, Environment, Postman Collection and Global scopes resolve recursively in that order. Settings → General stores global `key=value` lines; prefix a line with `secret:` to mark it. Common dynamic values such as `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`, `{{$randomUUID}}`, `{{$randomEmail}}` and `{{$randomBoolean}}` are supported. Missing and cyclic names stay visible and are reported. The URL bar shows the expanded URL.
 - **Long URLs.** Scroll over the address with a mouse wheel or trackpad, or drag a text selection to the field's edge to reveal more of the URL.
 - **URL Encoded bodies.** Edit `application/x-www-form-urlencoded` fields in the Body tab. cURL imports with named `--data-urlencode` arguments open as editable rows with their original values.
 - **WebSocket.** Type a `ws://` or `wss://` URL and the panel switches to WebSocket mode. Binary frames show as size and hex, and the message list keeps the newest 1,000.
@@ -199,7 +199,7 @@ Settings → MCP can copy the desktop configuration, start a loopback HTTP child
 
 A few things are still missing.
 
-- **Environment variables use the active environment only.** There are no collection, global or dynamic (`{{$guid}}`) variables, and substitution is a single pass. A name the environment doesn't define, or any `{{var}}` with no environment active, goes out as written.
+- **Variable mutation in scripts is still limited.** Scripts can change the active environment, but mutation of Postman Collection and Global scopes waits for the JavaScript host.
 - **Git commits are manual.** Nothing commits on save. Merge conflicts aren't resolved in the app: resolve them with git, and Rustman reads the result back.
 - **Query params are not treated as secrets.** Git commits and exports blank auth fields, cookies and credential headers, but a key typed into a query param stays in the file.
 - **No per-request timeout.** The one timeout in Settings → General applies to every request.

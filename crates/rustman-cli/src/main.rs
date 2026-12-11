@@ -103,6 +103,7 @@ fn run(options: &RunOptions) -> Result<usize, String> {
                         environment_id: Some(loaded.env.id.clone()),
                         timeout: Some(options.timeout),
                         record_history: false,
+                        variable_overrides: loaded.overrides.clone(),
                         ..SendRequestOptions::default()
                     },
                     CancellationToken::new(),
@@ -147,6 +148,7 @@ async fn service_for(loaded: &source::Loaded, options: &RunOptions) -> Result<Se
         } else {
             String::new()
         },
+        globals: loaded.globals.clone(),
         ..ServiceSettings::default()
     };
     settings.tls.accept_invalid_certs = options.insecure;

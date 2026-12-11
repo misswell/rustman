@@ -545,6 +545,8 @@ struct SendParams {
     /// Full access only: return the body and values unmasked.
     #[serde(default)]
     include_secrets: bool,
+    #[serde(default)]
+    variables: std::collections::HashMap<String, String>,
 }
 
 async fn send_request(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -559,6 +561,10 @@ async fn send_request(service: &Service, params: Value) -> Result<Value, Service
                 body_limit: params.body_limit,
                 record_history: params.record_history,
                 persist_environment: true,
+                variable_overrides: rustman_core::variables::Variables::from_pairs(
+                    params.variables,
+                ),
+                ..SendRequestOptions::default()
             },
             tokio_util::sync::CancellationToken::new(),
             Origin::Mcp,
@@ -587,6 +593,7 @@ fn outcome_value(
         "tests": outcome.tests,
         "logs": outcome.logs,
         "script_error": outcome.script_error,
+        "variable_issues": outcome.variable_issues,
         "history_id": outcome.history_id,
     }))
 }
@@ -639,6 +646,8 @@ struct SendRawParams {
     max_response_bytes: Option<usize>,
     #[serde(default)]
     include_secrets: bool,
+    #[serde(default)]
+    variables: std::collections::HashMap<String, String>,
 }
 
 async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -681,6 +690,10 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
                 body_limit: params.body_limit,
                 record_history: false,
                 persist_environment: true,
+                variable_overrides: rustman_core::variables::Variables::from_pairs(
+                    params.variables,
+                ),
+                ..SendRequestOptions::default()
             },
             tokio_util::sync::CancellationToken::new(),
             Origin::Mcp,

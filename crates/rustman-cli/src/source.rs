@@ -5,6 +5,7 @@ use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::ImportedCollection;
 use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
+use rustman_core::variables::Variables;
 use rustman_formats::import::{FormatRegistry, ImportOutcome};
 use rustman_store::{SqliteStore, open_app_data};
 use serde::Deserialize;
@@ -21,6 +22,10 @@ pub(crate) struct Loaded {
     /// lives for the whole run, so what one request's scripts set, the next
     /// one reads.
     pub(crate) env: AppEnvironment,
+    /// `--var` values, above the environment and below request-local values.
+    pub(crate) overrides: Variables,
+    /// Saved globals, below collection and environment scope.
+    pub(crate) globals: Variables,
 }
 
 pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
@@ -31,13 +36,14 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     } else {
         Some(saved_data(&data_dir(options))?)
     };
-    let workspace = saved.as_ref().map(|(ws, _)| ws);
-    let (outcome, global) = match &saved {
-        Some((ws, global)) if !from_file => (
+    let workspace = saved.as_ref().map(|(ws, _, _)| ws);
+    let (outcome, global, globals) = match &saved {
+        Some((ws, global, globals)) if !from_file => (
             vec![saved_collection(ws, &options.source)?].into(),
             global.clone(),
+            globals.clone(),
         ),
-        _ => (imported(file)?, Scripts::default()),
+        _ => (imported(file)?, Scripts::default(), Variables::default()),
     };
     let mut env = match (&options.env, &options.env_file, workspace) {
         (Some(name), _, Some(ws)) => saved_env(ws, name)?,
@@ -60,11 +66,13 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
             }
         }
     }
-    env.variables.extend(options.vars.iter().cloned());
+    let overrides = Variables::from_pairs(options.vars.iter().cloned());
     Ok(Loaded {
         collections: outcome.collections,
         global,
         env,
+        overrides,
+        globals,
     })
 }
 
@@ -78,7 +86,7 @@ fn data_dir(options: &RunOptions) -> PathBuf {
 
 /// The app's saved workspace and global scripts. A directory without the
 /// app's database is an error rather than a new, empty one.
-fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
+fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables), String> {
     /// The session fields that hold the global scripts.
     #[derive(Deserialize)]
     struct Session {
@@ -86,6 +94,8 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
         global_pre_request_script: String,
         #[serde(default)]
         global_test_script: String,
+        #[serde(default)]
+        global_variables_text: String,
     }
     if !data_dir.join("rustman.db").is_file() {
         return Err(format!(
@@ -96,18 +106,27 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
     let data = open_app_data(data_dir).map_err(|e| e.to_string())?;
     let store = SqliteStore::from_connection(data.conn);
     let workspace = store.load_workspace().map_err(|e| e.to_string())?;
-    let global = match store.load_session::<Session>() {
-        Ok(Some(session)) => Scripts {
-            pre_request: session.global_pre_request_script,
-            test: session.global_test_script,
-        },
-        Ok(None) => Scripts::default(),
+    let (global, globals) = match store.load_session::<Session>() {
+        Ok(Some(session)) => {
+            let (globals, errors) = Variables::parse_lines(&session.global_variables_text);
+            if !errors.is_empty() {
+                return Err(format!("saved global variables: {}", errors.join("; ")));
+            }
+            (
+                Scripts {
+                    pre_request: session.global_pre_request_script,
+                    test: session.global_test_script,
+                },
+                globals,
+            )
+        }
+        Ok(None) => (Scripts::default(), Variables::default()),
         Err(e) => {
             eprintln!("rustman-cli: running without the app's global scripts: {e}");
-            Scripts::default()
+            (Scripts::default(), Variables::default())
         }
     };
-    Ok((workspace, global))
+    Ok((workspace, global, globals))
 }
 
 fn saved_collection(ws: &Workspace, name: &str) -> Result<ImportedCollection, String> {

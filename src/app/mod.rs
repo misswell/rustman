@@ -222,6 +222,8 @@ pub struct AppState {
     /// Runs before every request's own test script. See
     /// `global_pre_request_editor` for why this is a plain text_editor.
     pub global_test_editor: iced::widget::text_editor::Content,
+    /// Global variables shared by GUI, CLI and MCP requests.
+    pub global_variables_editor: iced::widget::text_editor::Content,
     /// TLS/connection overrides for endpoints a default client can't reach
     /// (self-signed certs, HTTP/2-hostile servers, TLS-version pinning).
     /// See `services::http::TlsOptions` and issue #40.

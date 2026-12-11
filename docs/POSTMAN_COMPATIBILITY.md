@@ -28,6 +28,6 @@ The SQLite migration adds optional metadata for collections, folders and environ
 - JavaScript events and Postman examples are preserved for migration and export. They have no execution or editing UI yet.
 - Unsupported authentication types and HTTP methods appear in the report. Configure supported credentials and methods in Rustman before sending those imported requests.
 - Imported file fields contain paths only. Select the local file in the body editor before sending. A field with multiple source paths preserves the array for export and exposes its first path to the current editor.
-- Script variables and collection scope still have compatibility gaps. An environment import carries active values and secret markers into the current environment model. The original standalone environment file retains its disabled rows and other metadata.
+- Postman collection variables are read from the preserved original document at Collection scope. An environment import carries active values and secret markers into the Environment scope. Scripts that mutate collection or global scopes still need the JavaScript host planned for M7.
 
 Regression coverage includes the nested [migration fixture](../tests/fixtures/postman/migration.postman_collection.json), the independent environment fixture, local CLI wire tests, SQLite reopen, and replica-safe Git and MCP redaction checks. The [Postman collection reference](https://learning.postman.com/api-docs/api-reference/collections/create-collection) describes the source format.

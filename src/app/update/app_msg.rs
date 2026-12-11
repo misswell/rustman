@@ -104,6 +104,17 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if state.history.len() > 100 {
                 state.history.truncate(100);
             }
+            if !outcome.variable_issues.is_empty() {
+                state.status_message = Some(format!(
+                    "Variable issues: {}",
+                    outcome
+                        .variable_issues
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ));
+            }
 
             let Some(t) = state.tabs.get_mut(&tab_id) else {
                 return Task::none();
