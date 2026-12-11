@@ -15,7 +15,8 @@ const LOGO: &[u8] = include_bytes!("../../../public/rustman-logo.svg");
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let link = |label: &'static str, url: String| {
-        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular).on_press(Message::App(AppMsg::OpenUrl(url)))
+        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular)
+            .on_press(Message::App(AppMsg::OpenUrl(url)))
     };
     let mut page = column![
         row![
@@ -59,27 +60,117 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     use crate::app::UpdateState;
     use crate::message::UpdateMsg;
-    let busy = matches!(state.update, UpdateState::Checking | UpdateState::Installing);
-    let status = match &state.update {
-        UpdateState::Idle => t.tr("Not checked yet", "尚未检查"),
-        UpdateState::Checking => t.tr("Checking…", "正在检查…"),
-        UpdateState::Available(_) => t.tr("An update is available", "有可用更新"),
-        UpdateState::Installing => t.tr("Downloading the update…", "正在下载更新…"),
-        UpdateState::Ready(_) => t.tr("Installed. Restart to use it.", "已安装，重启后生效。"),
-        UpdateState::UpToDate => t.tr("You're on the latest version", "已是最新版本"),
-        UpdateState::Failed(_) => t.tr("The last check failed", "上次检查失败"),
+
+    let action = |label: String, variant: Variant, message: Option<UpdateMsg>| {
+        button_on(t, Surface::Raised, label, variant, Size::Regular)
+            .on_press_maybe(message.map(Message::Update))
     };
-    let check = button_on(t, Surface::Raised, t.tr("Check for updates", "检查更新"), Variant::Secondary, Size::Regular)
-        .on_press_maybe((!busy).then_some(Message::Update(UpdateMsg::Check)));
+    // Each state offers the action that moves it forward, so an update found
+    // here is installed from here too: leaving only "Check for updates" hides
+    // the install behind the small status-bar chip and makes the feature look
+    // like it does nothing.
+    let (description, control): (String, Element<'a, Message>) = match &state.update {
+        UpdateState::Idle => (
+            t.tr("Not checked yet", "尚未检查").to_owned(),
+            action(
+                t.tr("Check for updates", "检查更新").to_owned(),
+                Variant::Secondary,
+                Some(UpdateMsg::Check),
+            )
+            .into(),
+        ),
+        UpdateState::Checking => (
+            t.tr("Checking…", "正在检查…").to_owned(),
+            action(
+                t.tr("Check for updates", "检查更新").to_owned(),
+                Variant::Secondary,
+                None,
+            )
+            .into(),
+        ),
+        UpdateState::Available(info) => (
+            format!(
+                "{}: {}",
+                t.tr("An update is available", "有可用更新"),
+                info.version
+            ),
+            action(
+                format!(
+                    "{} {}",
+                    t.tr("Download and install", "下载并安装"),
+                    info.version
+                ),
+                Variant::Primary,
+                Some(UpdateMsg::Install),
+            )
+            .into(),
+        ),
+        UpdateState::Installing => (
+            t.tr("Downloading the update…", "正在下载更新…").to_owned(),
+            action(
+                t.tr("Downloading the update…", "正在下载更新…").to_owned(),
+                Variant::Secondary,
+                None,
+            )
+            .into(),
+        ),
+        UpdateState::Ready(version) => (
+            format!(
+                "{} {}",
+                t.tr("Installed, restart to use it:", "已安装，重启后生效："),
+                version
+            ),
+            action(
+                t.tr("Restart to update", "重启以更新").to_owned(),
+                Variant::Primary,
+                Some(UpdateMsg::Restart),
+            )
+            .into(),
+        ),
+        UpdateState::UpToDate => (
+            t.tr("You're on the latest version", "已是最新版本")
+                .to_owned(),
+            action(
+                t.tr("Check for updates", "检查更新").to_owned(),
+                Variant::Secondary,
+                Some(UpdateMsg::Check),
+            )
+            .into(),
+        ),
+        UpdateState::Failed(error) => (
+            format!(
+                "{}: {error}",
+                t.tr("The last update failed", "上次更新失败")
+            ),
+            action(
+                t.tr("Try again", "重试").to_owned(),
+                Variant::Secondary,
+                Some(UpdateMsg::Check),
+            )
+            .into(),
+        ),
+    };
     super::rows(
         t,
         vec![
-            super::setting_row(t, t.tr("Updates", "更新"), status, check),
+            super::setting_row_text(
+                t,
+                t.tr("Updates", "更新"),
+                super::hint(t, description),
+                control,
+            ),
             super::setting_row(
                 t,
                 t.tr("Check on launch", "启动时检查"),
-                t.tr("Off means no network at all when RustmanX starts.", "关闭后，RustmanX 启动时不会联网。"),
-                super::switch(t, state.auto_check_updates, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled)),
+                t.tr(
+                    "Off means no network at all when RustmanX starts.",
+                    "关闭后，RustmanX 启动时不会联网。",
+                ),
+                super::switch(
+                    t,
+                    state.auto_check_updates,
+                    Message::Settings(SettingsMsg::AutoCheckUpdatesToggled),
+                ),
             ),
         ],
     )
@@ -95,9 +186,17 @@ fn creator<'a>(t: &'static Tokens) -> Element<'a, Message> {
     };
     container(
         column![
-            text(t.tr("Built by Animesh, open to work and freelance gigs.", "由 Animesh 开发，可承接工作和自由职业项目。")).size(TEXT_SM).color(t.text),
+            text(t.tr(
+                "Built by Animesh, open to work and freelance gigs.",
+                "由 Animesh 开发，可承接工作和自由职业项目。"
+            ))
+            .size(TEXT_SM)
+            .color(t.text),
             row![
-                link("github.com/animeshchaudhri", "https://github.com/animeshchaudhri"),
+                link(
+                    "github.com/animeshchaudhri",
+                    "https://github.com/animeshchaudhri"
+                ),
                 link("ac04@duck.com", "mailto:ac04@duck.com"),
                 link("animesh.us", "https://animesh.us"),
                 Space::new().width(Length::Fill),
@@ -144,29 +243,78 @@ mod tests {
         }
     }
 
-    /// The About card names this build, not the one it forked.
-    #[test]
-    fn the_about_card_names_this_build_and_links_this_fork() {
-        let dir = TempDir::new("about-name");
-        let state = crate::app::scratch_state(dir.path().to_path_buf());
-        let mut renderer =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
-                .expect("software renderer");
+    fn rendered(state: &AppState) -> Vec<String> {
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
         let mut ui = UserInterface::build(
-            view(&state, state.tokens()),
+            view(state, state.tokens()),
             iced::Size::new(900.0, 700.0),
             Cache::default(),
             &mut renderer,
         );
         let mut texts = Texts::default();
         ui.operate(&renderer, &mut texts);
+        texts.0
+    }
+
+    /// The About card names this build, not the one it forked.
+    #[test]
+    fn the_about_card_names_this_build_and_links_this_fork() {
+        let dir = TempDir::new("about-name");
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        let texts = rendered(&state);
 
         let expected = format!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
-        assert!(texts.0.iter().any(|text| text == &expected), "{:?}", texts.0);
+        assert!(texts.iter().any(|text| text == &expected), "{:?}", texts);
         assert!(
-            !texts.0.iter().any(|text| text.starts_with("Rustman ")),
+            !texts.iter().any(|text| text.starts_with("Rustman ")),
             "the bare fork name never renders: {:?}",
-            texts.0
+            texts
+        );
+    }
+
+    /// The update section carries the install and restart actions itself,
+    /// rather than offering only "Check for updates" and leaving the rest to
+    /// the status-bar chip.
+    #[cfg(feature = "self-update")]
+    #[test]
+    fn the_update_row_offers_the_next_step_for_the_state() {
+        use crate::app::UpdateState;
+
+        let dir = TempDir::new("about-updates");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let t = state.tokens();
+        let check = t.tr("Check for updates", "检查更新").to_owned();
+        let restart = t.tr("Restart to update", "重启以更新").to_owned();
+
+        state.update = UpdateState::Idle;
+        let texts = rendered(&state);
+        assert!(texts.contains(&check), "idle offers a check: {:?}", texts);
+
+        state.update = UpdateState::Ready("0.5.2-beta.5".to_owned());
+        let texts = rendered(&state);
+        assert!(
+            texts.contains(&restart),
+            "ready offers the restart: {:?}",
+            texts
+        );
+        assert!(
+            texts.iter().any(|s| s.contains("0.5.2-beta.5")),
+            "ready names the version: {:?}",
+            texts
+        );
+        assert!(!texts.contains(&check), "ready no longer offers a check");
+
+        state.update = UpdateState::Failed("disk full".to_owned());
+        let texts = rendered(&state);
+        assert!(
+            texts.iter().any(|s| s.contains("disk full")),
+            "the failure reason is shown: {:?}",
+            texts
         );
     }
 }

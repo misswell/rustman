@@ -245,7 +245,10 @@ fn body_text<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
 }
 
 /// 12/18 muted text under a label.
-fn hint<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
+pub(crate) fn hint<'a>(
+    t: &'static Tokens,
+    s: impl iced::widget::text::IntoFragment<'a>,
+) -> iced::widget::Text<'a> {
     text(s)
         .size(TEXT_SM)
         .line_height(line(LINE_SM))
@@ -259,8 +262,19 @@ pub(crate) fn setting_row<'a>(
     description: &'static str,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    setting_row_text(t, label, hint(t, description), control)
+}
+
+/// [`setting_row`] for a hint built from runtime text (an error message, a
+/// version), which cannot be `&'static`.
+pub(crate) fn setting_row_text<'a>(
+    t: &'static Tokens,
+    label: &'static str,
+    description: iced::widget::Text<'a>,
+    control: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
     row![
-        column![body_text(t, label), hint(t, description)].width(Length::Fill),
+        column![body_text(t, label), description].width(Length::Fill),
         control.into(),
     ]
     .spacing(SPACE_XL)

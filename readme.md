@@ -38,7 +38,7 @@ RustmanX is free and open source, and it will stay that way.
 - No telemetry or analytics.
 - Your collections, history and environments live on your machine.
 
-The app makes no network call you didn't ask for. The one you can turn on is the update check: **Check on launch** under Settings → About → Updates, off by default. The **Check for updates** button there works any time. Everything else happens on demand: your requests, and whatever you sync or download.
+The app makes no network call you didn't ask for. The one you can turn on is the update check: **Check on launch** under Settings → About → Updates, off by default. The **Check for updates** button there works any time; once it finds a newer release the same row offers **Download and install**, then **Restart to update**. Everything else happens on demand: your requests, and whatever you sync or download.
 
 ## Why Rustman
 
@@ -126,7 +126,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 ### Self update
 
-Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
+Settings → About → Updates checks GitHub releases and installs a newer one in place: **Check for updates**, then **Download and install**, then **Restart to update**. The same steps sit on the status-bar chip, so an update is never only announced. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
 
 ## Scripting
 
