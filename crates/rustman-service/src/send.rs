@@ -83,6 +83,7 @@ impl Service {
         saved.digest_user = raw.digest_user;
         saved.digest_pass = raw.digest_pass;
         saved.oauth_profile_id = raw.oauth_profile_id;
+        saved.aws_sigv4 = raw.aws_sigv4;
         saved.api_key_name = raw.api_key_name;
         saved.api_key_value = raw.api_key_value;
         saved.api_key_location = raw.api_key_location;

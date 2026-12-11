@@ -43,7 +43,17 @@ pub fn is_credential_name(name: &str) -> bool {
         .rsplit(|c: char| !c.is_ascii_alphanumeric())
         .next()
         .unwrap_or_default();
-    CREDENTIAL_WORDS.iter().any(|word| last.ends_with(word))
+    matches!(
+        name.as_str(),
+        "x-amz-credential"
+            | "x-amz-date"
+            | "x-amz-content-sha256"
+            | "accesskeyid"
+            | "access_key_id"
+            | "aws_access_key_id"
+            | "x-amz-server-side-encryption-customer-key-md5"
+            | "x-amz-copy-source-server-side-encryption-customer-key-md5"
+    ) || CREDENTIAL_WORDS.iter().any(|word| last.ends_with(word))
         && !NOT_CREDENTIALS.iter().any(|other| name.ends_with(other))
 }
 
@@ -77,6 +87,7 @@ pub fn strip_secrets(request: &mut SavedRequest) {
         .map(|field| &mut field.value);
     for value in auth
         .into_iter()
+        .chain(request.aws_sigv4.credentials_mut())
         .chain(cookies)
         .chain(headers)
         .chain(form_fields)
@@ -226,6 +237,11 @@ mod tests {
         request.jwt_secret = "signing".into();
         request.jwt_subject = "user-1".into();
         request.cookie_string = "sid=abc".into();
+        request.aws_sigv4.access_key = "AKIDEXAMPLE".into();
+        request.aws_sigv4.secret_key = "aws-secret".into();
+        request.aws_sigv4.session_token = "aws-session".into();
+        request.aws_sigv4.region = "us-east-1".into();
+        request.aws_sigv4.service = "execute-api".into();
 
         strip_secrets(&mut request);
 
@@ -234,6 +250,11 @@ mod tests {
         assert_eq!(request.api_key_value, "");
         assert_eq!(request.jwt_secret, "");
         assert_eq!(request.cookie_string, "");
+        assert_eq!(request.aws_sigv4.access_key, "");
+        assert_eq!(request.aws_sigv4.secret_key, "");
+        assert_eq!(request.aws_sigv4.session_token, "");
+        assert_eq!(request.aws_sigv4.region, "us-east-1");
+        assert_eq!(request.aws_sigv4.service, "execute-api");
         assert_eq!(
             (
                 request.basic_user.as_str(),

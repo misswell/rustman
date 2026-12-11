@@ -72,6 +72,94 @@ async fn curl_digest_import_keeps_credentials_private() {
 }
 
 #[tokio::test]
+async fn aws_sigv4_saved_and_raw_sends_share_signing_and_private_outputs() {
+    use rustman_service::rpc::dispatch;
+
+    let dir = TempDir::new("service-aws-sigv4");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service.create_collection("AWS", Origin::Mcp).await.unwrap();
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let (saved_url, saved_server) = serve_once(ok);
+    let (raw_url, raw_server) = serve_once(ok);
+    let credentials = json!({
+        "access_key": "AKIDEXAMPLE",
+        "secret_key": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+        "session_token": "session-token",
+        "region": "us-east-1",
+        "service": "execute-api",
+    });
+    let created = dispatch(
+        &service,
+        "requests.create",
+        json!({
+            "collection_id": collection.id,
+            "name": "signed",
+            "url": saved_url,
+            "auth_type": "aws-sig-v4",
+            "aws_sigv4": credentials,
+        }),
+    )
+    .await
+    .unwrap();
+    let id = created["id"].as_str().unwrap();
+    let sent = dispatch(&service, "requests.send", json!({"id": id}))
+        .await
+        .unwrap();
+    let raw = dispatch(
+        &service,
+        "requests.send_raw",
+        json!({
+            "url": raw_url,
+            "method": "GET",
+            "auth_type": "aws-sig-v4",
+            "aws_sigv4": {
+                "access_key": "raw-access",
+                "secret_key": "raw-secret",
+                "session_token": "raw-token",
+                "region": "eu-west-1",
+                "service": "s3",
+            },
+        }),
+    )
+    .await
+    .unwrap();
+
+    for (result, server, region) in [
+        (&sent, saved_server, "us-east-1"),
+        (&raw, raw_server, "eu-west-1"),
+    ] {
+        assert_eq!(result["response"]["status"], 200, "{result}");
+        let wire = server.join().unwrap();
+        assert!(
+            wire.lines()
+                .any(|line| line.starts_with("authorization: AWS4-HMAC-SHA256 Credential=")),
+            "{wire}"
+        );
+        assert!(wire.contains(&format!("{region}/")), "{wire}");
+        assert!(wire.contains("x-amz-security-token: "));
+    }
+
+    for output in [created.to_string(), sent.to_string(), raw.to_string()] {
+        for secret in [
+            "AKIDEXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+            "session-token",
+            "raw-access",
+            "raw-secret",
+            "raw-token",
+        ] {
+            assert!(
+                !output.contains(secret),
+                "private output leaked {secret}: {output}"
+            );
+        }
+    }
+    assert_eq!(created["aws_sigv4"]["access_key"], "***");
+    assert_eq!(created["aws_sigv4"]["secret_key"], "***");
+    assert_eq!(created["aws_sigv4"]["session_token"], "***");
+}
+
+#[tokio::test]
 async fn postman_migration_survives_reopening_and_respects_export_permissions() {
     let dir = TempDir::new("service-postman-migration");
     let service = Service::open_owned(dir.path()).await.unwrap();

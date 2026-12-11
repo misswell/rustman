@@ -54,6 +54,8 @@ pub struct DraftInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_profile_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aws_sigv4: Option<AwsSigV4Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_value: Option<String>,
@@ -71,6 +73,23 @@ pub struct DraftInput {
     pub pre_request_script: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_script: Option<String>,
+}
+
+/// Used when auth_type is "aws-sigv4". Each field can contain variable references.
+#[derive(Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct AwsSigV4Input {
+    pub access_key: String,
+    pub secret_key: String,
+    pub session_token: String,
+    pub region: String,
+    pub service: String,
+}
+
+impl std::fmt::Debug for AwsSigV4Input {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AwsSigV4Input").finish_non_exhaustive()
+    }
 }
 
 // -- Requests ---------------------------------------------------------------
@@ -188,6 +207,8 @@ pub struct SendRawRequestInput {
     pub digest_pass: String,
     #[serde(default)]
     pub oauth_profile_id: String,
+    #[serde(default)]
+    pub aws_sigv4: AwsSigV4Input,
     #[serde(default)]
     pub api_key_name: String,
     #[serde(default)]

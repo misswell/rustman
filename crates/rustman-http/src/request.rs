@@ -17,6 +17,7 @@ use crate::response::ACCEPTED_ENCODINGS;
 pub(crate) struct Built {
     pub(crate) request: reqwest::Request,
     pub(crate) digest: Option<(String, String)>,
+    pub(crate) aws_signed: bool,
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
@@ -34,6 +35,9 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     let has_payload =
         !headers.is_empty() || !matches!(auth, Auth::None) || !matches!(body, ResolvedBody::None);
     let multipart = body.is_multipart();
+    if multipart && matches!(auth, Auth::AwsSigV4(_)) {
+        return Err(crate::aws_sigv4::SigningError::Streaming.into());
+    }
     if matches!(&body, ResolvedBody::Multipart(_)) {
         // The multipart encoder supplies the only Content-Type with its boundary.
         headers.retain(|name, _| !name.eq_ignore_ascii_case(CONTENT_TYPE.as_str()));
@@ -48,15 +52,21 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     )?
     .build()
     .map_err(SendError::Transport)?;
-    let digest = if let Auth::Digest { user, pass } = auth {
-        // Neither a manual row nor Basic auth from URL userinfo can preempt the challenge.
-        request.headers_mut().remove(AUTHORIZATION);
-        Some((user, pass))
-    } else {
-        None
+    let (digest, aws_signed) = match auth {
+        Auth::Digest { user, pass } => {
+            // Neither a manual row nor Basic auth from URL userinfo can preempt the challenge.
+            request.headers_mut().remove(AUTHORIZATION);
+            (Some((user, pass)), false)
+        }
+        Auth::AwsSigV4(config) => {
+            crate::aws_sigv4::sign(&mut request, &config, time::OffsetDateTime::now_utc())?;
+            (None, true)
+        }
+        _ => (None, false),
     };
     Ok(Built {
         request,
+        aws_signed,
         digest,
         has_payload,
     })

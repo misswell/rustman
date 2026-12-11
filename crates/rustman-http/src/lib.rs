@@ -3,6 +3,7 @@
 //! [`websocket`] drives WebSocket connections.
 
 mod auth;
+mod aws_sigv4;
 mod client;
 mod client_certificate;
 mod digest;

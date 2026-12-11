@@ -173,6 +173,9 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
     ] {
         mask(field);
     }
+    for field in out.aws_sigv4.credentials_mut() {
+        mask(field);
+    }
     for header in &mut out.headers {
         if is_credential_name(&header.key) {
             mask(&mut header.value);

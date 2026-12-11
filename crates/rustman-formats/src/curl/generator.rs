@@ -11,6 +11,9 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
                 .to_owned(),
         );
     }
+    if matches!(req.auth, Auth::AwsSigV4(_)) {
+        return Err("cURL export is unavailable for AWS Signature V4 requests".to_owned());
+    }
     let body = body_args(&req.body)?;
     let mut parts = Vec::new();
     match (&req.method, body.is_empty()) {
