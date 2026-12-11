@@ -395,5 +395,12 @@ mod tests {
         );
         let plain = "https://x.io/a?page=2&key={{key}}";
         assert_eq!(redact_url(plain), plain);
+        assert_eq!(
+            redact_url_with_query_key(
+                "https://example.test/?q=hello&app%20id=fixture",
+                Some("app id"),
+            ),
+            "https://example.test/?q=hello&app%20id=***",
+        );
     }
 }

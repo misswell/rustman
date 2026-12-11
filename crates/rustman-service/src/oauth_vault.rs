@@ -19,7 +19,7 @@ impl Credential {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Clone, Copy, Debug, Error)]
 pub(crate) enum VaultError {
     #[error("Rustman could not access the operating system’s credential store")]
     Unavailable,

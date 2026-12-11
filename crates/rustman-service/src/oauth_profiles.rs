@@ -607,6 +607,20 @@ mod tests {
                 .contains("fixture-access")
         );
         assert!(service.oauth_status(&id).await.unwrap().has_access_token);
+        let rejection = HttpResponse {
+            status: 401,
+            headers: HashMap::from([(
+                "www-authenticate".to_owned(),
+                "Bearer realm=\"fixture\", error=\"invalid_token\"".to_owned(),
+            )]),
+            ..HttpResponse::default()
+        };
+        service.observe_oauth_response(&id, "fixture-expired", &rejection);
+        assert!(service.oauth_status(&id).await.unwrap().has_access_token);
+        service.observe_oauth_response(&id, "fixture-access", &rejection);
+        let status = service.oauth_status(&id).await.unwrap();
+        assert!(!status.has_access_token);
+        assert!(status.has_saved_refresh);
     }
 
     #[tokio::test]
