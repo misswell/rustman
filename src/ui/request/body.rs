@@ -26,7 +26,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         .padding([24, 8])
         .into(),
 
-        BodyType::Json | BodyType::Text => tab
+        BodyType::Json | BodyType::Text | BodyType::Xml | BodyType::Html => tab
             .body_editor
             .view()
             .map(|m| Message::Request(RequestMsg::BodyEdited(m))),

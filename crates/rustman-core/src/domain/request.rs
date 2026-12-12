@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::text::is_json_document;
 use crate::url::{decode_query_component, encode_query_component, split_fragment};
 
 /// The HTTP methods a request can use.
@@ -70,9 +71,36 @@ pub enum BodyType {
     None,
     Json,
     Text,
+    Xml,
+    Html,
     FormData,
     UrlEncoded,
     GraphQL,
+}
+
+impl BodyType {
+    /// The structured raw-body type implied by a Content-Type header.
+    ///
+    /// This is used when importing saved requests and pasted commands. With
+    /// no header, a JSON document is still JSON because that is the useful
+    /// default for an API workbench; everything else remains ordinary text.
+    pub fn for_raw_text(content_type: Option<&str>, text: &str) -> Self {
+        let media_type = content_type
+            .and_then(|value| value.split(';').next())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase);
+        match media_type.as_deref() {
+            Some("application/json" | "text/json") => Self::Json,
+            Some(media_type) if media_type.ends_with("+json") => Self::Json,
+            Some("application/xml" | "text/xml") => Self::Xml,
+            Some(media_type) if media_type.ends_with("+xml") => Self::Xml,
+            Some("text/html" | "application/xhtml+xml") => Self::Html,
+            Some(_) => Self::Text,
+            None if is_json_document(text) => Self::Json,
+            None => Self::Text,
+        }
+    }
 }
 
 /// Explicit credentials and signing scope for an AWS Signature Version 4 request.
@@ -423,6 +451,40 @@ mod graphql_tests {
         let err = graphql_body("{ me }", "{oops").unwrap_err();
         assert!(err.contains("not valid JSON"), "{err}");
         assert!(graphql_body("{ me }", "[1, 2]").is_err());
+    }
+}
+
+#[cfg(test)]
+mod raw_body_type_tests {
+    use super::*;
+
+    #[test]
+    fn content_type_selects_structured_text_bodies() {
+        assert_eq!(
+            BodyType::for_raw_text(Some("application/problem+json; charset=utf-8"), "{}"),
+            BodyType::Json
+        );
+        assert_eq!(
+            BodyType::for_raw_text(Some("application/atom+xml"), "<feed/>"),
+            BodyType::Xml
+        );
+        assert_eq!(
+            BodyType::for_raw_text(Some("text/html; charset=utf-8"), "<p>Hi</p>"),
+            BodyType::Html
+        );
+        assert_eq!(
+            BodyType::for_raw_text(Some("text/plain"), "{\"not\": \"json\"}"),
+            BodyType::Text
+        );
+    }
+
+    #[test]
+    fn without_a_content_type_json_is_sniffed_and_everything_else_is_text() {
+        assert_eq!(
+            BodyType::for_raw_text(None, "{\"ok\": true}"),
+            BodyType::Json
+        );
+        assert_eq!(BodyType::for_raw_text(None, "<note/>"), BodyType::Text);
     }
 }
 

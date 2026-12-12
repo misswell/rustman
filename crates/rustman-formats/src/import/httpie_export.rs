@@ -63,6 +63,8 @@ pub fn import(json: &str) -> Result<Vec<ImportedCollection>, String> {
             Some("json") => BodyType::Json,
             Some("graphql") => BodyType::GraphQL,
             Some("text" | "plain") => BodyType::Text,
+            Some("xml") => BodyType::Xml,
+            Some("html") => BodyType::Html,
             Some("form" | "form-data") => BodyType::FormData,
             _ => {
                 let trimmed = body.trim();

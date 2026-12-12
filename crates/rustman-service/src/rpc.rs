@@ -457,12 +457,14 @@ fn parse_body_type(kind: &str) -> Result<BodyType, ServiceError> {
         "none" | "" => BodyType::None,
         "json" => BodyType::Json,
         "text" => BodyType::Text,
+        "xml" => BodyType::Xml,
+        "html" => BodyType::Html,
         "form" | "form_data" | "multipart" => BodyType::FormData,
         "urlencoded" | "url_encoded" => BodyType::UrlEncoded,
         "graphql" => BodyType::GraphQL,
         other => {
             return Err(ServiceError::Invalid(format!(
-                "unknown body type '{other}'; use none, json, text, form or graphql"
+                "unknown body type '{other}'; use none, json, text, xml, html, form, urlencoded or graphql"
             )));
         }
     })
@@ -1725,5 +1727,12 @@ mod tests {
         truncate_text(&mut text, DEFAULT_VIEW_BYTES);
         assert!(text.len() <= DEFAULT_VIEW_BYTES);
         assert!(text.is_char_boundary(text.len()));
+    }
+
+    #[test]
+    fn raw_body_type_names_include_xml_and_html() {
+        assert_eq!(parse_body_type("xml").unwrap(), BodyType::Xml);
+        assert_eq!(parse_body_type("html").unwrap(), BodyType::Html);
+        assert_eq!(parse_body_type("json").unwrap(), BodyType::Json);
     }
 }

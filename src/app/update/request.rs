@@ -337,10 +337,10 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 // JSON paints the whole buffer as malformed.
                 let looks_json = tab.body_editor.looks_structural()
                     && !matches!(tab.body_type, BodyType::GraphQL);
-                let syntax = if body_syntax(&tab.body_type) == "json" || looks_json {
-                    "json"
-                } else {
-                    "txt"
+                let syntax = match body_syntax(&tab.body_type) {
+                    declared @ ("json" | "xml" | "html") => declared,
+                    _ if looks_json => "json",
+                    _ => "txt",
                 };
                 tab.body_editor.set_syntax(syntax);
             }
@@ -1565,6 +1565,28 @@ mod curl_export_tests {
     }
 
     #[test]
+    fn xml_and_html_curl_commands_keep_their_body_modes() {
+        for (body_type, content_type, syntax, body) in [
+            (BodyType::Xml, "application/xml", "xml", "<note>hi</note>"),
+            (BodyType::Html, "text/html", "html", "<p>hi</p>"),
+        ] {
+            let mut tab = RequestTabState::new();
+            tab.method = HttpMethod::Post;
+            tab.set_url("https://x.io".into());
+            tab.body_type = body_type.clone();
+            tab.reset_body_editor(body);
+            let cmd = export(&tab);
+            assert!(cmd.contains(content_type), "{cmd}");
+
+            let mut back = RequestTabState::new();
+            apply_parsed_command(&mut back, curl::parse(&cmd), cmd.len());
+            assert_eq!(back.body_type, body_type);
+            assert_eq!(back.body_editor.syntax(), syntax);
+            assert_eq!(back.body_editor.content(), body);
+        }
+    }
+
+    #[test]
     fn digest_curl_round_trips_through_the_auth_tab() {
         let mut tab = RequestTabState::new();
         tab.set_url("https://x.io".into());
@@ -2650,11 +2672,8 @@ fn apply_parsed_command(
 
     let has_body = body.is_some();
     if let Some(body) = body.filter(|_| urlencoded_fields.is_empty()) {
-        let is_json = content_type.as_deref().is_some_and(|ct| ct.contains("json"))
-            || rustman_core::text::is_json_document(&body);
-        let (body_type, syntax) = if is_json { (BodyType::Json, "json") } else { (BodyType::Text, "txt") };
-        tab.body_type = body_type;
-        tab.body_editor = make_code_editor(&body, syntax);
+        tab.body_type = BodyType::for_raw_text(content_type.as_deref(), &body);
+        tab.body_editor = make_code_editor(&body, body_syntax(&tab.body_type));
     }
 
     let mut uploads = Vec::new();

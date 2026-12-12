@@ -23,10 +23,12 @@ const TABS: [(RequestTab, &str, &str); 5] = [
     (RequestTab::Scripts, "Scripts", "脚本"),
 ];
 
-const BODY_TYPES: [(BodyType, &str, &str); 6] = [
+const BODY_TYPES: [(BodyType, &str, &str); 8] = [
     (BodyType::None, "None", "无"),
     (BodyType::Json, "JSON", "JSON"),
     (BodyType::Text, "Text", "文本"),
+    (BodyType::Xml, "XML", "XML"),
+    (BodyType::Html, "HTML", "HTML"),
     (BodyType::FormData, "Form", "表单"),
     (BodyType::UrlEncoded, "URL Encoded", "URL 编码"),
     (BodyType::GraphQL, "GraphQL", "GraphQL"),
@@ -108,7 +110,10 @@ fn body_type_entries<'a>(tab: &RequestTabState, t: &Tokens) -> Vec<Entry<'a, Mes
                 .into()
         })
         .collect();
-    if matches!(tab.body_type, BodyType::Json | BodyType::Text) {
+    if matches!(
+        tab.body_type,
+        BodyType::Json | BodyType::Text | BodyType::Xml | BodyType::Html
+    ) {
         entries.push(Entry::Separator);
         entries.push(
             Item::new(t.tr("Indent with tabs", "使用制表符缩进"), Message::Request(RequestMsg::ToggleBodyIndentStyle))

@@ -266,14 +266,12 @@ impl Service {
                 .collect();
         } else if let Some(body) = parsed.body {
             request.body = body;
-            request.body_type = if request.headers.iter().any(|header| {
-                header.key.eq_ignore_ascii_case("content-type")
-                    && header.value.to_ascii_lowercase().contains("json")
-            }) {
-                BodyType::Json
-            } else {
-                BodyType::Text
-            };
+            let content_type = request
+                .headers
+                .iter()
+                .find(|header| header.enabled && header.key.eq_ignore_ascii_case("content-type"))
+                .map(|header| header.value.as_str());
+            request.body_type = BodyType::for_raw_text(content_type, &request.body);
         } else if !parsed.form.is_empty() {
             request.body_type = BodyType::FormData;
         }

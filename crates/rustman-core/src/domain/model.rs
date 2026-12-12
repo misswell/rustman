@@ -58,6 +58,8 @@ pub enum BodyKind {
     None,
     Json,
     Text,
+    Xml,
+    Html,
     Form,
     UrlEncoded,
     GraphQl,
@@ -80,6 +82,8 @@ pub enum Body<'a> {
     None,
     Json(&'a str),
     Text(&'a str),
+    Xml(&'a str),
+    Html(&'a str),
     Form(&'a [FormField]),
     UrlEncoded(&'a [FormField]),
     GraphQl { query: &'a str, variables: &'a str },
@@ -102,6 +106,8 @@ fn select_body<'a>(
         BodyKind::None => Body::None,
         BodyKind::Json => Body::Json(text),
         BodyKind::Text => Body::Text(text),
+        BodyKind::Xml => Body::Xml(text),
+        BodyKind::Html => Body::Html(text),
         BodyKind::Form => Body::Form(form),
         BodyKind::UrlEncoded => Body::UrlEncoded(form),
         BodyKind::GraphQl => Body::GraphQl {
@@ -487,6 +493,8 @@ impl From<BodyType> for BodyKind {
             BodyType::None => Self::None,
             BodyType::Json => Self::Json,
             BodyType::Text => Self::Text,
+            BodyType::Xml => Self::Xml,
+            BodyType::Html => Self::Html,
             BodyType::FormData => Self::Form,
             BodyType::UrlEncoded => Self::UrlEncoded,
             BodyType::GraphQL => Self::GraphQl,
@@ -500,6 +508,8 @@ impl From<BodyKind> for BodyType {
             BodyKind::None => Self::None,
             BodyKind::Json => Self::Json,
             BodyKind::Text => Self::Text,
+            BodyKind::Xml => Self::Xml,
+            BodyKind::Html => Self::Html,
             BodyKind::Form => Self::FormData,
             BodyKind::UrlEncoded => Self::UrlEncoded,
             BodyKind::GraphQl => Self::GraphQL,
@@ -966,6 +976,10 @@ mod tests {
         assert_eq!(body.effective(), Body::None, "text is present but not sent");
         body.kind = BodyKind::Json;
         assert_eq!(body.effective(), Body::Json("{\"a\":1}"));
+        body.kind = BodyKind::Xml;
+        assert_eq!(body.effective(), Body::Xml("{\"a\":1}"));
+        body.kind = BodyKind::Html;
+        assert_eq!(body.effective(), Body::Html("{\"a\":1}"));
         body.kind = BodyKind::GraphQl;
         assert_eq!(
             body.effective(),
@@ -999,6 +1013,8 @@ mod tests {
             BodyKind::None,
             BodyKind::Json,
             BodyKind::Text,
+            BodyKind::Xml,
+            BodyKind::Html,
             BodyKind::Form,
             BodyKind::UrlEncoded,
             BodyKind::GraphQl,

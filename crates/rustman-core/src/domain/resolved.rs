@@ -136,6 +136,8 @@ impl<'a> Sendable<'a> {
         let implied_type = match self.body {
             Body::Json(_) | Body::GraphQl { .. } => Some("application/json"),
             Body::Text(_) => Some("text/plain"),
+            Body::Xml(_) => Some("application/xml"),
+            Body::Html(_) => Some("text/html"),
             Body::None | Body::Form(_) | Body::UrlEncoded(_) => None,
         };
         if let Some(content_type) = implied_type
@@ -165,6 +167,7 @@ fn resolve_body<'a>(
         Body::None => ResolvedBody::None,
         Body::Json(text) => ResolvedBody::Json(sub(text)),
         Body::Text(text) => ResolvedBody::Text(sub(text)),
+        Body::Xml(text) | Body::Html(text) => ResolvedBody::Text(sub(text)),
         Body::GraphQl { query, variables } => ResolvedBody::GraphQl {
             query: sub(query),
             variables: sub(variables),
@@ -375,6 +378,26 @@ mod tests {
             resolved.headers.iter().collect::<Vec<_>>(),
             [("content-type", "text/csv")]
         );
+    }
+
+    #[test]
+    fn xml_and_html_bodies_get_their_content_types() {
+        let mut req = request();
+        req.body.kind = BodyKind::Xml;
+        req.body.text = "<note>{{id}}</note>".into();
+        let vars = env(&[("id", "7")]);
+        let resolved = req.resolve(Some(&vars));
+        assert_eq!(
+            resolved.headers.get("Content-Type"),
+            Some("application/xml")
+        );
+        assert_eq!(resolved.body, ResolvedBody::Text("<note>7</note>".into()));
+
+        req.body.kind = BodyKind::Html;
+        req.body.text = "<p>{{id}}</p>".into();
+        let resolved = req.resolve(Some(&vars));
+        assert_eq!(resolved.headers.get("Content-Type"), Some("text/html"));
+        assert_eq!(resolved.body, ResolvedBody::Text("<p>7</p>".into()));
     }
 
     #[test]

@@ -351,7 +351,10 @@ fn saved_request_variants_golden_reads_back() {
     let name = "saved_request_variants.json";
     let reqs: Vec<SavedRequest> = decode(name);
     let methods: Vec<&HttpMethod> = reqs.iter().map(|r| &r.method).collect();
-    assert_eq!(methods, HttpMethod::all().iter().collect::<Vec<_>>());
+    assert!(
+        methods.starts_with(&HttpMethod::all().iter().collect::<Vec<_>>()),
+        "{methods:?}"
+    );
     // This fixture predates server-challenged and computed auth schemes.
     for auth in every_auth_type()
         .into_iter()
@@ -436,6 +439,17 @@ fn legacy_saved_request_reads_with_defaults() {
 fn legacy_saved_request_resaves_to_golden() {
     let r: SavedRequest = decode("legacy/saved_request_2026_08.json");
     assert_golden("legacy_saved_request_2026_08.resaved.json", &as_written(&r));
+}
+
+#[test]
+fn request_variants_from_before_xml_and_html_still_load() {
+    let reqs: Vec<SavedRequest> =
+        decode("legacy/saved_request_variants_2026_12_xml_html.json");
+    assert_eq!(reqs.len(), 7);
+    assert!(
+        reqs.iter()
+            .all(|r| !matches!(r.body_type, BodyType::Xml | BodyType::Html))
+    );
 }
 
 // ── Request model ─────────────────────────────────────────────────────────────

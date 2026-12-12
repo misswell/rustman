@@ -1057,18 +1057,17 @@ impl ImportedBody {
     }
 }
 
-/// A raw body's type from Postman's `language`. Every language but `json`
-/// (text, xml, html, javascript) is text Rustman sends as is. Older exports
-/// have no language, so then the text itself decides.
+/// A raw body's type from Postman's `language`. XML and HTML keep their editor
+/// modes so a round trip does not silently downgrade them to plain text. Older
+/// exports have no language, so then the text itself decides.
 fn raw_body_type(language: Option<&str>, text: &str) -> BodyType {
-    let is_json = match language {
-        Some(language) => language == "json",
-        None => is_json_document(text),
-    };
-    if is_json {
-        BodyType::Json
-    } else {
-        BodyType::Text
+    match language {
+        Some("json") => BodyType::Json,
+        Some("xml") => BodyType::Xml,
+        Some("html") => BodyType::Html,
+        Some(_) => BodyType::Text,
+        None if is_json_document(text) => BodyType::Json,
+        None => BodyType::Text,
     }
 }
 
@@ -1506,6 +1505,8 @@ fn export_body(req: &SavedRequest) -> Value {
     match req.body_type {
         BodyType::Json => raw_body(&req.body, "json"),
         BodyType::Text => raw_body(&req.body, "text"),
+        BodyType::Xml => raw_body(&req.body, "xml"),
+        BodyType::Html => raw_body(&req.body, "html"),
         BodyType::FormData => export_form(&req.form_data_fields, req.force_multipart),
         BodyType::UrlEncoded => {
             let fields: Vec<_> = req
@@ -2571,7 +2572,12 @@ mod import_export_tests {
     #[test]
     fn raw_body_type_follows_the_language_then_the_text() {
         assert_eq!(raw_body_type(Some("json"), "{{payload}}"), BodyType::Json);
-        for language in ["text", "xml", "html", "javascript"] {
+        assert_eq!(raw_body_type(Some("xml"), "{{payload}}"), BodyType::Xml);
+        assert_eq!(
+            raw_body_type(Some("html"), "<p>{{value}}</p>"),
+            BodyType::Html
+        );
+        for language in ["text", "javascript"] {
             assert_eq!(
                 raw_body_type(Some(language), "{\"a\": 1}"),
                 BodyType::Text,
@@ -2582,6 +2588,27 @@ mod import_export_tests {
         assert_eq!(raw_body_type(None, "[1, 2]"), BodyType::Json);
         assert_eq!(raw_body_type(None, "<note>hi</note>"), BodyType::Text);
         assert_eq!(raw_body_type(None, ""), BodyType::Text);
+    }
+
+    #[test]
+    fn xml_and_html_bodies_export_with_their_postman_languages() {
+        for (body_type, language, text) in [
+            (BodyType::Xml, "xml", "<note>hi</note>"),
+            (BodyType::Html, "html", "<p>hi</p>"),
+        ] {
+            let mut req = SavedRequest::new_in("c".into(), "r".into());
+            req.body_type = body_type.clone();
+            req.body = text.into();
+            let exported = export_body(&req);
+            assert_eq!(exported["mode"], "raw");
+            assert_eq!(exported["options"]["raw"]["language"], language);
+
+            let postman: PostmanBody = serde_json::from_value(exported).unwrap();
+            assert_eq!(
+                ImportedBody::from_postman(Some(&postman)).body_type,
+                body_type
+            );
+        }
     }
 
     #[test]

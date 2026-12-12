@@ -333,7 +333,10 @@ pub fn every_body_type() -> Vec<BodyType> {
         BodyType::None,
         BodyType::Json,
         BodyType::Text,
+        BodyType::Xml,
+        BodyType::Html,
         BodyType::FormData,
+        BodyType::UrlEncoded,
         BodyType::GraphQL,
     ];
     for b in &all {
@@ -341,6 +344,8 @@ pub fn every_body_type() -> Vec<BodyType> {
             BodyType::None
             | BodyType::Json
             | BodyType::Text
+            | BodyType::Xml
+            | BodyType::Html
             | BodyType::FormData
             | BodyType::UrlEncoded
             | BodyType::GraphQL => {}
@@ -485,7 +490,7 @@ pub fn full_saved_request() -> SavedRequest {
     }
 }
 
-/// Seven requests: one per HTTP method, covering every auth type, every body
+/// Ten requests: one per HTTP method, covering every auth type, every body
 /// type and both API-key locations, each with the fields its kind uses.
 pub fn request_variants() -> Vec<SavedRequest> {
     let mut none = blank_request("req-get", "List products");
@@ -509,6 +514,18 @@ pub fn request_variants() -> Vec<SavedRequest> {
     bearer.bearer_token = "{{token}}".into();
     bearer.body_type = BodyType::Text;
     bearer.body = "Plain text, with \"quotes\" and a\nnewline.".into();
+
+    let mut xml = blank_request("req-post-xml", "Publish XML event");
+    xml.method = HttpMethod::Post;
+    xml.url = "{{base_url}}/events.xml".into();
+    xml.body_type = BodyType::Xml;
+    xml.body = "<event><name>{{name}}</name></event>".into();
+
+    let mut html = blank_request("req-post-html", "Render preview");
+    html.method = HttpMethod::Post;
+    html.url = "{{base_url}}/preview".into();
+    html.body_type = BodyType::Html;
+    html.body = "<p>Hello {{name}}</p>".into();
 
     let mut api_key_header = blank_request("req-patch", "Upload image");
     api_key_header.method = HttpMethod::Patch;
@@ -547,6 +564,15 @@ pub fn request_variants() -> Vec<SavedRequest> {
     api_key_query.body_type = BodyType::Json;
     api_key_query.body = "{}".into();
 
+    let mut urlencoded = blank_request("req-post-form", "Sign in");
+    urlencoded.method = HttpMethod::Post;
+    urlencoded.url = "{{base_url}}/session".into();
+    urlencoded.body_type = BodyType::UrlEncoded;
+    urlencoded.form_data_fields = form_fields()
+        .into_iter()
+        .filter(|field| field.field_type == FormFieldType::Text)
+        .collect();
+
     let mut out = vec![
         none,
         basic,
@@ -555,6 +581,9 @@ pub fn request_variants() -> Vec<SavedRequest> {
         jwt,
         cookie,
         api_key_query,
+        xml,
+        html,
+        urlencoded,
     ];
     for (i, r) in out.iter_mut().enumerate() {
         r.sort_order = i64::try_from(i).expect("a handful of variants");
