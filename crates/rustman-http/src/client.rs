@@ -5,7 +5,7 @@ use reqwest::redirect::Policy;
 use reqwest::tls::Version;
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy};
 
-const USER_AGENT: &str = concat!("rustman/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("rustman/", env!("CARGO_PKG_VERSION"));
 
 /// Hosts never sent through a proxy, whatever the environment says: a
 /// proxy can't reach the user's own machine, and browsers bypass it too.

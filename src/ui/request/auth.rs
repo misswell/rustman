@@ -54,6 +54,10 @@ const AUTH_TYPES: &[Choice] = &[
         label: "Digest Auth",
     },
     Choice {
+        id: "ntlm",
+        label: "NTLM",
+    },
+    Choice {
         id: "apikey",
         label: "API Key",
     },
@@ -208,6 +212,55 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
                 .spacing(6)
                 .align_y(Alignment::Center),
                 hint(t.tr("Responds to a server Digest challenge", "响应服务器的 Digest 认证质询")),
+            ]
+            .spacing(6)
+            .into()
+        }
+
+        AuthType::Ntlm => {
+            let (eye_icon, eye_tip) = if tab.show_ntlm_pass {
+                (eye_closed(), t.tr("Hide password", "隐藏密码"))
+            } else {
+                (eye(), t.tr("Show password", "显示密码"))
+            };
+
+            column![
+                labeled_input(
+                    t.tr("Username", "用户名"),
+                    t.tr("Username", "用户名"),
+                    &tab.ntlm_user,
+                    |s| Message::Request(RequestMsg::NtlmUserChanged(s)),
+                ),
+                row![
+                    labeled_input_secure(
+                        t.tr("Password", "密码"),
+                        t.tr("Password", "密码"),
+                        &tab.ntlm_pass,
+                        !tab.show_ntlm_pass,
+                        |s| Message::Request(RequestMsg::NtlmPassChanged(s)),
+                    ),
+                    tip(
+                        button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
+                            .on_press_maybe((!tab.ntlm_pass.is_empty()).then_some(
+                                Message::Request(RequestMsg::ToggleNtlmPassVisibility),
+                            ))
+                            .style(styles::ghost_button)
+                            .padding(6),
+                        eye_tip,
+                    ),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+                labeled_input(
+                    t.tr("Domain", "域"),
+                    t.tr("Optional AD domain", "可选 AD 域"),
+                    &tab.ntlm_domain,
+                    |s| Message::Request(RequestMsg::NtlmDomainChanged(s)),
+                ),
+                hint(t.tr(
+                    "Negotiates NTLM over one HTTP/1.1 connection",
+                    "通过单个 HTTP/1.1 连接协商 NTLM",
+                )),
             ]
             .spacing(6)
             .into()

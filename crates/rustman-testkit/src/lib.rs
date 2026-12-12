@@ -4,11 +4,12 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use base64::Engine as _;
 use rustman_core::domain::collection::{Collection, SavedRequest};
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
@@ -17,6 +18,10 @@ use rustman_core::domain::request::{
     ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
 use serde_json::Value;
+use sspi::{
+    AuthIdentity, BufferType, CredentialUse, DataRepresentation, Ntlm, SecurityBuffer,
+    SecurityStatus, ServerRequestFlags, Sspi as _, SspiImpl as _, Username,
+};
 
 /// A fresh directory under the system temp dir, removed on drop, so a test
 /// that panics halfway still cleans up. Tests never touch the user's real
@@ -136,6 +141,140 @@ pub fn serve_once(response: impl Into<Vec<u8>>) -> (String, JoinHandle<String>) 
     (url, server)
 }
 
+pub struct NtlmFixture {
+    pub requests: Vec<String>,
+}
+
+/// Serves a real NTLM handshake on one HTTP/1.1 connection, validating the
+/// client's username, domain and password, then answering the user request
+/// with `200 authenticated`.
+pub fn serve_ntlm(username: &str, domain: &str, pass: &str) -> (String, JoinHandle<NtlmFixture>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let url = format!(
+        "http://{}/private",
+        listener.local_addr().expect("local address"),
+    );
+    let username = username.to_owned();
+    let domain = domain.to_owned();
+    let pass = pass.to_owned();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a client connects");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("set a read timeout");
+        let mut ntlm = Ntlm::new();
+        let username = Username::new(&username, Some(&domain)).expect("valid username");
+        let identity = AuthIdentity {
+            username,
+            password: pass.into(),
+        };
+        let mut credentials = ntlm
+            .acquire_credentials_handle()
+            .with_credential_use(CredentialUse::Inbound)
+            .with_auth_data(&identity)
+            .execute(&mut ntlm)
+            .expect("server credentials");
+
+        let probe = read_wire_request(&mut stream);
+        assert!(probe.starts_with("HEAD /private "), "{probe}");
+        assert!(!probe.to_ascii_lowercase().contains("authorization:"));
+        write_ntlm_response(&mut stream, "401 Unauthorized", "", None);
+
+        let negotiate = read_wire_request(&mut stream);
+        assert!(negotiate.starts_with("HEAD /private "), "{negotiate}");
+        let mut input = [SecurityBuffer::new(
+            ntlm_token(&negotiate).expect("negotiate token"),
+            BufferType::Token,
+        )];
+        let mut output = [SecurityBuffer::new(Vec::new(), BufferType::Token)];
+        let builder = ntlm
+            .accept_security_context()
+            .with_credentials_handle(&mut credentials.credentials_handle)
+            .with_context_requirements(ServerRequestFlags::empty())
+            .with_target_data_representation(DataRepresentation::Native)
+            .with_input(&mut input)
+            .with_output(&mut output);
+        let challenge = ntlm
+            .accept_security_context_impl(builder)
+            .and_then(|mut generator| generator.resolve_to_result())
+            .expect("NTLM challenge");
+        assert_eq!(challenge.status, SecurityStatus::ContinueNeeded);
+        write_ntlm_response(&mut stream, "401 Unauthorized", "", Some(&output[0].buffer));
+
+        let request = read_wire_request(&mut stream);
+        let mut input = [SecurityBuffer::new(
+            ntlm_token(&request).expect("authenticate token"),
+            BufferType::Token,
+        )];
+        let mut output = [SecurityBuffer::new(Vec::new(), BufferType::Token)];
+        let builder = ntlm
+            .accept_security_context()
+            .with_credentials_handle(&mut credentials.credentials_handle)
+            .with_context_requirements(ServerRequestFlags::empty())
+            .with_target_data_representation(DataRepresentation::Native)
+            .with_input(&mut input)
+            .with_output(&mut output);
+        let accepted = ntlm
+            .accept_security_context_impl(builder)
+            .and_then(|mut generator| generator.resolve_to_result())
+            .expect("NTLM authenticate");
+        assert!(matches!(
+            accepted.status,
+            SecurityStatus::CompleteNeeded | SecurityStatus::CompleteAndContinue
+        ));
+        ntlm.complete_auth_token(&mut output)
+            .expect("valid credentials");
+        write_ntlm_response(&mut stream, "200 OK", "authenticated", None);
+
+        NtlmFixture {
+            requests: vec![probe, negotiate, request],
+        }
+    });
+    (url, server)
+}
+
+fn read_wire_request(stream: &mut TcpStream) -> String {
+    let mut raw = Vec::new();
+    let mut buf = [0; 4096];
+    while !is_whole_request(&raw) {
+        let n = stream.read(&mut buf).expect("read the request");
+        assert!(n > 0, "the client closed before sending the whole request");
+        raw.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn ntlm_token(request: &str) -> Option<Vec<u8>> {
+    let header = request.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("authorization")
+            .then(|| value.trim())
+    })?;
+    let (scheme, token) = header.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("ntlm").then(|| {
+        base64::engine::general_purpose::STANDARD
+            .decode(token)
+            .expect("base64 NTLM token")
+    })
+}
+
+fn write_ntlm_response(stream: &mut TcpStream, status: &str, body: &str, challenge: Option<&[u8]>) {
+    let authenticate = challenge.map_or_else(String::new, |token| {
+        format!(
+            " {}",
+            base64::engine::general_purpose::STANDARD.encode(token)
+        )
+    });
+    let response = format!(
+        "HTTP/1.1 {status}\r\nWWW-Authenticate: NTLM{authenticate}\r\n\
+         Content-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len(),
+    );
+    stream
+        .write_all(response.as_bytes())
+        .expect("write response");
+}
+
 fn is_whole_request(raw: &[u8]) -> bool {
     let text = String::from_utf8_lossy(raw);
     let Some((head, body)) = text.split_once("\r\n\r\n") else {
@@ -162,6 +301,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
         AuthType::None,
         AuthType::Basic,
         AuthType::Digest,
+        AuthType::Ntlm,
         AuthType::OAuth1,
         AuthType::OAuth2,
         AuthType::AwsSigV4,
@@ -175,6 +315,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
             AuthType::None
             | AuthType::Basic
             | AuthType::Digest
+            | AuthType::Ntlm
             | AuthType::OAuth1
             | AuthType::OAuth2
             | AuthType::AwsSigV4
@@ -242,6 +383,9 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         basic_pass: String::new(),
         digest_user: String::new(),
         digest_pass: String::new(),
+        ntlm_user: String::new(),
+        ntlm_pass: String::new(),
+        ntlm_domain: String::new(),
         aws_sigv4: Default::default(),
         oauth1: Default::default(),
         oauth_profile_id: String::new(),
@@ -316,6 +460,9 @@ pub fn full_saved_request() -> SavedRequest {
         basic_pass: "s3cret: with spaces".into(),
         digest_user: String::new(),
         digest_pass: String::new(),
+        ntlm_user: "alice".into(),
+        ntlm_pass: "ntlm-password".into(),
+        ntlm_domain: "CORP".into(),
         aws_sigv4: Default::default(),
         oauth1: Default::default(),
         oauth_profile_id: String::new(),

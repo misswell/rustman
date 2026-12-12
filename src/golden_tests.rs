@@ -22,7 +22,7 @@ use rusqlite::types::ValueRef;
 use serde_json::Value;
 
 use crate::domain::collection::SavedRequest;
-use crate::domain::group::{Group, ImportedCollection};
+use crate::domain::group::{Group, ImportedCollection, ImportedGroup};
 use crate::domain::model::Request;
 use crate::domain::request::{ApiKeyLocation, AuthType, BodyType, FormFieldType, HttpMethod};
 use crate::message::{RequestTab, ResponseTab};
@@ -71,6 +71,39 @@ fn sample_collection_as_committed() -> ImportedCollection {
     let mut committed = sample_collection();
     rustman_core::secrets::strip_collection_secrets(&mut committed);
     committed
+}
+
+/// A fixture written before NTLM existed still loads with those fields empty.
+fn without_ntlm_fields(mut collection: ImportedCollection) -> ImportedCollection {
+    fn clear(request: &mut SavedRequest) {
+        request.ntlm_user.clear();
+        request.ntlm_pass.clear();
+        request.ntlm_domain.clear();
+    }
+    fn walk(group: &mut ImportedGroup) {
+        for request in &mut group.requests {
+            clear(request);
+        }
+        for child in &mut group.groups {
+            walk(child);
+        }
+    }
+    for request in &mut collection.requests {
+        clear(request);
+    }
+    for group in &mut collection.groups {
+        walk(group);
+    }
+    collection
+}
+
+fn without_ntlm_session(mut session: AppSession) -> AppSession {
+    for tab in &mut session.tabs {
+        tab.ntlm_user.clear();
+        tab.ntlm_pass.clear();
+        tab.ntlm_domain.clear();
+    }
+    session
 }
 
 fn assert_matches_sample(ic: &ImportedCollection, expected: &ImportedCollection) {
@@ -325,7 +358,11 @@ fn saved_request_variants_golden_reads_back() {
         .filter(|auth| {
             !matches!(
                 auth,
-                AuthType::Digest | AuthType::OAuth1 | AuthType::OAuth2 | AuthType::AwsSigV4
+                AuthType::Digest
+                    | AuthType::Ntlm
+                    | AuthType::OAuth1
+                    | AuthType::OAuth2
+                    | AuthType::AwsSigV4
             )
         })
     {
@@ -724,7 +761,7 @@ fn legacy_git_collection_with_secrets_keeps_them() {
     let mut loaded = vcs::load_collections_from(repo.path()).unwrap().collections;
     assert_eq!(loaded.len(), 1);
     vcs::keep_local_secrets(&mut loaded[0], &[]);
-    assert_is_sample_collection(&loaded[0]);
+    assert_matches_sample(&loaded[0], &without_ntlm_fields(sample_collection()));
 }
 
 #[test]
@@ -788,11 +825,14 @@ fn db_rows_golden_load() {
     let dir = TempDir::new("db-golden-read");
     let conn = storage::open(dir.path()).unwrap();
     load_tables(&conn, &read_json("db_rows.json"));
-    assert_sample_db_rows(&conn);
+    assert_sample_db_rows(&conn, &sample_collection(), &full_session());
 }
 
-fn assert_sample_db_rows(conn: &Connection) {
-    let sample = sample_collection();
+fn assert_sample_db_rows(
+    conn: &Connection,
+    sample: &ImportedCollection,
+    expected_session: &AppSession,
+) {
 
     let collections = storage::get_collections(conn).unwrap();
     assert_eq!(collections.len(), 1);
@@ -804,7 +844,7 @@ fn assert_sample_db_rows(conn: &Connection) {
 
     let groups = storage::get_groups(conn).unwrap();
     let mut got: Vec<Value> = groups.iter().map(as_written).collect();
-    let mut want: Vec<Value> = flat_groups(&sample).iter().map(as_written).collect();
+    let mut want: Vec<Value> = flat_groups(sample).iter().map(as_written).collect();
     got.sort_by_key(|v| v["id"].to_string());
     want.sort_by_key(|v| v["id"].to_string());
     assert_eq!(got, want);
@@ -828,7 +868,7 @@ fn assert_sample_db_rows(conn: &Connection) {
         .expect("a saved session");
     assert_json_eq(
         "session",
-        &as_written(&full_session()),
+        &as_written(expected_session),
         &as_written(&session),
     );
 }
@@ -867,14 +907,22 @@ fn pre_postman_database_reads_before_and_after_migration() {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();
-    assert_sample_db_rows(&read_only);
+    assert_sample_db_rows(
+        &read_only,
+        &without_ntlm_fields(sample_collection()),
+        &without_ntlm_session(full_session()),
+    );
     let before = storage::get_environments(&read_only).unwrap();
     assert!(!before.is_empty());
     assert!(before.iter().all(|environment| environment.secret_keys.is_empty()));
     drop(read_only);
 
     let migrated = storage::open(dir.path()).unwrap();
-    assert_sample_db_rows(&migrated);
+    assert_sample_db_rows(
+        &migrated,
+        &without_ntlm_fields(sample_collection()),
+        &without_ntlm_session(full_session()),
+    );
     let after = storage::get_environments(&migrated).unwrap();
     assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
     let fresh_dir = TempDir::new("db-postman-schema");

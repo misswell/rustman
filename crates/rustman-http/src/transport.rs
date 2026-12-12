@@ -83,9 +83,30 @@ async fn exchange(
         mut digest,
         aws_signed,
         mut oauth1,
+        ntlm,
         has_payload,
     } = request::build(&transport.client, request)?;
     let origin = next.url().origin();
+    if let Some(credentials) = ntlm {
+        if transport.tls.accept_invalid_certs
+            || client_certificate::has_for_request(&transport.client_certificates, next.url())
+        {
+            return Err(crate::ntlm::NtlmError::TlsSettings.into());
+        }
+        return tokio::time::timeout_at(
+            deadline.into(),
+            crate::ntlm::send(
+                next,
+                credentials,
+                &transport.cookies,
+                transport.tls.pin,
+                None,
+                options.body_limit,
+            ),
+        )
+        .await
+        .map_err(|_| crate::ntlm::NtlmError::Timeout)?;
+    }
     let mut identity = tokio::time::timeout_at(
         deadline.into(),
         client_certificate::for_request(

@@ -118,6 +118,7 @@ pub enum AuthKind {
     None,
     Basic,
     Digest,
+    Ntlm,
     OAuth1,
     OAuth2,
     AwsSigV4,
@@ -133,6 +134,8 @@ pub struct AuthSettings {
     pub active: AuthKind,
     pub basic: BasicAuth,
     pub digest: BasicAuth,
+    pub ntlm: BasicAuth,
+    pub ntlm_domain: String,
     pub oauth1: OAuth1Credentials,
     pub oauth_profile_id: String,
     pub aws_sigv4: AwsSigV4,
@@ -226,6 +229,11 @@ pub enum Auth<S> {
         user: S,
         pass: S,
     },
+    Ntlm {
+        user: S,
+        pass: S,
+        domain: S,
+    },
     OAuth1(OAuth1Credentials<S>),
     OAuth2 {
         profile_id: S,
@@ -261,6 +269,11 @@ impl<S> Auth<S> {
             Self::Digest { user, pass } => Auth::Digest {
                 user: f(user),
                 pass: f(pass),
+            },
+            Self::Ntlm { user, pass, domain } => Auth::Ntlm {
+                user: f(user),
+                pass: f(pass),
+                domain: f(domain),
             },
             Self::OAuth1(fields) => Auth::OAuth1(OAuth1Credentials {
                 consumer_key: f(fields.consumer_key),
@@ -332,6 +345,9 @@ impl AuthSettings {
                 pass: &self.basic.pass,
                 digest_user: &self.digest.user,
                 digest_pass: &self.digest.pass,
+                ntlm_user: &self.ntlm.user,
+                ntlm_pass: &self.ntlm.pass,
+                ntlm_domain: &self.ntlm_domain,
                 oauth1: self.oauth1.as_ref(),
                 oauth_profile_id: &self.oauth_profile_id,
                 aws_sigv4: (&self.aws_sigv4).into(),
@@ -354,6 +370,9 @@ struct AuthFields<'a> {
     pass: &'a str,
     digest_user: &'a str,
     digest_pass: &'a str,
+    ntlm_user: &'a str,
+    ntlm_pass: &'a str,
+    ntlm_domain: &'a str,
     oauth1: OAuth1Credentials<&'a str>,
     oauth_profile_id: &'a str,
     aws_sigv4: AwsSigV4<&'a str>,
@@ -376,6 +395,11 @@ fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
         AuthKind::Digest => Auth::Digest {
             user: f.digest_user,
             pass: f.digest_pass,
+        },
+        AuthKind::Ntlm => Auth::Ntlm {
+            user: f.ntlm_user,
+            pass: f.ntlm_pass,
+            domain: f.ntlm_domain,
         },
         AuthKind::OAuth1 => Auth::OAuth1(f.oauth1),
         AuthKind::OAuth2 => Auth::OAuth2 {
@@ -406,6 +430,9 @@ impl SavedRequest {
                 pass: &self.basic_pass,
                 digest_user: &self.digest_user,
                 digest_pass: &self.digest_pass,
+                ntlm_user: &self.ntlm_user,
+                ntlm_pass: &self.ntlm_pass,
+                ntlm_domain: &self.ntlm_domain,
                 oauth1: self.oauth1.as_ref(),
                 oauth_profile_id: &self.oauth_profile_id,
                 aws_sigv4: (&self.aws_sigv4).into(),
@@ -437,6 +464,8 @@ impl Default for AuthSettings {
             active: AuthKind::None,
             basic: BasicAuth::default(),
             digest: BasicAuth::default(),
+            ntlm: BasicAuth::default(),
+            ntlm_domain: String::new(),
             oauth1: OAuth1Credentials::default(),
             oauth_profile_id: String::new(),
             aws_sigv4: AwsSigV4::default(),
@@ -484,6 +513,7 @@ impl From<AuthType> for AuthKind {
             AuthType::None => Self::None,
             AuthType::Basic => Self::Basic,
             AuthType::Digest => Self::Digest,
+            AuthType::Ntlm => Self::Ntlm,
             AuthType::OAuth1 => Self::OAuth1,
             AuthType::OAuth2 => Self::OAuth2,
             AuthType::AwsSigV4 => Self::AwsSigV4,
@@ -501,6 +531,7 @@ impl From<AuthKind> for AuthType {
             AuthKind::None => Self::None,
             AuthKind::Basic => Self::Basic,
             AuthKind::Digest => Self::Digest,
+            AuthKind::Ntlm => Self::Ntlm,
             AuthKind::OAuth1 => Self::OAuth1,
             AuthKind::OAuth2 => Self::OAuth2,
             AuthKind::AwsSigV4 => Self::AwsSigV4,
@@ -541,6 +572,11 @@ impl From<SavedRequest> for Request {
                     user: r.digest_user,
                     pass: r.digest_pass,
                 },
+                ntlm: BasicAuth {
+                    user: r.ntlm_user,
+                    pass: r.ntlm_pass,
+                },
+                ntlm_domain: r.ntlm_domain,
                 oauth1: r.oauth1,
                 oauth_profile_id: r.oauth_profile_id,
                 aws_sigv4: r.aws_sigv4,
@@ -576,6 +612,8 @@ impl From<Request> for SavedRequest {
             active,
             basic,
             digest,
+            ntlm,
+            ntlm_domain,
             oauth1,
             oauth_profile_id,
             aws_sigv4,
@@ -603,6 +641,9 @@ impl From<Request> for SavedRequest {
             basic_pass: basic.pass,
             digest_user: digest.user,
             digest_pass: digest.pass,
+            ntlm_user: ntlm.user,
+            ntlm_pass: ntlm.pass,
+            ntlm_domain,
             oauth1,
             oauth_profile_id,
             aws_sigv4,
@@ -648,6 +689,12 @@ struct SavedRequestRef<'a> {
     digest_user: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     digest_pass: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    ntlm_domain: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    ntlm_user: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    ntlm_pass: &'a str,
     #[serde(skip_serializing_if = "OAuth1Credentials::is_empty")]
     oauth1: &'a OAuth1Credentials,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -693,6 +740,9 @@ impl Serialize for Request {
             basic_pass: &auth.basic.pass,
             digest_user: &auth.digest.user,
             digest_pass: &auth.digest.pass,
+            ntlm_domain: &auth.ntlm_domain,
+            ntlm_user: &auth.ntlm.user,
+            ntlm_pass: &auth.ntlm.pass,
             oauth1: &auth.oauth1,
             oauth_profile_id: &auth.oauth_profile_id,
             aws_sigv4: &auth.aws_sigv4,
@@ -789,6 +839,11 @@ mod tests {
                 user: "digest-user".into(),
                 pass: "digest-pass".into(),
             },
+            ntlm: BasicAuth {
+                user: "ntlm-user".into(),
+                pass: "ntlm-pass".into(),
+            },
+            ntlm_domain: "CORP".into(),
             oauth1: OAuth1Credentials {
                 consumer_key: "consumer".into(),
                 consumer_secret: "consumer-secret".into(),
@@ -830,6 +885,14 @@ mod tests {
                 Auth::Digest {
                     user: "digest-user",
                     pass: "digest-pass",
+                },
+            ),
+            (
+                AuthKind::Ntlm,
+                Auth::Ntlm {
+                    user: "ntlm-user",
+                    pass: "ntlm-pass",
+                    domain: "CORP",
                 },
             ),
             (
@@ -920,6 +983,11 @@ mod tests {
         for kind in [
             AuthKind::None,
             AuthKind::Basic,
+            AuthKind::Digest,
+            AuthKind::Ntlm,
+            AuthKind::OAuth1,
+            AuthKind::OAuth2,
+            AuthKind::AwsSigV4,
             AuthKind::Bearer,
             AuthKind::ApiKey,
             AuthKind::Cookie,

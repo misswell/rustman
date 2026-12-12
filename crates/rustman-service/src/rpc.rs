@@ -361,6 +361,12 @@ struct DraftParams {
     #[serde(default)]
     digest_pass: Option<String>,
     #[serde(default)]
+    ntlm_user: Option<String>,
+    #[serde(default)]
+    ntlm_pass: Option<String>,
+    #[serde(default)]
+    ntlm_domain: Option<String>,
+    #[serde(default)]
     oauth1: Option<OAuth1Credentials>,
     #[serde(default)]
     oauth_profile_id: Option<String>,
@@ -425,6 +431,9 @@ impl TryFrom<DraftParams> for RequestDraft {
             basic_pass: params.basic_pass,
             digest_user: params.digest_user,
             digest_pass: params.digest_pass,
+            ntlm_user: params.ntlm_user,
+            ntlm_pass: params.ntlm_pass,
+            ntlm_domain: params.ntlm_domain,
             oauth1: params.oauth1,
             oauth_profile_id: params.oauth_profile_id,
             aws_sigv4: params.aws_sigv4,
@@ -651,6 +660,12 @@ struct SendRawParams {
     #[serde(default)]
     digest_pass: String,
     #[serde(default)]
+    ntlm_user: String,
+    #[serde(default)]
+    ntlm_pass: String,
+    #[serde(default)]
+    ntlm_domain: String,
+    #[serde(default)]
     oauth1: Option<OAuth1Credentials>,
     #[serde(default)]
     oauth_profile_id: String,
@@ -706,6 +721,9 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
         basic_pass: params.basic_pass,
         digest_user: params.digest_user,
         digest_pass: params.digest_pass,
+        ntlm_user: params.ntlm_user,
+        ntlm_pass: params.ntlm_pass,
+        ntlm_domain: params.ntlm_domain,
         oauth1: params.oauth1.unwrap_or_default(),
         oauth_profile_id: params.oauth_profile_id,
         aws_sigv4: params.aws_sigv4,

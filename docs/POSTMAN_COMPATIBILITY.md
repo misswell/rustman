@@ -27,6 +27,7 @@ The SQLite migration adds optional metadata for collections, folders and environ
 
 - JavaScript events and Postman examples are preserved for migration and export. They have no execution or editing UI yet.
 - Digest imports the username and password and uses the server’s challenge to select the algorithm and nonce. The import report identifies extra Postman Digest settings. Unsupported authentication types and HTTP methods also appear in the report.
+- NTLM imports the username, password and domain, survives native storage and exports back as Postman `ntlm` auth. Default exports omit the literal password.
 - Imported file fields contain paths only. Select the local file in the body editor before sending. A field with multiple source paths preserves the array for export and exposes its first path to the current editor.
 - Postman collection variables are read from the preserved original document at Collection scope. An environment import carries active values and secret markers into the Environment scope. Scripts that mutate collection or global scopes still need the JavaScript host planned for M7.
 

@@ -36,6 +36,8 @@ pub(crate) enum SendError {
     #[error(transparent)]
     OAuth1(#[from] crate::oauth1::SigningError),
     #[error(transparent)]
+    Ntlm(#[from] crate::ntlm::NtlmError),
+    #[error(transparent)]
     ClientCertificate(#[from] crate::client_certificate::ClientCertificateError),
     #[error("Request timed out while loading the client certificate")]
     ClientCertificateTimeout,

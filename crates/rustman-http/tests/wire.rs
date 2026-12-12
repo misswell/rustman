@@ -18,6 +18,10 @@ use rustman_core::run::{Runner, SendOptions};
 use rustman_core::url::percent_encode;
 use rustman_http::{ReqwestTransport, TlsOptions, build_client_with};
 use sha2::{Digest, Sha256};
+use sspi::{
+    AuthIdentity, BufferType, CredentialUse, DataRepresentation, Ntlm, SecurityBuffer,
+    SecurityStatus, ServerRequestFlags, Sspi as _, SspiImpl as _, Username,
+};
 
 struct Captured {
     head: String,
@@ -77,6 +81,12 @@ fn answer_with<R: AsRef<[u8]>>(
     respond: impl FnOnce(&Captured) -> R,
 ) -> Captured {
     let mut stream = accept_within(listener, SERVER_PATIENCE);
+    let captured = read_request(&mut stream);
+    stream.write_all(respond(&captured).as_ref()).unwrap();
+    captured
+}
+
+fn read_request(stream: &mut TcpStream) -> Captured {
     stream.set_read_timeout(Some(SERVER_PATIENCE)).unwrap();
     let mut raw = Vec::new();
     let mut buf = [0; 8192];
@@ -105,12 +115,10 @@ fn answer_with<R: AsRef<[u8]>>(
         raw.extend_from_slice(&buf[..n]);
     }
     let end = raw.len().min(head_end + length);
-    let captured = Captured {
+    Captured {
         head,
         body: raw[head_end..end].to_vec(),
-    };
-    stream.write_all(respond(&captured).as_ref()).unwrap();
-    captured
+    }
 }
 
 fn accept_within(listener: &TcpListener, patience: Duration) -> TcpStream {
@@ -515,6 +523,250 @@ async fn digest_retry_keeps_the_redirect_guard_in_effect() {
     let requests = server.join().unwrap();
     assert!(requests[0].header("authorization").is_empty());
     assert_eq!(requests[1].header("authorization").len(), 1);
+}
+
+fn ntlm_request(url: String, pass: &str) -> SavedRequest {
+    let mut request = post(url, BodyType::Json);
+    request.method = HttpMethod::Post;
+    r#"{"probe":true}"#.clone_into(&mut request.body);
+    request.headers = vec![KeyValue {
+        id: "ntlm-header".to_owned(),
+        key: "X-NTLM-Test".to_owned(),
+        value: "same-origin-header".to_owned(),
+        enabled: true,
+    }];
+    request.auth_type = AuthType::Ntlm;
+    "alice".clone_into(&mut request.ntlm_user);
+    pass.clone_into(&mut request.ntlm_pass);
+    "CORP".clone_into(&mut request.ntlm_domain);
+    request
+}
+
+fn ntlm_authorization(wire: &Captured) -> Vec<u8> {
+    let [header] = wire.header("authorization").try_into().unwrap();
+    let (scheme, token) = header.split_once(' ').unwrap();
+    assert_eq!(scheme, "NTLM");
+    general_purpose::STANDARD.decode(token).unwrap()
+}
+
+fn ntlm_response(stream: &mut TcpStream, status: &str, body: &str, challenge: Option<&[u8]>) {
+    let authenticate = challenge.map_or_else(String::new, |token| {
+        format!(" {}", general_purpose::STANDARD.encode(token))
+    });
+    let response = format!(
+        "HTTP/1.1 {status}\r\nWWW-Authenticate: NTLM{authenticate}\r\n\
+         Content-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len(),
+    );
+    stream.write_all(response.as_bytes()).unwrap();
+}
+
+fn serve_ntlm(server_pass: &str) -> (String, JoinHandle<Vec<Captured>>) {
+    serve_ntlm_with_final(server_pass, None)
+}
+
+fn serve_ntlm_with_final(
+    server_pass: &str,
+    final_response: Option<String>,
+) -> (String, JoinHandle<Vec<Captured>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let pass = server_pass.to_owned();
+    let handle = thread::spawn(move || {
+        let mut stream = accept_within(&listener, SERVER_PATIENCE);
+        stream.set_read_timeout(Some(SERVER_PATIENCE)).unwrap();
+        let mut ntlm = Ntlm::new();
+        let username = Username::new("alice", Some("CORP")).unwrap();
+        let identity = AuthIdentity {
+            username,
+            password: pass.into(),
+        };
+        let mut credentials = ntlm
+            .acquire_credentials_handle()
+            .with_credential_use(CredentialUse::Inbound)
+            .with_auth_data(&identity)
+            .execute(&mut ntlm)
+            .unwrap();
+
+        let probe = read_request(&mut stream);
+        assert!(probe.head.starts_with("HEAD /private "), "{}", probe.head);
+        assert!(probe.header("authorization").is_empty());
+        assert_eq!(probe.header("x-ntlm-test"), ["same-origin-header"]);
+        ntlm_response(&mut stream, "401 Unauthorized", "", None);
+
+        let negotiate = read_request(&mut stream);
+        assert!(
+            negotiate.head.starts_with("HEAD /private "),
+            "{}",
+            negotiate.head
+        );
+        assert_eq!(negotiate.header("x-ntlm-test"), ["same-origin-header"]);
+        let mut input = [SecurityBuffer::new(
+            ntlm_authorization(&negotiate),
+            BufferType::Token,
+        )];
+        let mut output = [SecurityBuffer::new(Vec::new(), BufferType::Token)];
+        let builder = ntlm
+            .accept_security_context()
+            .with_credentials_handle(&mut credentials.credentials_handle)
+            .with_context_requirements(ServerRequestFlags::empty())
+            .with_target_data_representation(DataRepresentation::Native)
+            .with_input(&mut input)
+            .with_output(&mut output);
+        let challenge = ntlm
+            .accept_security_context_impl(builder)
+            .and_then(|mut generator| generator.resolve_to_result())
+            .unwrap();
+        assert_eq!(challenge.status, SecurityStatus::ContinueNeeded);
+        let challenge_token = output[0].buffer.clone();
+        ntlm_response(&mut stream, "401 Unauthorized", "", Some(&output[0].buffer));
+
+        let operation = read_request(&mut stream);
+        assert!(
+            operation.head.starts_with("POST /private "),
+            "{}",
+            operation.head
+        );
+        assert_eq!(operation.header("x-ntlm-test"), ["same-origin-header"]);
+        assert_eq!(operation.body_text(), r#"{"probe":true}"#);
+        let mut input = [SecurityBuffer::new(
+            ntlm_authorization(&operation),
+            BufferType::Token,
+        )];
+        let mut output = [SecurityBuffer::new(Vec::new(), BufferType::Token)];
+        let builder = ntlm
+            .accept_security_context()
+            .with_credentials_handle(&mut credentials.credentials_handle)
+            .with_context_requirements(ServerRequestFlags::empty())
+            .with_target_data_representation(DataRepresentation::Native)
+            .with_input(&mut input)
+            .with_output(&mut output);
+        let accepted = ntlm
+            .accept_security_context_impl(builder)
+            .and_then(|mut generator| generator.resolve_to_result())
+            .is_ok_and(|result| {
+                matches!(
+                    result.status,
+                    SecurityStatus::CompleteNeeded | SecurityStatus::CompleteAndContinue
+                ) && ntlm.complete_auth_token(&mut output).is_ok()
+            });
+        if accepted {
+            if let Some(response) = final_response {
+                stream.write_all(response.as_bytes()).unwrap();
+            } else {
+                ntlm_response(&mut stream, "200 OK", "authenticated", None);
+            }
+        } else {
+            ntlm_response(&mut stream, "401 Unauthorized", "", Some(&challenge_token));
+        }
+        vec![probe, negotiate, operation]
+    });
+    (url, handle)
+}
+
+#[tokio::test]
+async fn ntlm_authenticates_the_final_request_on_the_same_http1_connection() {
+    let (url, server) = serve_ntlm("{{PASSWORD_8t5cxq4n}}");
+    let response = send_to_test_server(&ntlm_request(
+        format!("{url}/private"),
+        "{{PASSWORD_8t5cxq4n}}",
+    ))
+    .await;
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body, "authenticated");
+    let requests = server.join().unwrap();
+    assert!(requests[0].header("authorization").is_empty());
+    assert!(!requests[1].header("authorization").is_empty());
+    assert!(!requests[2].header("authorization").is_empty());
+}
+
+#[tokio::test]
+async fn ntlm_wrong_credentials_stay_unauthorized_without_leaking_them() {
+    let (url, server) = serve_ntlm("{{PASSWORD_8t5cxq4n}}");
+    let response =
+        send_to_test_server(&ntlm_request(format!("{url}/private"), "wrong-password")).await;
+    assert_eq!(response.status, 401);
+    assert!(
+        response
+            .headers
+            .keys()
+            .all(|name| !name.eq_ignore_ascii_case("www-authenticate"))
+    );
+    let requests = server.join().unwrap();
+    for wire in &requests {
+        assert!(!wire.head.contains("{{PASSWORD_8t5cxq4n}}"));
+        assert!(!wire.head.contains("wrong-password"));
+    }
+}
+
+#[tokio::test]
+async fn ntlm_returns_a_redirect_without_replaying_the_credentials() {
+    let landing = TcpListener::bind("127.0.0.1:0").unwrap();
+    let location = format!("http://{}/landing", landing.local_addr().unwrap());
+    let final_response =
+        format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n");
+    let (url, server) = serve_ntlm_with_final("redirect-pass", Some(final_response));
+    let response =
+        send_to_test_server(&ntlm_request(format!("{url}/private"), "redirect-pass")).await;
+    assert_eq!(response.status, 302);
+    assert_eq!(
+        response
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+            .map(|(_, value)| value.as_str()),
+        Some(location.as_str()),
+    );
+    assert_eq!(server.join().unwrap().len(), 3);
+    landing.set_nonblocking(true).unwrap();
+    assert_eq!(landing.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[tokio::test]
+async fn ntlm_rejects_multipart_before_opening_a_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut request = ntlm_request(
+        format!("http://{}/private", listener.local_addr().unwrap()),
+        "multipart-private-pass",
+    );
+    request.body_type = BodyType::FormData;
+    request.form_data_fields = vec![
+        field("caption", "private text"),
+        file("document", "private.txt", b"private bytes", "text/plain"),
+    ];
+    let response = send(&request).await;
+    let error = response.error.unwrap();
+    assert_eq!(
+        error,
+        "NTLM requires a buffered body and cannot send multipart uploads",
+    );
+    assert!(!error.contains("multipart-private-pass"));
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[tokio::test]
+async fn ntlm_challenge_tokens_never_enter_the_visible_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let mut stream = accept_within(&listener, SERVER_PATIENCE);
+        let probe = read_request(&mut stream);
+        assert!(probe.header("authorization").is_empty());
+        ntlm_response(&mut stream, "401 Unauthorized", "", None);
+        let negotiate = read_request(&mut stream);
+        assert!(!negotiate.header("authorization").is_empty());
+        ntlm_response(&mut stream, "401 Unauthorized", "", Some(b"not-base64"));
+    });
+    let response = send(&ntlm_request(
+        format!("{url}/private"),
+        "{{PASSWORD_8t5cxq4n}}",
+    ))
+    .await;
+    let error = response.error.unwrap();
+    assert_eq!(error, "The server returned an invalid NTLM challenge");
+    assert!(!error.contains("not-base64"));
+    server.join().unwrap();
 }
 
 fn oauth1_form(url: &str) -> SavedRequest {

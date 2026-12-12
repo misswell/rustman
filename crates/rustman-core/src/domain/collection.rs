@@ -133,6 +133,12 @@ pub struct SavedRequest {
     pub digest_user: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_domain: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_pass: String,
     #[serde(default, skip_serializing_if = "OAuth1Credentials::is_empty")]
     pub oauth1: OAuth1Credentials,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -203,6 +209,9 @@ impl SavedRequest {
             basic_pass: String::new(),
             digest_user: String::new(),
             digest_pass: String::new(),
+            ntlm_domain: String::new(),
+            ntlm_user: String::new(),
+            ntlm_pass: String::new(),
             oauth1: OAuth1Credentials::default(),
             oauth_profile_id: String::new(),
             aws_sigv4: AwsSigV4::default(),

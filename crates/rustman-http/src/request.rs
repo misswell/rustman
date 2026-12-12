@@ -19,6 +19,7 @@ pub(crate) struct Built {
     pub(crate) digest: Option<(String, String)>,
     pub(crate) aws_signed: bool,
     pub(crate) oauth1: Option<OAuth1Credentials>,
+    pub(crate) ntlm: Option<crate::ntlm::Credentials>,
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
@@ -39,6 +40,9 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     if multipart && matches!(auth, Auth::AwsSigV4(_)) {
         return Err(crate::aws_sigv4::SigningError::Streaming.into());
     }
+    if multipart && matches!(auth, Auth::Ntlm { .. }) {
+        return Err(crate::ntlm::NtlmError::Streaming.into());
+    }
     if matches!(&body, ResolvedBody::Multipart(_)) {
         // The multipart encoder supplies the only Content-Type with its boundary.
         headers.retain(|name, _| !name.eq_ignore_ascii_case(CONTENT_TYPE.as_str()));
@@ -53,27 +57,37 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     )?
     .build()
     .map_err(SendError::Transport)?;
-    let (digest, aws_signed, oauth1) = match auth {
+    let (digest, aws_signed, oauth1, ntlm) = match auth {
         Auth::Digest { user, pass } => {
             // Neither a manual row nor Basic auth from URL userinfo can preempt the challenge.
             request.headers_mut().remove(AUTHORIZATION);
-            (Some((user, pass)), false, None)
+            (Some((user, pass)), false, None, None)
+        }
+        Auth::Ntlm { user, pass, domain } => {
+            request.headers_mut().remove(AUTHORIZATION);
+            (
+                None,
+                false,
+                None,
+                Some(crate::ntlm::Credentials { user, pass, domain }),
+            )
         }
         Auth::OAuth1(credentials) => {
             request.headers_mut().remove(AUTHORIZATION);
-            (None, false, Some(credentials))
+            (None, false, Some(credentials), None)
         }
         Auth::AwsSigV4(config) => {
             crate::aws_sigv4::sign(&mut request, &config, time::OffsetDateTime::now_utc())?;
-            (None, true, None)
+            (None, true, None, None)
         }
-        _ => (None, false, None),
+        _ => (None, false, None, None),
     };
     Ok(Built {
         request,
         aws_signed,
         digest,
         oauth1,
+        ntlm,
         has_payload,
     })
 }

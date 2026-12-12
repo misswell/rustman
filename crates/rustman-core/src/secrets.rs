@@ -70,6 +70,7 @@ pub fn strip_secrets(request: &mut SavedRequest) {
         &mut request.bearer_token,
         &mut request.basic_pass,
         &mut request.digest_pass,
+        &mut request.ntlm_pass,
         &mut request.oauth1.consumer_key,
         &mut request.oauth1.consumer_secret,
         &mut request.oauth1.token,

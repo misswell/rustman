@@ -162,6 +162,9 @@ pub struct RequestTabState {
     pub basic_pass: String,
     pub digest_user: String,
     pub digest_pass: String,
+    pub ntlm_user: String,
+    pub ntlm_pass: String,
+    pub ntlm_domain: String,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -240,6 +243,7 @@ pub struct RequestTabState {
     pub params_bulk: Option<text_editor::Content>,
     pub show_basic_pass: bool,
     pub show_digest_pass: bool,
+    pub show_ntlm_pass: bool,
 }
 
 /// Identifies the field an edit targets, so a run of keystrokes in one field
@@ -259,6 +263,9 @@ pub enum EditKind {
     BasicPass,
     DigestUser,
     DigestPass,
+    NtlmUser,
+    NtlmPass,
+    NtlmDomain,
     OAuth1ConsumerKey,
     OAuth1ConsumerSecret,
     OAuth1Token,
@@ -306,6 +313,9 @@ pub struct EditSnapshot {
     basic_pass: String,
     digest_user: String,
     digest_pass: String,
+    ntlm_user: String,
+    ntlm_pass: String,
+    ntlm_domain: String,
     api_key_name: String,
     api_key_value: String,
     api_key_location: ApiKeyLocation,
@@ -353,6 +363,9 @@ impl EditSnapshot {
             &self.basic_pass,
             &self.digest_user,
             &self.digest_pass,
+            &self.ntlm_user,
+            &self.ntlm_pass,
+            &self.ntlm_domain,
             &self.api_key_name,
             &self.api_key_value,
             &self.cookie_string,
@@ -405,6 +418,7 @@ impl RequestTabState {
         Some(match self.auth_type {
             AuthType::None
             | AuthType::Digest
+            | AuthType::Ntlm
             | AuthType::OAuth1
             | AuthType::OAuth2
             | AuthType::AwsSigV4 => return None,
@@ -536,6 +550,11 @@ impl RequestTabState {
                     user: self.digest_user.clone(),
                     pass: self.digest_pass.clone(),
                 },
+                ntlm: BasicAuth {
+                    user: self.ntlm_user.clone(),
+                    pass: self.ntlm_pass.clone(),
+                },
+                ntlm_domain: self.ntlm_domain.clone(),
                 bearer: BearerAuth {
                     token: self.bearer_token.clone(),
                 },
@@ -634,6 +653,9 @@ impl RequestTabState {
             basic_pass: String::new(),
             digest_user: String::new(),
             digest_pass: String::new(),
+            ntlm_user: String::new(),
+            ntlm_pass: String::new(),
+            ntlm_domain: String::new(),
             api_key_name: String::new(),
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
@@ -681,6 +703,7 @@ impl RequestTabState {
             params_bulk: None,
             show_basic_pass: false,
             show_digest_pass: false,
+            show_ntlm_pass: false,
         }
     }
 
@@ -710,6 +733,9 @@ impl RequestTabState {
             basic_pass: self.basic_pass.clone(),
             digest_user: self.digest_user.clone(),
             digest_pass: self.digest_pass.clone(),
+            ntlm_user: self.ntlm_user.clone(),
+            ntlm_pass: self.ntlm_pass.clone(),
+            ntlm_domain: self.ntlm_domain.clone(),
             api_key_name: self.api_key_name.clone(),
             api_key_value: self.api_key_value.clone(),
             api_key_location: self.api_key_location,
@@ -757,6 +783,9 @@ impl RequestTabState {
             basic_pass: replace(&mut self.basic_pass, s.basic_pass),
             digest_user: replace(&mut self.digest_user, s.digest_user),
             digest_pass: replace(&mut self.digest_pass, s.digest_pass),
+            ntlm_user: replace(&mut self.ntlm_user, s.ntlm_user),
+            ntlm_pass: replace(&mut self.ntlm_pass, s.ntlm_pass),
+            ntlm_domain: replace(&mut self.ntlm_domain, s.ntlm_domain),
             api_key_name: replace(&mut self.api_key_name, s.api_key_name),
             api_key_value: replace(&mut self.api_key_value, s.api_key_value),
             api_key_location: replace(&mut self.api_key_location, s.api_key_location),
@@ -1064,6 +1093,9 @@ impl RequestTabState {
             basic_pass: req.basic_pass.clone(),
             digest_user: req.digest_user.clone(),
             digest_pass: req.digest_pass.clone(),
+            ntlm_user: req.ntlm_user.clone(),
+            ntlm_pass: req.ntlm_pass.clone(),
+            ntlm_domain: req.ntlm_domain.clone(),
             api_key_name: req.api_key_name.clone(),
             api_key_value: req.api_key_value.clone(),
             api_key_location: req.api_key_location,
@@ -1121,6 +1153,7 @@ impl RequestTabState {
         self.jobs.cancel(JobKind::Format);
         self.show_basic_pass = old.show_basic_pass;
         self.show_digest_pass = old.show_digest_pass;
+        self.show_ntlm_pass = old.show_ntlm_pass;
     }
 
     /// The tab a session snapshot describes, as it was when the app closed.
@@ -1145,6 +1178,9 @@ impl RequestTabState {
             basic_pass: snap.basic_pass,
             digest_user: snap.digest_user,
             digest_pass: snap.digest_pass,
+            ntlm_user: snap.ntlm_user,
+            ntlm_pass: snap.ntlm_pass,
+            ntlm_domain: snap.ntlm_domain,
             api_key_name: snap.api_key_name,
             api_key_value: snap.api_key_value,
             api_key_location: snap.api_key_location,
@@ -1675,6 +1711,12 @@ pub struct TabSnapshot {
     pub digest_user: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_domain: String,
     pub api_key_name: String,
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
@@ -1727,6 +1769,9 @@ impl From<&RequestTabState> for TabSnapshot {
             basic_pass: t.basic_pass.clone(),
             digest_user: t.digest_user.clone(),
             digest_pass: t.digest_pass.clone(),
+            ntlm_user: t.ntlm_user.clone(),
+            ntlm_pass: t.ntlm_pass.clone(),
+            ntlm_domain: t.ntlm_domain.clone(),
             api_key_name: t.api_key_name.clone(),
             api_key_value: t.api_key_value.clone(),
             api_key_location: t.api_key_location,
@@ -2243,6 +2288,67 @@ mod session_round_trip_tests {
         let request = tab.to_request();
         let resolved = request.resolve(Some(&env));
         assert_eq!(resolved.auth, Auth::Digest { user: "alice".into(), pass: "secret".into() });
+        assert!(resolved.headers.get("authorization").is_none());
+    }
+
+    #[test]
+    fn ntlm_credentials_survive_saved_session_and_undo_without_preview() {
+        use crate::domain::environment::AppEnvironment;
+        use rustman_core::domain::model::Auth;
+
+        let mut tab = RequestTabState::new();
+        tab.auth_type = AuthType::Ntlm;
+        tab.ntlm_user = "{{user}}".into();
+        tab.ntlm_pass = "{{pass}}".into();
+        tab.ntlm_domain = "{{domain}}".into();
+        assert!(tab.auth_header_row().is_none());
+
+        let saved = SavedRequest::from(tab.to_request());
+        let mut reopened = RequestTabState::from_saved(&saved);
+        assert_eq!(reopened.auth_type, AuthType::Ntlm);
+        assert_eq!(
+            (
+                reopened.ntlm_user.as_str(),
+                reopened.ntlm_pass.as_str(),
+                reopened.ntlm_domain.as_str(),
+            ),
+            ("{{user}}", "{{pass}}", "{{domain}}"),
+        );
+
+        let encoded = serde_json::to_value(TabSnapshot::from(&reopened)).unwrap();
+        let snapshot = serde_json::from_value(encoded).unwrap();
+        reopened = RequestTabState::from_snapshot(snapshot);
+        reopened.checkpoint(Keeps::Fields);
+        reopened.ntlm_pass = "changed".into();
+        assert!(reopened.step_history(false));
+        assert_eq!(reopened.ntlm_pass, "{{pass}}");
+        assert!(reopened.step_history(true));
+        assert_eq!(reopened.ntlm_pass, "changed");
+        assert!(reopened.step_history(false));
+
+        let env = AppEnvironment {
+            id: "env".into(),
+            name: "env".into(),
+            variables: [
+                ("user".into(), "alice".into()),
+                ("pass".into(), "ntlm-secret".into()),
+                ("domain".into(), "CORP".into()),
+            ]
+            .into_iter()
+            .collect(),
+            secret_keys: Default::default(),
+            is_active: true,
+        };
+        let request = reopened.to_request();
+        let resolved = request.resolve(Some(&env));
+        assert_eq!(
+            resolved.auth,
+            Auth::Ntlm {
+                user: "alice".into(),
+                pass: "ntlm-secret".into(),
+                domain: "CORP".into(),
+            },
+        );
         assert!(resolved.headers.get("authorization").is_none());
     }
 

@@ -62,6 +62,12 @@ pub struct DraftInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest_pass: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntlm_user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntlm_pass: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ntlm_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth1: Option<OAuth1Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_profile_id: Option<String>,
@@ -217,6 +223,12 @@ pub struct SendRawRequestInput {
     pub digest_user: String,
     #[serde(default)]
     pub digest_pass: String,
+    #[serde(default)]
+    pub ntlm_user: String,
+    #[serde(default)]
+    pub ntlm_pass: String,
+    #[serde(default)]
+    pub ntlm_domain: String,
     #[serde(default)]
     pub oauth1: Option<OAuth1Input>,
     #[serde(default)]

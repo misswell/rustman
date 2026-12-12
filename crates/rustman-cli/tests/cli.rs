@@ -15,7 +15,7 @@ use rustman_core::domain::request::{AuthType, HttpMethod, KeyValue};
 use rustman_core::store::{Change, SessionStore, WorkspaceStore};
 use rustman_formats::import::{ExportOptions, native_export};
 use rustman_store::SqliteStore;
-use rustman_testkit::TempDir;
+use rustman_testkit::{TempDir, serve_ntlm};
 
 /// A local server: `/fail` answers 500 and anything else 200. Each request
 /// head is passed on before the reply goes out, so once the CLI has exited,
@@ -150,6 +150,46 @@ fn a_native_oauth1_request_signs_with_cli_variables() {
     assert!(head.contains("authorization: OAuth oauth_consumer_key=\"cli-consumer\","));
     assert!(head.contains("oauth_signature_method=\"HMAC-SHA1\""));
     assert!(!head.contains("cli-secret"));
+}
+
+#[test]
+fn a_native_ntlm_request_authenticates_without_printing_its_password() {
+    let dir = TempDir::new("cli-ntlm");
+    let (collection, _) = collection();
+    let mut request = request(&collection, "Private", "", 0);
+    request.headers.clear();
+    request.auth_type = AuthType::Ntlm;
+    "alice".clone_into(&mut request.ntlm_user);
+    "cli-private-pass".clone_into(&mut request.ntlm_pass);
+    "CORP".clone_into(&mut request.ntlm_domain);
+    let file = ImportedCollection {
+        collection,
+        requests: vec![request],
+        groups: Vec::new(),
+    };
+    let path = dir.path().join("ntlm.json");
+    let options = ExportOptions {
+        include_secrets: true,
+    };
+    std::fs::write(&path, native_export(&file, options)).unwrap();
+    let (url, server) = serve_ntlm("alice", "CORP", "cli-private-pass");
+
+    let output = cli(&[
+        "run",
+        path.to_str().unwrap(),
+        "--var",
+        &format!("base={url}"),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(printed.starts_with("200 "), "{printed}");
+    assert!(!printed.contains("cli-private-pass"));
+    assert!(!stderr(&output).contains("cli-private-pass"));
+    let fixture = server.join().unwrap();
+    assert!(fixture.requests[2].lines().any(|line| {
+        line.to_ascii_lowercase()
+            .starts_with("authorization: ntlm ")
+    }),);
 }
 
 #[test]

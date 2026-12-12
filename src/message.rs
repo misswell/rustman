@@ -234,6 +234,9 @@ pub enum RequestMsg {
     BasicPassChanged(String),
     DigestUserChanged(String),
     DigestPassChanged(String),
+    NtlmUserChanged(String),
+    NtlmPassChanged(String),
+    NtlmDomainChanged(String),
     OAuth1ConsumerKeyChanged(String),
     OAuth1ConsumerSecretChanged(String),
     OAuth1TokenChanged(String),
@@ -244,6 +247,7 @@ pub enum RequestMsg {
     CookieStringChanged(String),
     ToggleBasicPassVisibility,
     ToggleDigestPassVisibility,
+    ToggleNtlmPassVisibility,
     // JWT auth
     JwtSecretChanged(String),
     JwtSubjectChanged(String),

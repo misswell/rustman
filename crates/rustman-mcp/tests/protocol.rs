@@ -5,6 +5,7 @@ use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, GetPromptRequestParams, ReadResourceRequestParams};
 use rustman_mcp::{Backend, RustmanServer};
 use rustman_service::{PermissionMode, Service, ServiceSettings};
+use rustman_testkit::serve_ntlm;
 use serde_json::json;
 
 const TOOL_NAMES: &[&str] = &[
@@ -207,6 +208,46 @@ async fn crud_and_environment_tools_reach_the_service() {
         .await
         .expect("delete_collection");
     assert_eq!(deleted.is_error, Some(false));
+
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn ntlm_send_raw_reaches_the_transport_and_keeps_credentials_private() {
+    let (client, task) = connect_with(ServiceSettings {
+        permission: PermissionMode::FullAccess,
+        ..ServiceSettings::default()
+    })
+    .await;
+    let (url, server) = serve_ntlm("alice", "CORP", "mcp-private-pass");
+    let sent = client
+        .call_tool(
+            CallToolRequestParams::new("send_raw_request").with_arguments(
+                json!({
+                    "url": url,
+                    "method": "GET",
+                    "auth_type": "ntlm",
+                    "ntlm_user": "alice",
+                    "ntlm_pass": "mcp-private-pass",
+                    "ntlm_domain": "CORP",
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("send_raw_request");
+    assert_ne!(sent.is_error, Some(true), "{sent:?}");
+    let sent = sent.structured_content.expect("send result");
+    assert_eq!(sent["response"]["status"], 200, "{sent}");
+    assert!(!sent.to_string().contains("mcp-private-pass"));
+    let fixture = server.join().unwrap();
+    assert!(fixture.requests[2].lines().any(|line| {
+        line.to_ascii_lowercase()
+            .starts_with("authorization: ntlm ")
+    }),);
 
     client.cancel().await.expect("cancel");
     task.await.expect("server task");

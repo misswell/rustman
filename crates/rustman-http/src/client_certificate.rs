@@ -152,6 +152,13 @@ pub(crate) async fn for_request(
         .map(Some)
 }
 
+pub(crate) fn has_for_request(configured: &[ClientCertificate], url: &Url) -> bool {
+    url.scheme() == "https"
+        && configured
+            .iter()
+            .any(|item| item.origin == url.origin().ascii_serialization())
+}
+
 fn build(
     configured: &ClientCertificate,
     tls: TlsOptions,

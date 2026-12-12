@@ -82,6 +82,9 @@ impl Service {
         saved.basic_pass = raw.basic_pass;
         saved.digest_user = raw.digest_user;
         saved.digest_pass = raw.digest_pass;
+        saved.ntlm_user = raw.ntlm_user;
+        saved.ntlm_pass = raw.ntlm_pass;
+        saved.ntlm_domain = raw.ntlm_domain;
         saved.oauth1 = raw.oauth1;
         saved.oauth_profile_id = raw.oauth_profile_id;
         saved.aws_sigv4 = raw.aws_sigv4;

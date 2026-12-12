@@ -5,7 +5,7 @@
 | 模块 | 状态 | 代码和现有测试证据 | 基线差距 |
 | --- | --- | --- | --- |
 | HTTP | Partial | `rustman-http/src/transport.rs` 实现 `HttpTransport`；`tests/wire.rs` 覆盖实际传输、解码、限制和错误。 | 流式落盘、进度，HTTP/2 和 SSE 验收。 |
-| Auth | Partial | GUI、CLI、MCP 共用发送流程。Digest 支持 SHA-256、MD5、`qop=auth` 和无 `qop` 质询。OAuth 2.0 支持授权码、PKCE、客户端凭据和令牌刷新。OAuth 1.0 使用已有凭据进行 RFC 5849 HMAC-SHA1 签名。AWS Signature V4 覆盖标准请求和 S3 固定向量。mTLS 按 HTTPS 源选择客户端证书。 | NTLM 待完成。 |
+| Auth | Implemented | GUI、CLI、MCP 共用发送流程。Digest 支持 SHA-256、MD5、`qop=auth` 和无 `qop` 质询。NTLM 在单一 HTTP/1.1 连接上完成探测、Negotiate 和 Authenticate，再发送用户的缓冲请求体；cURL `--ntlm` 可导入凭据。OAuth 2.0 支持授权码、PKCE、客户端凭据和令牌刷新。OAuth 1.0 使用已有凭据进行 RFC 5849 HMAC-SHA1 签名。AWS Signature V4 覆盖标准请求和 S3 固定向量。mTLS 按 HTTPS 源选择客户端证书。 | NTLM 不组合不安全证书模式、匹配的 mTLS 或 multipart；它绕过代理和连接池，并返回重定向而不重放请求。cURL 导出不支持 NTLM。 |
 | Environment | Implemented | `variables.rs` 实现局部、迭代、环境、集合、全局和请求覆盖；支持递归、循环/未定义/深度诊断及常用动态变量。GUI、CLI、MCP 共用 service；单测和 `service::variable_scopes_resolve_once_through_the_shared_send_pipeline` 验证优先级及原值不变。 | 脚本宿主在解析后写入集合或全局作用域仍待 M7；GUI 尚无专门编辑 Local/Iteration 的 Runner 界面。 |
 | Collection | Implemented | `domain/group.rs` 的 `ImportedCollection::from_parts`，GUI `app/tree.rs`，`rustman-store/tests/workspace.rs`。 | 后续集合变量、脚本、Auth 和 schema 要扩展该模型。 |
 | Import | Partial | cURL parser、`import/postman.rs`、`import/swagger.rs`、`FormatRegistry`；`rustman-formats/tests/fuzz_import.rs` 与真实格式 fixture。 | Postman 脚本、示例和保真迁移；OpenAPI 完整 schema 及 security schemes。 |

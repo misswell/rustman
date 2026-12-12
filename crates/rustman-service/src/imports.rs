@@ -237,6 +237,12 @@ impl Service {
             request.digest_user = user;
             request.digest_pass = pass;
         }
+        if let Some((user, pass, domain)) = parsed.ntlm {
+            request.auth_type = AuthType::Ntlm;
+            request.ntlm_user = user;
+            request.ntlm_pass = pass;
+            request.ntlm_domain = domain;
+        }
         request.headers = parsed
             .header
             .iter()

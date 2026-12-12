@@ -370,6 +370,7 @@ struct PostmanAuth {
     bearer: Option<AuthSettings>,
     basic: Option<AuthSettings>,
     digest: Option<AuthSettings>,
+    ntlm: Option<AuthSettings>,
     awsv4: Option<AuthSettings>,
     oauth1: Option<AuthSettings>,
     apikey: Option<AuthSettings>,
@@ -1087,6 +1088,11 @@ enum Auth {
         user: String,
         pass: String,
     },
+    Ntlm {
+        user: String,
+        pass: String,
+        domain: String,
+    },
     AwsSigV4(AwsSigV4),
     OAuth1 {
         consumer_key: String,
@@ -1137,6 +1143,11 @@ impl Auth {
                 user: setting(&auth.digest, "username"),
                 pass: setting(&auth.digest, "password"),
             }),
+            "ntlm" => Some(Self::Ntlm {
+                user: setting(&auth.ntlm, "username"),
+                pass: setting(&auth.ntlm, "password"),
+                domain: setting(&auth.ntlm, "domain"),
+            }),
             "awsv4"
                 if auth.awsv4.is_some() && setting(&auth.awsv4, "addAuthDataToQuery") != "true" =>
             {
@@ -1179,6 +1190,12 @@ impl Auth {
                 req.digest_user = user;
                 req.digest_pass = pass;
                 AuthType::Digest
+            }
+            Self::Ntlm { user, pass, domain } => {
+                req.ntlm_user = user;
+                req.ntlm_pass = pass;
+                req.ntlm_domain = domain;
+                AuthType::Ntlm
             }
             Self::AwsSigV4(config) => {
                 req.aws_sigv4 = config;
@@ -1588,6 +1605,14 @@ fn export_auth(req: &SavedRequest) -> Value {
             "digest": [
                 setting("username", &req.digest_user),
                 setting("password", &req.digest_pass),
+            ],
+        }),
+        AuthType::Ntlm => json!({
+            "type": "ntlm",
+            "ntlm": [
+                setting("username", &req.ntlm_user),
+                setting("password", &req.ntlm_pass),
+                setting("domain", &req.ntlm_domain),
             ],
         }),
         AuthType::AwsSigV4 => json!({
@@ -2267,6 +2292,11 @@ mod import_export_tests {
             AuthType::Bearer => vec![r.bearer_token.as_str()],
             AuthType::Basic => vec![r.basic_user.as_str(), r.basic_pass.as_str()],
             AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],
+            AuthType::Ntlm => vec![
+                r.ntlm_user.as_str(),
+                r.ntlm_pass.as_str(),
+                r.ntlm_domain.as_str(),
+            ],
             AuthType::AwsSigV4 => vec![
                 r.aws_sigv4.access_key.as_str(),
                 r.aws_sigv4.secret_key.as_str(),

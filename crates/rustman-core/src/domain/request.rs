@@ -143,6 +143,7 @@ pub enum AuthType {
     None,
     Basic,
     Digest,
+    Ntlm,
     OAuth1,
     OAuth2,
     AwsSigV4,
@@ -159,6 +160,7 @@ impl AuthType {
             Self::None => "none",
             Self::Basic => "basic",
             Self::Digest => "digest",
+            Self::Ntlm => "ntlm",
             Self::OAuth1 => "oauth1",
             Self::OAuth2 => "oauth2",
             Self::AwsSigV4 => "aws-sigv4",
@@ -178,6 +180,7 @@ impl FromStr for AuthType {
         Ok(match s {
             "basic" => Self::Basic,
             "digest" => Self::Digest,
+            "ntlm" => Self::Ntlm,
             "oauth1" => Self::OAuth1,
             "oauth2" => Self::OAuth2,
             "aws-sigv4" => Self::AwsSigV4,

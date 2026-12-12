@@ -219,3 +219,36 @@ fn digest_export_has_correct_shape_after_edit() {
     assert_eq!(auth["digest"][1]["value"], "new-secret");
     assert!(auth.get("basic").is_none());
 }
+
+#[test]
+fn ntlm_round_trips_without_shared_export_password_leaks() {
+    let source = serde_json::json!({"info": {"name": "NTLM"}, "item": [
+        {"name": "request", "request": {"url": "https://example.test/private", "auth": {"type": "ntlm", "ntlm": [
+            {"key": "username", "value": "alice"},
+            {"key": "password", "value": "private-pass"},
+            {"key": "domain", "value": "CORP"}
+        ]}}}
+    ]});
+    let imported = postman::import(&source.to_string()).unwrap();
+    let request = &imported.collections[0].requests[0];
+    assert_eq!(
+        (
+            request.auth_type.clone(),
+            request.ntlm_user.as_str(),
+            request.ntlm_pass.as_str(),
+            request.ntlm_domain.as_str(),
+        ),
+        (AuthType::Ntlm, "alice", "private-pass", "CORP"),
+    );
+
+    let private: Value =
+        serde_json::from_str(&postman::export(&imported.collections[0], PRIVATE)).unwrap();
+    assert_eq!(
+        private["item"][0]["request"]["auth"],
+        source["item"][0]["request"]["auth"],
+    );
+    let shared = postman::export(&imported.collections[0], ExportOptions::default());
+    assert!(!shared.contains("private-pass"));
+    assert!(shared.contains("alice"));
+    assert!(shared.contains("CORP"));
+}

@@ -212,6 +212,9 @@ fn adopt_auth(theirs: &mut SavedRequest, mine: &SavedRequest) {
     theirs.basic_pass.clone_from(&mine.basic_pass);
     theirs.digest_user.clone_from(&mine.digest_user);
     theirs.digest_pass.clone_from(&mine.digest_pass);
+    theirs.ntlm_user.clone_from(&mine.ntlm_user);
+    theirs.ntlm_pass.clone_from(&mine.ntlm_pass);
+    theirs.ntlm_domain.clone_from(&mine.ntlm_domain);
     theirs.api_key_name.clone_from(&mine.api_key_name);
     theirs.api_key_value.clone_from(&mine.api_key_value);
     theirs.api_key_location = mine.api_key_location;

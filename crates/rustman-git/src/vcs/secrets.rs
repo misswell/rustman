@@ -66,6 +66,7 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.bearer_token, &mine.bearer_token);
     keep(&mut theirs.basic_pass, &mine.basic_pass);
     keep(&mut theirs.digest_pass, &mine.digest_pass);
+    keep(&mut theirs.ntlm_pass, &mine.ntlm_pass);
     keep(&mut theirs.aws_sigv4.access_key, &mine.aws_sigv4.access_key);
     keep(&mut theirs.aws_sigv4.secret_key, &mine.aws_sigv4.secret_key);
     keep(

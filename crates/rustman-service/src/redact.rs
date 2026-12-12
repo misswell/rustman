@@ -167,6 +167,7 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
         &mut out.bearer_token,
         &mut out.basic_pass,
         &mut out.digest_pass,
+        &mut out.ntlm_pass,
         &mut out.oauth1.consumer_key,
         &mut out.oauth1.consumer_secret,
         &mut out.oauth1.token,

@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use rustman_service::{Origin, RunOptions, Service, validate_openapi};
-use rustman_testkit::{TempDir, serve_once};
+use rustman_testkit::{TempDir, serve_ntlm, serve_once};
 use serde_json::json;
 
 async fn wait_for(service: &Service, run_id: &str) -> rustman_service::RunState {
@@ -154,6 +154,119 @@ async fn curl_digest_import_keeps_credentials_private() {
     let command = service.export_curl(id, None, false).unwrap();
     assert!(command.contains("--digest"));
     assert!(!command.contains("fixture-pass"));
+}
+
+#[tokio::test]
+async fn curl_ntlm_import_keeps_credentials_private_and_export_explains_the_limit() {
+    let dir = TempDir::new("service-curl-ntlm");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let imported = service
+        .import_curl(
+            r"curl --ntlm -u 'CORP\alice:ntlm-private-pass' https://api.test/users",
+            None,
+            None,
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let id = imported["request"]["id"].as_str().unwrap();
+    let request = service.get_request(id).unwrap();
+    assert_eq!(
+        (
+            request.auth_type.clone(),
+            request.ntlm_user.as_str(),
+            request.ntlm_pass.as_str(),
+            request.ntlm_domain.as_str(),
+        ),
+        (
+            rustman_core::domain::request::AuthType::Ntlm,
+            "alice",
+            "ntlm-private-pass",
+            "CORP",
+        ),
+    );
+    assert_eq!(imported["request"]["ntlm_pass"], "***");
+    assert_eq!(
+        service
+            .export_curl(id, None, false)
+            .unwrap_err()
+            .to_string(),
+        "cURL export is unavailable for NTLM requests",
+    );
+    assert!(!imported.to_string().contains("ntlm-private-pass"));
+}
+
+#[tokio::test]
+async fn ntlm_saved_and_raw_sends_share_the_authenticated_transport_with_private_outputs() {
+    use rustman_service::rpc::dispatch;
+
+    let dir = TempDir::new("service-ntlm");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service
+        .create_collection("NTLM", Origin::Mcp)
+        .await
+        .unwrap();
+    let (saved_url, saved_server) = serve_ntlm("alice", "CORP", "ntlm-private-pass");
+    let (raw_url, raw_server) = serve_ntlm("bob", "LAB", "raw-pass");
+    let created = dispatch(
+        &service,
+        "requests.create",
+        json!({
+            "collection_id": collection.id,
+            "name": "private",
+            "url": saved_url,
+            "auth_type": "ntlm",
+            "ntlm_user": "alice",
+            "ntlm_pass": "ntlm-private-pass",
+            "ntlm_domain": "CORP",
+        }),
+    )
+    .await
+    .unwrap();
+    let id = created["id"].as_str().unwrap();
+    let sent = dispatch(&service, "requests.send", json!({"id": id}))
+        .await
+        .unwrap();
+    let raw = dispatch(
+        &service,
+        "requests.send_raw",
+        json!({
+            "url": raw_url,
+            "method": "GET",
+            "auth_type": "ntlm",
+            "ntlm_user": "bob",
+            "ntlm_pass": "raw-pass",
+            "ntlm_domain": "LAB",
+        }),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sent["response"]["status"], 200, "{sent}");
+    assert_eq!(raw["response"]["status"], 200, "{raw}");
+    assert!(
+        saved_server.join().unwrap().requests[2]
+            .lines()
+            .any(|line| line
+                .to_ascii_lowercase()
+                .starts_with("authorization: ntlm ")),
+    );
+    assert!(raw_server.join().unwrap().requests[2].lines().any(|line| {
+        line.to_ascii_lowercase()
+            .starts_with("authorization: ntlm ")
+    }),);
+    assert_eq!(created["ntlm_user"], "alice");
+    assert_eq!(created["ntlm_pass"], "***");
+    assert_eq!(created["ntlm_domain"], "CORP");
+    let curl = service
+        .export_curl(id, None, false)
+        .unwrap_err()
+        .to_string();
+    assert!(curl.contains("unavailable for NTLM"));
+    for output in [created.to_string(), sent.to_string(), raw.to_string(), curl] {
+        assert!(!output.contains("ntlm-private-pass"));
+        assert!(!output.contains("raw-pass"));
+    }
 }
 
 #[tokio::test]

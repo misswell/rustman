@@ -618,6 +618,18 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.digest_pass = v;
             tab.modified = true;
         }
+        RequestMsg::NtlmUserChanged(v) => {
+            tab.ntlm_user = v;
+            tab.modified = true;
+        }
+        RequestMsg::NtlmPassChanged(v) => {
+            tab.ntlm_pass = v;
+            tab.modified = true;
+        }
+        RequestMsg::NtlmDomainChanged(v) => {
+            tab.ntlm_domain = v;
+            tab.modified = true;
+        }
         RequestMsg::OAuth1ConsumerKeyChanged(v) => {
             tab.oauth1.consumer_key = v;
             tab.modified = true;
@@ -1003,6 +1015,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::ToggleDigestPassVisibility => {
             tab.show_digest_pass = !tab.show_digest_pass;
         }
+        RequestMsg::ToggleNtlmPassVisibility => {
+            tab.show_ntlm_pass = !tab.show_ntlm_pass;
+        }
         RequestMsg::ToggleBasicPassVisibility => {
             tab.show_basic_pass = !tab.show_basic_pass;
         }
@@ -1164,6 +1179,9 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::BasicPassChanged(v) => field(&tab.basic_pass, v, K::BasicPass),
         M::DigestUserChanged(v) => field(&tab.digest_user, v, K::DigestUser),
         M::DigestPassChanged(v) => field(&tab.digest_pass, v, K::DigestPass),
+        M::NtlmUserChanged(v) => field(&tab.ntlm_user, v, K::NtlmUser),
+        M::NtlmPassChanged(v) => field(&tab.ntlm_pass, v, K::NtlmPass),
+        M::NtlmDomainChanged(v) => field(&tab.ntlm_domain, v, K::NtlmDomain),
         M::OAuth1ConsumerKeyChanged(v) => {
             field(&tab.oauth1.consumer_key, v, K::OAuth1ConsumerKey)
         }
@@ -1560,6 +1578,29 @@ mod curl_export_tests {
         assert_eq!(back.auth_type, AuthType::Digest);
         assert_eq!((&*back.digest_user, &*back.digest_pass), ("user", "pass"));
         assert!(back.auth_header_row().is_none());
+    }
+
+    #[test]
+    fn ntlm_curl_imports_credentials_without_a_preemptive_header() {
+        let cmd = r"curl --ntlm -u 'CORP\alice:private-pass' https://x.io/private";
+        let mut tab = RequestTabState::new();
+        apply_parsed_command(&mut tab, curl::parse(cmd), cmd.len());
+        assert_eq!(tab.url, "https://x.io/private");
+        assert_eq!(tab.auth_type, AuthType::Ntlm);
+        assert_eq!(
+            (
+                tab.ntlm_user.as_str(),
+                tab.ntlm_pass.as_str(),
+                tab.ntlm_domain.as_str(),
+            ),
+            ("alice", "private-pass", "CORP"),
+        );
+        assert!(tab.auth_header_row().is_none());
+        assert!(
+            tab.headers
+                .iter()
+                .all(|header| !header.key.eq_ignore_ascii_case("authorization")),
+        );
     }
 
     #[test]
@@ -2539,6 +2580,7 @@ fn apply_parsed_command(
         url,
         header: mut headers,
         digest,
+        ntlm,
         body,
         cookies,
         form,
@@ -2578,14 +2620,20 @@ fn apply_parsed_command(
         }
     }
 
-    let has_digest = digest.is_some();
-    let has_auth = apply_auth(tab, &mut headers, &cookies, has_digest);
+    let has_challenge_auth = digest.is_some() || ntlm.is_some();
+    let has_auth = apply_auth(tab, &mut headers, &cookies, has_challenge_auth);
     if let Some((user, pass)) = digest {
         tab.auth_type = AuthType::Digest;
         tab.digest_user = user;
         tab.digest_pass = pass;
     }
-    let has_auth = has_auth || has_digest;
+    if let Some((user, pass, domain)) = ntlm {
+        tab.auth_type = AuthType::Ntlm;
+        tab.ntlm_user = user;
+        tab.ntlm_pass = pass;
+        tab.ntlm_domain = domain;
+    }
+    let has_auth = has_auth || has_challenge_auth;
 
     let content_type = headers.get("content-type").map(str::to_ascii_lowercase);
     if !headers.is_empty() {
@@ -2646,11 +2694,13 @@ fn apply_auth(
     tab: &mut RequestTabState,
     headers: &mut curl::Headers,
     cookies: &[(String, String)],
-    has_digest: bool,
+    has_challenge_auth: bool,
 ) -> bool {
     use crate::domain::request::AuthType;
 
-    let auth = (!has_digest).then(|| headers.get("authorization").and_then(detect_auth)).flatten();
+    let auth = (!has_challenge_auth)
+        .then(|| headers.get("authorization").and_then(detect_auth))
+        .flatten();
     let has_auth = auth.is_some();
     if let Some(auth) = auth {
         headers.remove("authorization");
@@ -2673,7 +2723,7 @@ fn apply_auth(
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join("; ");
-        if has_auth || has_digest {
+        if has_auth || has_challenge_auth {
             // Auth is taken, and cookie auth is the only other place the app
             // sends cookies from: a Cookie header keeps them on the wire.
             headers.push("Cookie", cookie_string);

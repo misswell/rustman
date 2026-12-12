@@ -111,6 +111,14 @@ when creating or updating a saved request and when sending a raw request. An
 update that specifies `oauth1` replaces the entire credential object. All four
 fields can reference variables.
 
+For NTLM, set `auth_type` to `ntlm` and supply `ntlm_user`, `ntlm_pass` and
+the optional `ntlm_domain`. These fields work with saved request creation,
+updates and `send_raw_request`, and accept variables. Default request results
+mask the password. NTLM is unavailable with insecure certificate mode,
+client-certificate matching or multipart uploads. It bypasses proxy and
+connection-pool settings, and it returns redirects instead of replaying the
+authenticated request.
+
 Runs report results in original request order via `sequence` and use distinct
 terminal states: `completed`, `failed`, `cancelled` and `stopped_on_error`.
 `cancel_run` leaves a finished run's state alone. Collection and Group runs are

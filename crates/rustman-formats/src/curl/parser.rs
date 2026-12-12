@@ -26,6 +26,8 @@ pub struct ParsedCurl {
     pub header: Headers,
     /// Digest credentials, kept separate from headers for challenge authentication.
     pub digest: Option<(String, String)>,
+    /// NTLM `(user, pass, domain)`, kept separate from preemptive headers.
+    pub ntlm: Option<(String, String, String)>,
     pub body: Option<String>,
     /// In command order. Values are kept verbatim: cookies are not
     /// form-encoded, so decoding `+` or `%2B` would corrupt base64 values.
@@ -131,6 +133,7 @@ struct Builder {
     referer: Option<String>,
     basic: Option<String>,
     digest: bool,
+    ntlm: bool,
     /// Unsupported schemes can change how curl uses `--user`.
     unsupported_auth: Option<String>,
     bearer: Option<String>,
@@ -142,6 +145,12 @@ struct Builder {
     form: Vec<CurlForm>,
     notes: Vec<String>,
     noted: HashSet<String>,
+}
+
+#[derive(Default)]
+struct ChallengeCredentials {
+    digest: Option<(String, String)>,
+    ntlm: Option<(String, String, String)>,
 }
 
 impl Builder {
@@ -223,7 +232,8 @@ impl Builder {
             }
             "cert" | "key" => self.note("Client certificates (--cert/--key) aren't supported.".to_owned()),
             "digest" => self.digest = true,
-            "ntlm" | "ntlm-wb" | "negotiate" | "anyauth" | "aws-sigv4" => {
+            "ntlm" => self.ntlm = true,
+            "ntlm-wb" | "negotiate" | "anyauth" | "aws-sigv4" => {
                 self.unsupported_auth.get_or_insert(name);
             }
             "config" => self.note(format!("Options in config file {value} weren't read.")),
@@ -379,6 +389,28 @@ impl Builder {
         self.headers.contains(name) || self.removed.contains(&name.to_ascii_lowercase())
     }
 
+    fn challenge_credentials(&mut self) -> ChallengeCredentials {
+        let ntlm = if self.ntlm {
+            let credentials = self.basic.take().unwrap_or_default();
+            let (user, pass) = credentials.split_once(':').unwrap_or((&credentials, ""));
+            let (domain, user) = user
+                .split_once('\\')
+                .map_or(("", user), |(domain, user)| (domain, user));
+            Some((user.to_owned(), pass.to_owned(), domain.to_owned()))
+        } else {
+            None
+        };
+        // Digest must never be converted into a preemptive Basic header.
+        let digest = if self.digest && ntlm.is_none() {
+            let credentials = self.basic.take().unwrap_or_default();
+            let (user, pass) = credentials.split_once(':').unwrap_or((&credentials, ""));
+            Some((user.to_owned(), pass.to_owned()))
+        } else {
+            None
+        };
+        ChallengeCredentials { digest, ntlm }
+    }
+
     fn finish(mut self) -> ParsedCurl {
         let mut url = self.url();
         if let Some(scheme) = self.unsupported_auth.take() {
@@ -388,17 +420,11 @@ impl Builder {
                 ""
             };
             self.digest = false;
+            self.ntlm = false;
             self.note(format!("--{scheme} auth isn't supported{credentials}."));
         }
 
-        // Digest must never be converted into a preemptive Basic header.
-        let digest = if self.digest {
-            let credentials = self.basic.take().unwrap_or_default();
-            let (user, pass) = credentials.split_once(':').unwrap_or((&credentials, ""));
-            Some((user.to_owned(), pass.to_owned()))
-        } else {
-            None
-        };
+        let ChallengeCredentials { digest, ntlm } = self.challenge_credentials();
 
         // Headers curl would add itself, unless an explicit `-H` set them.
         let mut defaults: Vec<(&str, String)> = Vec::new();
@@ -485,6 +511,7 @@ impl Builder {
             url,
             header: self.headers,
             digest,
+            ntlm,
             body: self.body,
             cookies: self.cookies.pairs,
             form: self.form,
@@ -711,8 +738,15 @@ mod tests {
             parse("curl --digest -u me https://x.io").digest,
             Some(("me".into(), String::new()))
         );
+        let ntlm = parse("curl --ntlm -u 'CORP\\me:pw:more' https://x.io");
+        assert_eq!(
+            ntlm.ntlm,
+            Some(("me".into(), "pw:more".into(), "CORP".into()))
+        );
+        assert_eq!(ntlm.header.get("authorization"), None);
+        assert!(ntlm.notes.is_empty());
         for command in [
-            "curl --ntlm -u me:pw https://x.io",
+            "curl --ntlm-wb -u me:pw https://x.io",
             "curl --aws-sigv4 aws:amz:us-east-1:s3 -u id:secret https://x.io",
         ] {
             let parsed = parse(command);
