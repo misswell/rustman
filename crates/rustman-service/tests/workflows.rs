@@ -131,6 +131,39 @@ async fn curl_round_trips_through_a_saved_request() {
 }
 
 #[tokio::test]
+async fn curl_import_preserves_xml_and_html_body_modes() {
+    let dir = TempDir::new("service-curl-structured-text");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    for (content_type, body, expected) in [
+        (
+            "application/xml",
+            "<note>hello</note>",
+            rustman_core::domain::request::BodyType::Xml,
+        ),
+        (
+            "application/xhtml+xml",
+            "<p>hello</p>",
+            rustman_core::domain::request::BodyType::Html,
+        ),
+    ] {
+        let command = format!(
+            "curl -X POST 'https://api.test/render' -H 'Content-Type: {content_type}' -d '{body}'"
+        );
+        let imported = service
+            .import_curl(&command, None, Some("Structured body"), Origin::Mcp)
+            .await
+            .unwrap();
+        let id = imported["request"]["id"].as_str().unwrap();
+        let request = service.get_request(id).unwrap();
+        assert_eq!(request.body_type, expected);
+
+        let exported = service.export_curl(id, None, false).unwrap();
+        assert!(exported.contains(content_type), "{exported}");
+        assert!(exported.contains(body), "{exported}");
+    }
+}
+
+#[tokio::test]
 async fn curl_digest_import_keeps_credentials_private() {
     let dir = TempDir::new("service-curl-digest");
     let service = Service::open_owned(dir.path()).await.unwrap();
