@@ -23,10 +23,14 @@ pub(crate) enum SendError {
     Mime(reqwest::Error),
     #[error("{}: {}", category(.0), root_cause(.0))]
     Transport(reqwest::Error),
-    #[error("Read body: {0}")]
+    #[error("Read body: {}", root_cause(.0))]
     ReadBody(reqwest::Error),
     #[error("Read body: error decoding response body: {0}")]
     Decode(std::io::Error),
+    #[error("Could not save response: {0}")]
+    Download(std::io::Error),
+    #[error("Response download cancelled")]
+    DownloadCancelled,
     #[error("Too many redirects (more than {})", crate::redirect::MAX_REDIRECTS)]
     TooManyRedirects,
     #[error(

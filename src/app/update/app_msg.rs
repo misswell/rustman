@@ -86,6 +86,38 @@ fn nothing_left_to_write(state: &AppState) -> bool {
 
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
+        AppMsg::DownloadProgress {
+            tab_id,
+            generation,
+            received,
+            total,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Request, generation)
+                && tab.is_loading
+            {
+                tab.download_progress = Some((received, total));
+            }
+        }
+        AppMsg::DownloadSaved {
+            tab_id,
+            generation,
+            path,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Request, generation)
+                && tab.is_loading
+            {
+                tab.download_saved = Some(path);
+            }
+        }
+        AppMsg::DownloadDestination {
+            tab_id,
+            generation,
+            path,
+        } => {
+            return crate::app::request_ops::start_chosen_download(state, tab_id, generation, path);
+        }
         AppMsg::HttpResponse { generation, result } => {
             let HttpResult { tab_id, outcome } = *result;
             let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
@@ -96,6 +128,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 return Task::none();
             }
             tab.is_loading = false;
+            tab.download_progress = None;
             tab.viewer_processing = true;
             let preview = Preview::of(&outcome.response);
             tab.set_response(outcome.response, timeout_ms);
@@ -501,6 +534,64 @@ mod response_tests {
                 result: Box::new(result),
             },
         );
+    }
+
+    #[test]
+    fn cancelled_or_superseded_download_messages_are_ignored() {
+        let dir = TempDir::new("download-generation");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.is_loading = true;
+        let tab_id = tab.id.clone();
+        let (old, _) = tab.jobs.start(JobKind::Request);
+        let (current, _) = tab.jobs.start(JobKind::Request);
+        let _ = handle(
+            &mut state,
+            AppMsg::DownloadProgress {
+                tab_id: tab_id.clone(),
+                generation: old,
+                received: 99,
+                total: None,
+            },
+        );
+        let _ = handle(
+            &mut state,
+            AppMsg::DownloadDestination {
+                tab_id: tab_id.clone(),
+                generation: old,
+                path: None,
+            },
+        );
+        assert!(state.tabs.active_tab().is_loading);
+        assert_eq!(state.tabs.active_tab().download_progress, None);
+        let _ = handle(
+            &mut state,
+            AppMsg::DownloadProgress {
+                tab_id: tab_id.clone(),
+                generation: current,
+                received: 7,
+                total: Some(10),
+            },
+        );
+        assert_eq!(
+            state.tabs.active_tab().download_progress,
+            Some((7, Some(10)))
+        );
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Request(crate::message::RequestMsg::Abort),
+        );
+        let _ = handle(
+            &mut state,
+            AppMsg::DownloadSaved {
+                tab_id,
+                generation: current,
+                path: "stale".into(),
+            },
+        );
+        assert!(!state.tabs.active_tab().is_loading);
+        assert!(state.tabs.active_tab().download_progress.is_none());
+        assert!(state.tabs.active_tab().download_saved.is_none());
     }
 
     /// Ctrl+Enter sends again while a request is out. When the new send's

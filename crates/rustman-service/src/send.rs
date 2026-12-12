@@ -221,8 +221,12 @@ impl Service {
         } else {
             None
         };
+        let mut transport = self.transport(settings)?;
+        if let Some(download) = &options.download {
+            transport = transport.with_download(download.clone(), cancel.clone());
+        }
         let runner = Runner::new(
-            self.transport(settings)?,
+            transport,
             TransportOptions {
                 timeout: settings.clamped_timeout(options.timeout),
                 body_limit: settings.clamped_body_limit(options.body_limit),
@@ -230,9 +234,13 @@ impl Service {
             },
         );
         let execution = tokio::select! {
+            biased;
             () = cancel.cancelled() => return Err(ServiceError::Cancelled),
             execution = runner.execute(resolved) => execution,
         };
+        if cancel.is_cancelled() && execution.outcome.is_err() {
+            return Err(ServiceError::Cancelled);
+        }
         let response = HttpResponse::from(execution);
         if let Some((profile_id, token)) = oauth {
             self.observe_oauth_response(&profile_id, &token, &response);

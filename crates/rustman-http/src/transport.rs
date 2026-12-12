@@ -7,9 +7,11 @@ use reqwest::{Client, StatusCode};
 use rustman_core::domain::resolved::ResolvedRequest;
 use rustman_core::domain::response::Redirect;
 use rustman_core::run::{HttpTransport, Response, SendOptions, TransportError};
+use tokio_util::sync::CancellationToken;
 
 use crate::client::{TlsOptions, build_with_shared_cookies};
 use crate::client_certificate::{self, ClientCertificate};
+use crate::download::{DownloadFile, ResponseDownload};
 use crate::error::SendError;
 use crate::request::Built;
 use crate::{digest, oauth1, redirect, request, response};
@@ -22,6 +24,7 @@ pub struct ReqwestTransport {
     cookies: Arc<Jar>,
     tls: TlsOptions,
     client_certificates: Vec<ClientCertificate>,
+    download: Option<(ResponseDownload, CancellationToken)>,
 }
 
 impl ReqwestTransport {
@@ -33,6 +36,7 @@ impl ReqwestTransport {
             cookies: Arc::default(),
             tls: TlsOptions::default(),
             client_certificates: Vec::new(),
+            download: None,
         }
     }
 
@@ -46,12 +50,38 @@ impl ReqwestTransport {
             cookies,
             tls,
             client_certificates: Vec::new(),
+            download: None,
         })
     }
 
     pub fn with_client_certificates(mut self, certificates: Vec<ClientCertificate>) -> Self {
         self.client_certificates = certificates;
         self
+    }
+
+    /// Save the next response to a local file while keeping the usual bounded preview.
+    pub fn with_download(mut self, download: ResponseDownload, cancel: CancellationToken) -> Self {
+        self.download = Some((download, cancel));
+        self
+    }
+
+    async fn download(
+        &self,
+        request: ResolvedRequest<'_>,
+        options: &SendOptions,
+        target: &ResponseDownload,
+        cancel: &CancellationToken,
+    ) -> Result<Response, SendError> {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(SendError::DownloadCancelled),
+            result = async {
+                let mut file = DownloadFile::open(target).await?;
+                let response = exchange(self, request, options, Some(&mut file)).await?;
+                file.finish(cancel).await?;
+                Ok(response)
+            } => result,
+        }
     }
 }
 
@@ -61,9 +91,12 @@ impl HttpTransport for ReqwestTransport {
         request: ResolvedRequest<'_>,
         options: &SendOptions,
     ) -> Result<Response, TransportError> {
-        exchange(self, request, options)
-            .await
-            .map_err(|e| TransportError::new(e.to_string()))
+        let result = if let Some((target, cancel)) = &self.download {
+            self.download(request, options, target, cancel).await
+        } else {
+            exchange(self, request, options, None).await
+        };
+        result.map_err(|e| TransportError::new(e.to_string()))
     }
 }
 
@@ -73,6 +106,7 @@ async fn exchange(
     transport: &ReqwestTransport,
     request: ResolvedRequest<'_>,
     options: &SendOptions,
+    download: Option<&mut DownloadFile<'_>>,
 ) -> Result<Response, SendError> {
     if let Some(guard) = &options.guard {
         guard(&request.full_url()).map_err(SendError::Blocked)?;
@@ -102,6 +136,7 @@ async fn exchange(
                 transport.tls.pin,
                 None,
                 options.body_limit,
+                download,
             ),
         )
         .await
@@ -154,7 +189,7 @@ async fn exchange(
         }
         let followed = again.zip(redirect::target(&response));
         let Some((again, to)) = followed else {
-            let mut out = response::read(response, options.body_limit).await?;
+            let mut out = response::read(response, options.body_limit, download).await?;
             out.redirects = redirects;
             return Ok(out);
         };

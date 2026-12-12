@@ -51,28 +51,95 @@ pub(crate) fn format_body(
 /// Ends the active tab's send before anything went out, with `error` as its
 /// outcome. A send still out from before is dropped: its late response
 /// would otherwise land over this one.
-fn fail_before_sending(state: &mut AppState, error: String) {
-    let tab = state.tabs.active_tab_mut();
+fn fail_before_sending(state: &mut AppState, tab_id: &str, error: String) {
+    let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
+    let Some(tab) = state.tabs.get_mut(tab_id) else {
+        return;
+    };
     tab.jobs.cancel(JobKind::Request);
     tab.is_loading = false;
-    tab.response = Some(crate::domain::response::HttpResponse {
-        error: Some(error),
-        ..Default::default()
-    });
+    tab.set_response(
+        crate::domain::response::HttpResponse {
+            error: Some(error),
+            ..Default::default()
+        },
+        timeout_ms,
+    );
 }
 
 /// Sends the active tab through the same application service as the CLI and
 /// MCP. The tab's generation token still decides whether the result lands.
 pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
+    let tab_id = state.tabs.active_tab().id.clone();
+    start_request(state, tab_id, None)
+}
+
+pub(crate) fn send_and_save(state: &mut AppState) -> Task<Message> {
+    let tab = state.tabs.active_tab_mut();
+    let tab_id = tab.id.clone();
+    let (generation, cancel) = tab.jobs.start(JobKind::Request);
+    Task::perform(
+        async move {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => None,
+                file = rfd::AsyncFileDialog::new().set_title("Save response").save_file() => {
+                    Some(file.map(|file| file.path().to_path_buf()))
+                }
+            }
+        },
+        move |result| match result {
+            Some(path) => Message::App(AppMsg::DownloadDestination {
+                tab_id,
+                generation,
+                path,
+            }),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+pub(crate) fn start_chosen_download(
+    state: &mut AppState,
+    tab_id: String,
+    generation: u64,
+    path: Option<std::path::PathBuf>,
+) -> Task<Message> {
+    let Some(tab) = state.tabs.get(&tab_id) else {
+        return Task::none();
+    };
+    if !tab.jobs.is_current(JobKind::Request, generation) {
+        return Task::none();
+    }
+    let Some(path) = path else {
+        return Task::none();
+    };
+    let env = state.environments.iter().find(|env| env.is_active);
+    let url = rustman_core::template::resolve_url(&tab.url, env);
+    let sent = crate::state::response_view::Sent::new(&tab.method, &url, std::time::Instant::now());
+    if let Some(tab) = state.tabs.get_mut(&tab_id) {
+        tab.sent = Some(sent);
+    }
+    start_request(state, tab_id, Some(path))
+}
+
+fn start_request(
+    state: &mut AppState,
+    tab_id: String,
+    download: Option<std::path::PathBuf>,
+) -> Task<Message> {
     let Some(service) = state.service.clone() else {
         fail_before_sending(
             state,
+            &tab_id,
             "The shared workspace service isn't available.".to_owned(),
         );
         return Task::none();
     };
     super::ipc::sync_service_settings(state);
-    let active = state.tabs.active_tab();
+    let Some(active) = state.tabs.get(&tab_id) else {
+        return Task::none();
+    };
     let mut request = SavedRequest::from(active.to_request());
     if let Some((collection_id, _)) = &active.saved_as {
         request.collection_id.clone_from(collection_id);
@@ -80,8 +147,12 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let environment = state.active_env().cloned();
     let timeout = state.request_timeout();
 
-    let tab = state.tabs.active_tab_mut();
+    let Some(tab) = state.tabs.get_mut(&tab_id) else {
+        return Task::none();
+    };
     tab.is_loading = true;
+    tab.download_progress = None;
+    tab.download_saved = None;
     tab.response = None;
     tab.test_results.clear();
     tab.script_error = None;
@@ -89,6 +160,53 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
 
     let tab_id = tab.id.clone();
+    if let Some(path) = download {
+        use futures_util::SinkExt as _;
+        return Task::stream(iced::stream::channel(
+            8,
+            move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+                let options = SendRequestOptions {
+                    timeout: Some(timeout),
+                    record_history: true,
+                    download: Some(rustman_http::ResponseDownload::new(
+                        path.clone(),
+                        move |progress| {
+                            let _ = tx.try_send((progress.received, progress.total));
+                        },
+                    )),
+                    ..SendRequestOptions::default()
+                };
+                let service_cancel = cancel.clone();
+                let send =
+                    service.send_draft(request, environment, options, service_cancel, Origin::Gui);
+                tokio::pin!(send);
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return,
+                        result = &mut send => {
+                            let result = match result {
+                                Ok(outcome) => {
+                                    if outcome.response.error.is_none() {
+                                        let _ = output.send(Message::App(AppMsg::DownloadSaved { tab_id: tab_id.clone(), generation, path })).await;
+                                    }
+                                    HttpResult { tab_id, outcome }
+                                }
+                                Err(rustman_service::ServiceError::Cancelled) => return,
+                                Err(error) => send_error_result(tab_id, error.to_string()),
+                            };
+                            let _ = output.send(Message::App(AppMsg::HttpResponse { generation, result: Box::new(result) })).await;
+                            return;
+                        }
+                        Some((received, total)) = rx.recv() => {
+                            let _ = output.send(Message::App(AppMsg::DownloadProgress { tab_id: tab_id.clone(), generation, received, total })).await;
+                        }
+                    }
+                }
+            },
+        ));
+    }
     Task::perform(
         async move {
             let service_cancel = cancel.clone();
@@ -289,6 +407,39 @@ mod tests {
     use crate::domain::request::{BodyType, HttpMethod, KeyValue};
     use crate::state::tabs::make_code_editor;
     use crate::test_support::{TempDir, serve_once};
+
+    #[test]
+    fn cancelled_save_dialog_preserves_the_previous_response_and_sent_metadata() {
+        let dir = TempDir::new("cancel-save-dialog");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.set_response(
+            HttpResponse {
+                status: 200,
+                body: "previous".into(),
+                ..Default::default()
+            },
+            30_000,
+        );
+        tab.sent = Some(crate::state::response_view::Sent::new(
+            &tab.method,
+            "https://example.test",
+            std::time::Instant::now(),
+        ));
+        let _dialog = send_and_save(&mut state);
+        let tab = state.tabs.active_tab_mut();
+        let tab_id = tab.id.clone();
+        let (generation, _) = tab.jobs.start(JobKind::Request);
+        let _ = start_chosen_download(&mut state, tab_id, generation, None);
+        let tab = state.tabs.active_tab();
+        assert_eq!(
+            tab.response.as_ref().map(|response| response.body.as_str()),
+            Some("previous")
+        );
+        assert!(tab.response_view.is_some());
+        assert!(tab.sent.is_some());
+        assert!(!tab.is_loading);
+    }
 
     #[test]
     fn scripts_shape_the_request_that_is_sent_and_test_what_was_sent() {

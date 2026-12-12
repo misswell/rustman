@@ -292,6 +292,7 @@ pub enum RequestMsg {
     TabDragReleased,
     // Actions
     Send,
+    SendAndSave,
     Abort,
     Undo,
     Redo,
@@ -725,6 +726,22 @@ pub enum WindowMsg {
 
 #[derive(Debug, Clone)]
 pub enum AppMsg {
+    DownloadProgress {
+        tab_id: String,
+        generation: u64,
+        received: u64,
+        total: Option<u64>,
+    },
+    DownloadSaved {
+        tab_id: String,
+        generation: u64,
+        path: std::path::PathBuf,
+    },
+    DownloadDestination {
+        tab_id: String,
+        generation: u64,
+        path: Option<std::path::PathBuf>,
+    },
     HttpResponse {
         generation: u64,
         result: Box<HttpResult>,
@@ -811,6 +828,7 @@ pub enum SettingsMsg {
     LayoutDirectionToggled,
     ZoomSelected(f64),
     DefaultTimeoutChanged(String),
+    PreviewLimitChanged(u8),
     GitNameChanged(String),
     GitEmailChanged(String),
     GlobalPreRequestScriptEdited(iced::widget::text_editor::Action),

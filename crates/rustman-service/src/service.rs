@@ -143,6 +143,8 @@ pub struct SendRequestOptions {
     pub environment_id: Option<String>,
     pub timeout: Option<std::time::Duration>,
     pub body_limit: Option<usize>,
+    /// Host-selected local destination. RPC callers cannot supply a path.
+    pub download: Option<rustman_http::ResponseDownload>,
     pub record_history: bool,
     /// Scripts that set variables write them back to the environment. A
     /// concurrent batch turns this off so every task works on its own copy.
@@ -161,6 +163,7 @@ impl Default for SendRequestOptions {
             environment_id: None,
             timeout: None,
             body_limit: None,
+            download: None,
             record_history: false,
             persist_environment: true,
             variable_overrides: Default::default(),

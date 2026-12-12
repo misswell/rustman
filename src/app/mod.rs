@@ -216,6 +216,7 @@ pub struct AppState {
     /// Default request timeout in ms, applied to every request (used to be
     /// configurable per-tab; moved to a single global setting).
     pub default_timeout_ms: u64,
+    pub preview_limit_mb: u8,
     /// Raw text of the timeout input in the Settings panel.
     pub default_timeout_text: String,
 

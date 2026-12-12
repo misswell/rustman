@@ -65,6 +65,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         request_height: state.window_prefs.request_height,
         ui_scale: state.ui_scale,
         default_timeout_ms: state.default_timeout_ms,
+        preview_limit_mb: state.preview_limit_mb,
         global_pre_request_script: state.global_pre_request_editor.text(),
         global_test_script: state.global_test_editor.text(),
         global_variables_text: state.global_variables_editor.text(),
@@ -119,6 +120,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     } else {
         crate::state::session::default_ui_scale()
     };
+    state.preview_limit_mb = sess.preview_limit_mb.clamp(1, 10);
     state.default_timeout_ms = sess.default_timeout_ms;
     state.default_timeout_text = sess.default_timeout_ms.to_string();
     state.global_pre_request_editor =
@@ -310,6 +312,15 @@ mod round_trip_tests {
         send(&mut state, Message::Sidebar(SidebarMsg::ToggleCollapsed));
         assert!(state.session_dirty, "settings changes must schedule a save");
 
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::PreviewLimitChanged(4)),
+        );
+        assert_eq!(
+            state.service.as_ref().unwrap().settings().body_limit,
+            4 * 1_000_000
+        );
+
         // What autosave / window close do.
         persist_session(&mut state);
         let expected = session_from_state(&state);
@@ -326,6 +337,11 @@ mod round_trip_tests {
         assert_eq!(
             restored.horizontal_layout, !fresh_layout,
             "layout direction, toggled once"
+        );
+        assert_eq!(restored.preview_limit_mb, 4);
+        assert_eq!(
+            restored.service.as_ref().unwrap().settings().body_limit,
+            4 * 1_000_000
         );
         assert_eq!(restored.default_timeout_ms, 4500);
         assert_eq!(restored.default_timeout_text, "4500");

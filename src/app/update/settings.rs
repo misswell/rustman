@@ -38,6 +38,10 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.default_timeout_text = v;
             crate::app::ipc::sync_service_settings(state);
         }
+        SettingsMsg::PreviewLimitChanged(value) => {
+            state.preview_limit_mb = value.clamp(1, 10);
+            crate::app::ipc::sync_service_settings(state);
+        }
         SettingsMsg::GitNameChanged(name) => state.git_user_name = name,
         SettingsMsg::GitEmailChanged(email) => state.git_user_email = email,
         SettingsMsg::GlobalPreRequestScriptEdited(action) => {

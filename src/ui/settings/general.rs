@@ -1,4 +1,4 @@
-use iced::widget::{column, container, row, text, text_editor, text_input};
+use iced::widget::{column, container, pick_list, row, text, text_editor, text_input};
 use iced::{Background, Border, Element, Length};
 
 use crate::app::AppState;
@@ -59,6 +59,13 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     t.tr("Use system title bar", "使用系统标题栏"),
                     t.tr("Use your desktop's window frame instead of RustmanX's title bar.", "使用系统窗口边框替代 RustmanX 标题栏。"),
                     switch(t, state.window_prefs.system_title_bar, Message::Window(WindowMsg::SystemTitleBarToggled)),
+                ),
+                setting_row(
+                    t,
+                    t.tr("Response preview limit (MB)", "响应预览上限（MB）"),
+                    t.tr("Maximum response body kept for preview. Send and save downloads the full response.", "预览保留的响应正文大小上限；发送并保存可下载完整响应。"),
+                    pick_list((1u8..=10).collect::<Vec<_>>(), Some(state.preview_limit_mb), |value| Message::Settings(SettingsMsg::PreviewLimitChanged(value)))
+                        .style(crate::ui::styles::pick_list),
                 ),
                 setting_row(
                     t,

@@ -53,6 +53,11 @@ pub struct AppSession {
     pub ui_scale: f64,
     #[serde(default = "default_timeout_ms")]
     pub default_timeout_ms: u64,
+    #[serde(
+        default = "default_preview_limit_mb",
+        skip_serializing_if = "is_default_preview_limit_mb"
+    )]
+    pub preview_limit_mb: u8,
     #[serde(default)]
     pub global_pre_request_script: String,
     #[serde(default)]
@@ -135,6 +140,14 @@ impl Default for AppSession {
     fn default() -> Self {
         serde_json::from_str("{}").expect("an empty session object is a valid session")
     }
+}
+
+fn default_preview_limit_mb() -> u8 {
+    10
+}
+
+fn is_default_preview_limit_mb(value: &u8) -> bool {
+    *value == 10
 }
 
 fn default_timeout_ms() -> u64 {

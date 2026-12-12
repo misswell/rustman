@@ -10,7 +10,7 @@ use rustman_core::run::{BodySize, Response};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::io::StreamReader;
 
-use crate::error::SendError;
+use crate::{download::DownloadFile, error::SendError};
 
 /// The `Accept-Encoding` sent unless the request sets its own: every
 /// encoding [`read`] decodes.
@@ -42,59 +42,93 @@ impl Encoding {
     }
 }
 
-/// Reads the response, decoding the body and keeping at most `limit` bytes of
-/// it. Reading stops just past the limit, so a small body that decodes to
-/// gigabytes is never held whole. The headers are kept as received.
-pub(crate) async fn read(response: reqwest::Response, limit: usize) -> Result<Response, SendError> {
+/// Keeps at most `limit` decoded bytes. Only an explicit download reads the
+/// rest of the stream. The headers are kept as received.
+pub(crate) async fn read(
+    response: reqwest::Response,
+    limit: usize,
+    download: Option<&mut DownloadFile<'_>>,
+) -> Result<Response, SendError> {
     let status = response.status();
     let headers: Headers = response
         .headers()
         .iter()
         .map(|(name, value)| (name.as_str(), String::from_utf8_lossy(value.as_bytes())))
         .collect();
-    let (mut body, size) = match Encoding::of(response.headers()) {
-        None => read_plain(response, limit).await?,
-        Some(encoding) => read_decoded(response, encoding, limit).await?,
+    let encoding = Encoding::of(response.headers());
+    let expected = response.content_length().filter(|_| encoding.is_none());
+    let mut capture = Capture {
+        body: Vec::with_capacity(
+            usize::try_from(expected.unwrap_or(0))
+                .unwrap_or(0)
+                .min(limit),
+        ),
+        limit,
+        decoded: 0,
+        download,
     };
-    body.truncate(limit);
-    body.shrink_to_fit();
+    if let Some(file) = capture.download.as_mut() {
+        file.start(expected);
+    }
+    let wire = match encoding {
+        None => read_plain(response, &mut capture).await?,
+        Some(encoding) => read_decoded(response, encoding, &mut capture).await?,
+    };
+    capture.body.shrink_to_fit();
     Ok(Response {
         status: status.as_u16(),
         reason: status.canonical_reason().unwrap_or_default().to_owned(),
         headers,
-        body,
-        truncated: size.decoded > limit,
-        size,
+        body: capture.body,
+        truncated: capture.decoded > limit,
+        size: BodySize {
+            wire,
+            decoded: capture.decoded,
+        },
         redirects: Vec::new(),
     })
 }
 
+struct Capture<'file, 'target> {
+    body: Vec<u8>,
+    limit: usize,
+    decoded: usize,
+    download: Option<&'file mut DownloadFile<'target>>,
+}
+
+impl Capture<'_, '_> {
+    fn needs_more(&self) -> bool {
+        self.download.is_some() || self.decoded <= self.limit
+    }
+
+    async fn push(&mut self, bytes: &[u8]) -> Result<(), SendError> {
+        let keep = self.limit.saturating_sub(self.body.len()).min(bytes.len());
+        self.body.extend_from_slice(&bytes[..keep]);
+        self.decoded = self.decoded.saturating_add(bytes.len());
+        if let Some(file) = &mut self.download {
+            file.write(bytes).await?;
+        }
+        Ok(())
+    }
+}
+
 async fn read_plain(
     mut response: reqwest::Response,
-    limit: usize,
-) -> Result<(Vec<u8>, BodySize), SendError> {
-    let expected = response
-        .content_length()
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(0);
-    let mut body = Vec::with_capacity(expected.min(limit));
-    while body.len() <= limit
+    capture: &mut Capture<'_, '_>,
+) -> Result<usize, SendError> {
+    while capture.needs_more()
         && let Some(chunk) = response.chunk().await.map_err(SendError::ReadBody)?
     {
-        body.extend_from_slice(&chunk);
+        capture.push(&chunk).await?;
     }
-    let size = BodySize {
-        wire: body.len(),
-        decoded: body.len(),
-    };
-    Ok((body, size))
+    Ok(capture.decoded)
 }
 
 async fn read_decoded(
     response: reqwest::Response,
     encoding: Encoding,
-    limit: usize,
-) -> Result<(Vec<u8>, BodySize), SendError> {
+    capture: &mut Capture<'_, '_>,
+) -> Result<usize, SendError> {
     let wire = AtomicUsize::new(0);
     let input = StreamReader::new(
         response
@@ -104,43 +138,54 @@ async fn read_decoded(
             })
             .map_err(io::Error::other),
     );
-    let decoded = match encoding {
-        Encoding::Gzip => drain(GzipDecoder::new(input), limit).await,
-        Encoding::Deflate => drain(ZlibDecoder::new(input), limit).await,
-        Encoding::Brotli => drain(BrotliDecoder::new(input), limit).await,
+    let read = match encoding {
+        Encoding::Gzip => {
+            let mut decoder = GzipDecoder::new(input);
+            decoder.multiple_members(true);
+            drain(decoder, capture).await
+        }
+        Encoding::Deflate => {
+            let mut decoder = ZlibDecoder::new(input);
+            decoder.multiple_members(capture.download.is_some());
+            drain(decoder, capture).await
+        }
+        Encoding::Brotli => {
+            let mut decoder = BrotliDecoder::new(input);
+            decoder.multiple_members(capture.download.is_some());
+            drain(decoder, capture).await
+        }
         Encoding::Zstd => {
             let mut decoder = ZstdDecoder::new(input);
             decoder.multiple_members(true);
-            drain(decoder, limit).await
+            drain(decoder, capture).await
         }
     };
     let wire = wire.into_inner();
-    let body = match decoded.map_err(io::Error::downcast::<reqwest::Error>) {
-        Ok(body) => body,
-        Err(Ok(e)) => return Err(SendError::ReadBody(e)),
-        // A HEAD or 304 response is labelled with the encoding but has no
-        // body to decode.
-        Err(Err(_)) if wire == 0 => Vec::new(),
-        Err(Err(e)) => return Err(SendError::Decode(e)),
-    };
-    let size = BodySize {
-        wire,
-        decoded: body.len(),
-    };
-    Ok((body, size))
+    match read {
+        // HEAD and 304 can have an encoding header and no body.
+        Err(SendError::Decode(_)) if wire == 0 => Ok(wire),
+        Ok(()) => Ok(wire),
+        Err(e) => Err(e),
+    }
 }
 
-/// Everything `reader` yields, stopping once past `limit` bytes.
-async fn drain(reader: impl AsyncRead, limit: usize) -> io::Result<Vec<u8>> {
+async fn drain(reader: impl AsyncRead, capture: &mut Capture<'_, '_>) -> Result<(), SendError> {
     let mut reader = pin!(reader);
-    let mut body = Vec::new();
-    while body.len() <= limit {
-        body.reserve(READ_CHUNK);
-        if reader.read_buf(&mut body).await? == 0 {
+    let mut chunk = vec![0; READ_CHUNK];
+    while capture.needs_more() {
+        let bytes = reader
+            .read(&mut chunk)
+            .await
+            .map_err(|e| match e.downcast() {
+                Ok(e) => SendError::ReadBody(e),
+                Err(e) => SendError::Decode(e),
+            })?;
+        if bytes == 0 {
             break;
         }
+        capture.push(&chunk[..bytes]).await?;
     }
-    Ok(body)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -150,6 +195,10 @@ mod tests {
     use reqwest::Body;
 
     use super::*;
+
+    async fn read(response: reqwest::Response, limit: usize) -> Result<Response, SendError> {
+        super::read(response, limit, None).await
+    }
 
     fn response(encoding: Option<&str>, chunks: Vec<Vec<u8>>) -> reqwest::Response {
         let chunks: Vec<Result<Vec<u8>, io::Error>> = chunks.into_iter().map(Ok).collect();
@@ -241,6 +290,50 @@ mod tests {
             "read stopped early: {:?}",
             out.size
         );
+    }
+
+    #[tokio::test]
+    async fn a_download_keeps_only_the_preview_in_memory_for_each_supported_encoding() {
+        let directory = rustman_testkit::TempDir::new("decoded-download");
+        let expected = b"decoded response\n".repeat(3000);
+        for encoding in ACCEPTED_ENCODINGS.split(',') {
+            let wire = encoded(encoding, &expected).await;
+            let path = directory.path().join(encoding);
+            let target = crate::ResponseDownload::new(path.clone(), |_| {});
+            let mut file = DownloadFile::open(&target).await.unwrap();
+            let out = super::read(
+                response(Some(encoding), vec![wire.clone()]),
+                100,
+                Some(&mut file),
+            )
+            .await
+            .unwrap();
+            file.finish(&tokio_util::sync::CancellationToken::new())
+                .await
+                .unwrap();
+
+            assert_eq!(out.body, expected[..100], "{encoding}");
+            assert!(out.truncated);
+            assert_eq!(out.size.decoded, expected.len());
+            assert_eq!(out.size.wire, wire.len());
+            assert_eq!(std::fs::read(path).unwrap(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_rejects_an_incomplete_gzip_stream_after_the_preview_limit() {
+        let directory = rustman_testkit::TempDir::new("incomplete-download");
+        let path = directory.path().join("response.txt");
+        std::fs::write(&path, b"existing").unwrap();
+        let mut wire = encoded("gzip", &b"decoded response\n".repeat(3000)).await;
+        wire.pop();
+        let target = crate::ResponseDownload::new(path.clone(), |_| {});
+        let mut file = DownloadFile::open(&target).await.unwrap();
+        let result = super::read(response(Some("gzip"), vec![wire]), 100, Some(&mut file)).await;
+        assert!(matches!(result, Err(SendError::Decode(_))));
+        drop(file);
+        assert_eq!(std::fs::read(path).unwrap(), b"existing");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]

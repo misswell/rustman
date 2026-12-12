@@ -153,9 +153,12 @@ pub(super) fn close_tab(state: &mut AppState, id: &str) {
     }
 }
 
-fn send(state: &mut AppState) -> Task<Message> {
+fn send(state: &mut AppState, download: bool) -> Task<Message> {
     if state.tabs.active_tab().url.trim().is_empty() {
         return Task::none();
+    }
+    if download {
+        return crate::app::request_ops::send_and_save(state);
     }
     let task = send_request(state);
     let timeout_ms = state.default_timeout_ms;
@@ -462,7 +465,8 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::TabDragReleased => state.chrome.tab_drag = None,
-        RequestMsg::Send => return send(state),
+        RequestMsg::Send => return send(state, false),
+        RequestMsg::SendAndSave => return send(state, true),
         RequestMsg::HeaderAdded => {
             tab.headers
                 .push(crate::domain::request::KeyValue::new_empty());
@@ -1010,6 +1014,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::Abort => {
             tab.jobs.cancel(JobKind::Request);
             tab.is_loading = false;
+            tab.download_progress = None;
         }
         RequestMsg::CommentToggle => return toggle_comments(tab),
         RequestMsg::ToggleDigestPassVisibility => {

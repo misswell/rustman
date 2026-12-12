@@ -28,8 +28,10 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         if resp.body_stored && resp.binary_data.is_none() {
             return binary_view_with_note(
                 resp,
-                Palette::tokens().tr("This download is too large to preview in the app. \
-                 The response completed successfully — only the in-app preview is skipped.", "下载内容过大，无法在应用内预览。响应已成功完成，仅跳过应用内预览。"),
+                Palette::tokens().tr(
+                    "This response is too large to preview.",
+                    "响应内容过大，无法预览。",
+                ),
             );
         }
         return match &tab.response_preview {

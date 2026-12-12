@@ -176,11 +176,12 @@ Things to watch. A newer upstream editor has to be re-forked and re-tagged by ha
 
 A multi-megabyte response must not crash the UI, exhaust memory or freeze the editor.
 
-- `ReqwestTransport` streams the body, decoding as it goes, and stops just past `SendOptions::body_limit` (10 MB) of decoded bytes, so a small compressed body that inflates to gigabytes is never held whole. A text body keeps that first 10 MB and `body_stored` is set, so the viewer can say the rest was cut off. A binary body past the limit keeps no bytes, and the viewer says the preview was skipped.
+- `ReqwestTransport` decodes the response a chunk at a time. A regular send stops just past the preview cap, which defaults to 10 MB. `body_stored` marks a capped preview. Text keeps the prefix, while an oversized binary body skips the in-app preview.
+- **Send and save** chooses a destination before the request runs. The same transport writes decoded chunks to a private sibling file and retains only the preview in memory. It replaces the destination after a successful read and flush. Cancellation, request timeout, read errors and disk errors discard the staged file. Progress counts decoded bytes and shows a total when known. The destination is local to the send and stays out of request history, RPC and exports.
 - Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body, and search covers the whole body held.
 - The spreadsheet preview reads the first 200 rows and 26 columns of the first sheet.
 
-Streaming the rest of an oversized body to disk and viewing it in windows is not started.
+The viewer pages through the retained preview. The saved file holds the full body.
 
 ### Release profile
 

@@ -192,6 +192,8 @@ pub struct RequestTabState {
     /// its URL). Until then a lone pristine tab shows the Start card.
     pub revealed: bool,
     pub is_loading: bool,
+    pub download_progress: Option<(u64, Option<u64>)>,
+    pub download_saved: Option<std::path::PathBuf>,
     pub modified: bool,
     pub body_indent_tabs: bool,
     pub response_editor: CodeEditor,
@@ -677,6 +679,8 @@ impl RequestTabState {
             strip_label: StripLabel::default(),
             revealed: false,
             is_loading: false,
+            download_progress: None,
+            download_saved: None,
             modified: false,
             body_indent_tabs: false,
             response_editor: make_code_editor("", "txt"),
@@ -1127,6 +1131,8 @@ impl RequestTabState {
         self.failure_details_open = old.failure_details_open;
         self.revealed = old.revealed;
         self.is_loading = old.is_loading;
+        self.download_progress = old.download_progress;
+        self.download_saved = old.download_saved;
         self.body_indent_tabs = old.body_indent_tabs;
         self.response_editor = old.response_editor;
         self.response_viewer_lines = old.response_viewer_lines;

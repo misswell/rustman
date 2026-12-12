@@ -82,6 +82,7 @@ pub(crate) async fn send(
     pin: TlsPin,
     address: Option<SocketAddr>,
     body_limit: usize,
+    download: Option<&mut crate::download::DownloadFile<'_>>,
 ) -> Result<Response, SendError> {
     let url = request.url().clone();
     let host = url.host_str().ok_or(NtlmError::Origin)?;
@@ -144,6 +145,7 @@ pub(crate) async fn send(
         credentials,
         cookies,
         body_limit,
+        download,
     };
     if url.scheme() == "http" {
         return exchange.run(socket, None).await;
@@ -220,15 +222,16 @@ fn channel_binding(der: &[u8]) -> Result<Vec<u8>, NtlmError> {
     Ok(binding)
 }
 
-struct Exchange<'a> {
+struct Exchange<'a, 'file, 'target> {
     request: Request<Body>,
     url: &'a Url,
     credentials: Credentials,
     cookies: &'a Jar,
     body_limit: usize,
+    download: Option<&'file mut crate::download::DownloadFile<'target>>,
 }
 
-impl Exchange<'_> {
+impl Exchange<'_, '_, '_> {
     async fn run(
         mut self,
         socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -278,6 +281,7 @@ impl Exchange<'_> {
         response::read(
             reqwest::Response::from(final_response.map(Body::wrap)),
             self.body_limit,
+            self.download,
         )
         .await
     }

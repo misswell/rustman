@@ -28,9 +28,10 @@ rustls-platform-verifier = "0.6"
 serde.workspace = true
 sha2.workspace = true
 sspi = { version = "=0.23.1", default-features = false }
+tempfile = "3"
 thiserror.workspace = true
 time = "0.3"
-tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 tokio-tungstenite.workspace = true
 tokio-util = { workspace = true, features = ["io", "rt"] }

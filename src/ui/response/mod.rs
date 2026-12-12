@@ -1,7 +1,7 @@
 //! The response pane.
 
 use iced::Element;
-use iced::widget::column;
+use iced::widget::{column, container, text};
 
 use crate::message::{Message, ResponseTab};
 use crate::state::tabs::RequestTabState;
@@ -40,5 +40,34 @@ pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         ResponseTab::Cookies => cookies::view(tab),
         ResponseTab::Tests => tests::view(tab, t),
     };
-    column![bar, content].into()
+    let mut pane = column![bar];
+    if let Some(path) = &tab.download_saved {
+        pane = pane.push(
+            container(
+                text(format!(
+                    "{}: {}",
+                    t.tr("Saved response", "响应已保存"),
+                    path.display()
+                ))
+                .size(12),
+            )
+            .padding([4, 12]),
+        );
+    }
+    if tab
+        .response
+        .as_ref()
+        .is_some_and(|response| response.body_stored)
+    {
+        let note = if tab.download_saved.is_some() {
+            t.tr(
+                "Preview is limited; the full response was saved.",
+                "预览内容受限；完整响应已保存。",
+            )
+        } else {
+            t.tr("Response exceeds the preview limit; the full response was not retained. Use Send and save to download it.", "响应超出预览限制，完整响应未保留。使用“发送并保存”下载。")
+        };
+        pane = pane.push(container(text(note).size(12)).padding([4, 12]));
+    }
+    pane.push(content).into()
 }

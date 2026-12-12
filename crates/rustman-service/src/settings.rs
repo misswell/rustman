@@ -150,6 +150,8 @@ pub(crate) struct StoredSession {
     #[serde(default = "default_timeout_ms")]
     pub default_timeout_ms: u64,
     #[serde(default)]
+    pub preview_limit_mb: Option<u8>,
+    #[serde(default)]
     pub tls_accept_invalid_certs: bool,
     #[serde(default)]
     pub tls_http1_only: bool,
@@ -195,6 +197,9 @@ impl StoredSession {
             global_pre_request_script: self.global_pre_request_script.clone(),
             global_test_script: self.global_test_script.clone(),
             timeout: Duration::from_millis(self.default_timeout_ms.max(1_000)),
+            body_limit: self.preview_limit_mb.map_or(HARD_BODY_LIMIT, |mb| {
+                usize::from(mb.clamp(1, 10)) * 1_000_000
+            }),
             tls: TlsOptions {
                 accept_invalid_certs: self.tls_accept_invalid_certs,
                 http1_only: self.tls_http1_only,
@@ -209,7 +214,6 @@ impl StoredSession {
             },
             globals: Variables::parse_lines(&self.global_variables_text).0,
             oauth_profiles: self.oauth_profiles.clone(),
-            ..ServiceSettings::default()
         }
     }
 }
@@ -234,5 +238,17 @@ mod tests {
         let mut resolver = Resolver::new(None, None, &settings.globals);
         assert_eq!(resolver.resolve("{{host}}").0, "example.test");
         assert!(settings.globals.secrets().contains("token"));
+    }
+
+    #[test]
+    fn headless_requests_use_the_saved_preview_limit() {
+        for (session, expected) in [
+            ("{}", HARD_BODY_LIMIT),
+            (r#"{"preview_limit_mb":4}"#, 4_000_000),
+            (r#"{"preview_limit_mb":0}"#, 1_000_000),
+        ] {
+            let stored: StoredSession = serde_json::from_str(session).unwrap();
+            assert_eq!(stored.settings().clamped_body_limit(None), expected);
+        }
     }
 }

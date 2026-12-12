@@ -36,8 +36,53 @@ pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
         .tab(Tab::caption(t.tr(CAPTION, "响应")))
         .trailing(text(format::seconds(started.elapsed().as_millis())).size(TEXT_SM).color(t.text_muted))
         .progress(Some(started));
-    let waiting = tab.sent.as_ref().map_or(t.tr("Waiting for a response", "正在等待响应"), |s| s.waiting.as_str());
-    column![bar, centered(prompt(t, waiting, t.tr("Press", "按"), "Esc", t.tr("to cancel", "取消")))].into()
+    let waiting = tab
+        .sent
+        .as_ref()
+        .map_or(t.tr("Waiting for a response", "正在等待响应"), |s| {
+            s.waiting.as_str()
+        });
+    if let Some((received, total)) = tab.download_progress {
+        let shown = rustman_core::text::human_size(usize::try_from(received).unwrap_or(usize::MAX));
+        let detail = match total {
+            Some(total) => format!(
+                "{} / {}",
+                shown,
+                rustman_core::text::human_size(usize::try_from(total).unwrap_or(usize::MAX))
+            ),
+            None => shown,
+        };
+        let mut progress = column![
+            text(format!(
+                "{} {}",
+                t.tr("Saving response:", "正在保存响应："),
+                detail
+            ))
+            .size(TEXT_MD)
+            .color(t.text)
+        ]
+        .spacing(SPACE_XS)
+        .align_x(Alignment::Center);
+        if let Some(total) = total.filter(|total| *total > 0) {
+            let fraction = (received as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            progress = progress.push(
+                container(iced::widget::progress_bar(0.0..=1.0, fraction).girth(6.0))
+                    .width(Length::Fixed(200.0)),
+            );
+        }
+        return column![bar, centered(progress)].into();
+    }
+    column![
+        bar,
+        centered(prompt(
+            t,
+            waiting,
+            t.tr("Press", "按"),
+            "Esc",
+            t.tr("to cancel", "取消")
+        ))
+    ]
+    .into()
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {

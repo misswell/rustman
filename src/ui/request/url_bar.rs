@@ -57,6 +57,22 @@ pub fn view<'a>(
         .padding([SPACE_MD, SPACE_LG]);
     bar = bar.push(if ws { ws_action(tab, t) } else { send_or_cancel(tab, t) });
     if !ws {
+        if !tab.is_loading {
+            bar = bar.push(tooltip(
+                t,
+                crate::ui::components::icon_button::icon_button(
+                    t,
+                    icons::import(),
+                    IconSize::Large,
+                )
+                .on_press_maybe(
+                    (!tab.url.trim().is_empty())
+                        .then_some(Message::Request(RequestMsg::SendAndSave)),
+                ),
+                t.tr("Send and save response", "发送并保存响应"),
+                None,
+            ));
+        }
         bar = bar.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
     }
     // The environment chip sits a step further out than the other controls.

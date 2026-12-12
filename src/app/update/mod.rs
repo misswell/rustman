@@ -73,7 +73,10 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     !matches!(
         message,
         Message::App(
-            crate::message::AppMsg::AutoSaveSession
+            crate::message::AppMsg::DownloadProgress { .. }
+                | crate::message::AppMsg::DownloadSaved { .. }
+                | crate::message::AppMsg::DownloadDestination { .. }
+                | crate::message::AppMsg::AutoSaveSession
                 | crate::message::AppMsg::WindowCloseRequested(_)
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick

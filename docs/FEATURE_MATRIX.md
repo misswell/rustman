@@ -4,7 +4,7 @@
 
 | 模块 | 状态 | 代码和现有测试证据 | 基线差距 |
 | --- | --- | --- | --- |
-| HTTP | Partial | `rustman-http/src/transport.rs` 实现 `HttpTransport`；`tests/wire.rs` 覆盖实际传输、解码、限制和错误。 | 流式落盘、进度，HTTP/2 和 SSE 验收。 |
+| HTTP | Partial | `rustman-http/src/transport.rs` 实现 `HttpTransport`。桌面端「发送并保存」沿用共享发送流程，流式写入完整正文，显示进度并支持取消。`response_download.rs` 验证单次发送、预览上限和失败时的文件保护。 | HTTP/2 和 SSE 验收。 |
 | Auth | Implemented | GUI、CLI、MCP 共用发送流程。Digest 支持 SHA-256、MD5、`qop=auth` 和无 `qop` 质询。NTLM 在单一 HTTP/1.1 连接上完成探测、Negotiate 和 Authenticate，再发送用户的缓冲请求体；cURL `--ntlm` 可导入凭据。OAuth 2.0 支持授权码、PKCE、客户端凭据和令牌刷新。OAuth 1.0 使用已有凭据进行 RFC 5849 HMAC-SHA1 签名。AWS Signature V4 覆盖标准请求和 S3 固定向量。mTLS 按 HTTPS 源选择客户端证书。 | NTLM 不组合不安全证书模式、匹配的 mTLS 或 multipart；它绕过代理和连接池，并返回重定向而不重放请求。cURL 导出不支持 NTLM。 |
 | Request body | Partial | JSON、Text、XML、HTML、GraphQL、Form-data 和 URL Encoded 共用 `BodyType`、`BodyKind` 与解析后的 `ResolvedBody`。JSON/XML 请求与 JSON/XML 响应都可格式化，XML 混合内容保持行内输出以免改变发送文本。XML/HTML 使用编辑器高亮并分别默认发送 `application/xml` 和 `text/html`；Postman、cURL 和 HTTPie 导入保留类型。 | Raw Binary、GraphQL Explorer、文件上传进度和大文件取消仍待补齐。 |
 | Environment | Implemented | `variables.rs` 实现局部、迭代、环境、集合、全局和请求覆盖；支持递归、循环/未定义/深度诊断及常用动态变量。GUI、CLI、MCP 共用 service；单测和 `service::variable_scopes_resolve_once_through_the_shared_send_pipeline` 验证优先级及原值不变。 | 脚本宿主在解析后写入集合或全局作用域仍待 M7；GUI 尚无专门编辑 Local/Iteration 的 Runner 界面。 |

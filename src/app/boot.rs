@@ -304,6 +304,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         auto_check_updates: false,
         default_timeout_text: "30000".to_owned(),
         default_timeout_ms: 30_000,
+        preview_limit_mb: 10,
         global_pre_request_editor: iced::widget::text_editor::Content::new(),
         global_test_editor: iced::widget::text_editor::Content::new(),
         global_variables_editor: iced::widget::text_editor::Content::new(),
