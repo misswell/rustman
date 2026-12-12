@@ -1,4 +1,4 @@
-pub use rustman_core::text::{head_capped, pretty_json};
+pub use rustman_core::text::{head_capped, pretty_json, pretty_xml};
 pub use rustman_formats::html::html_preview_text;
 
 // ── Response body search ──────────────────────────────────────────────────────

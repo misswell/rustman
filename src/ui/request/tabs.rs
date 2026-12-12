@@ -77,12 +77,17 @@ fn bulk_toggle(t: &Tokens, bulk: bool, msg: RequestMsg) -> Element<'_, Message> 
 
 fn body_controls<'a>(tab: &'a RequestTabState, t: &'a Tokens, menu_open: bool) -> Element<'a, Message> {
     let mut controls = row![].spacing(SPACE_XS).align_y(Alignment::Center);
-    if tab.body_type == BodyType::Json {
+    if matches!(tab.body_type, BodyType::Json | BodyType::Xml) {
+        let tooltip_text = if tab.body_type == BodyType::Json {
+            t.tr("Format JSON", "格式化 JSON")
+        } else {
+            t.tr("Format XML", "格式化 XML")
+        };
         controls = controls.push(tooltip(
             t,
             icon_button(t, icons::braces(), IconSize::Small)
                 .on_press(Message::Request(RequestMsg::FormatBody)),
-            t.tr("Format JSON", "格式化 JSON"),
+            tooltip_text,
             None,
         ));
     }
