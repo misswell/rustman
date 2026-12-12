@@ -1101,6 +1101,23 @@ async fn text_bodies_are_sent_as_plain_text() {
     assert_eq!(wire.body_text(), "hello");
 }
 
+#[tokio::test]
+async fn xml_and_html_bodies_reach_the_wire_with_their_content_types() {
+    for (body_type, content_type, body) in [
+        (BodyType::Xml, "application/xml", "<note>hi</note>"),
+        (BodyType::Html, "text/html", "<p>hi</p>"),
+    ] {
+        let (url, server) = serve_once(ok());
+        let mut req = post(url, body_type);
+        req.body = body.to_owned();
+
+        send_to_test_server(&req).await;
+        let wire = server.join().unwrap();
+        assert_eq!(wire.header("content-type"), [content_type]);
+        assert_eq!(wire.body_text(), body);
+    }
+}
+
 fn param(key: &str, value: &str) -> KeyValue {
     KeyValue {
         id: key.to_owned(),
