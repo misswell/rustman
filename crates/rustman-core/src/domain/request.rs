@@ -93,9 +93,9 @@ impl BodyType {
         match media_type.as_deref() {
             Some("application/json" | "text/json") => Self::Json,
             Some(media_type) if media_type.ends_with("+json") => Self::Json,
+            Some("text/html" | "application/xhtml+xml") => Self::Html,
             Some("application/xml" | "text/xml") => Self::Xml,
             Some(media_type) if media_type.ends_with("+xml") => Self::Xml,
-            Some("text/html" | "application/xhtml+xml") => Self::Html,
             Some(_) => Self::Text,
             None if is_json_document(text) => Self::Json,
             None => Self::Text,
@@ -470,6 +470,10 @@ mod raw_body_type_tests {
         );
         assert_eq!(
             BodyType::for_raw_text(Some("text/html; charset=utf-8"), "<p>Hi</p>"),
+            BodyType::Html
+        );
+        assert_eq!(
+            BodyType::for_raw_text(Some("application/xhtml+xml"), "<p>Hi</p>"),
             BodyType::Html
         );
         assert_eq!(
