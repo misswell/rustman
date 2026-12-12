@@ -16,6 +16,12 @@ pub(crate) enum UpdateError {
     },
     #[error("the update channel has no published releases")]
     NoRelease,
+    #[error("the update download stalled")]
+    Stalled,
+    #[error("the update download was too slow")]
+    TooSlow,
+    #[error("update download failed on GitHub and every mirror: {0}")]
+    AllRoutes(String),
     #[error("'{0}' not found in archive")]
     NotInArchive(&'static str),
     #[error("extracted binary is too small")]

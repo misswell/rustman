@@ -134,7 +134,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 ### Self update
 
-Settings → About → Updates checks GitHub releases and installs a newer one in place: **Check for updates**, then **Download and install** with a progress bar, then **Restart to update**. The same steps sit on the status-bar chip, so an update is never only announced. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
+Settings → About → Updates checks GitHub releases and installs a newer one in place: **Check for updates**, then **Download and install** with a progress bar, then **Restart to update**. The same steps sit on the status-bar chip, so an update is never only announced. Downloads use the system proxy (or the shell's `HTTPS_PROXY`/`ALL_PROXY`), and when GitHub itself is slow they fall back to public GitHub mirrors; the release's `SHA256SUMS` is always fetched from GitHub first and must match, so a mirror can change speed but not the installed bytes. An older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
 
 ## Scripting
 

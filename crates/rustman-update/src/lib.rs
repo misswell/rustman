@@ -8,6 +8,7 @@
 
 mod archive;
 mod error;
+mod proxy;
 mod release;
 mod restart;
 

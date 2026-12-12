@@ -54,6 +54,9 @@ reqwest = { version = "0.13", default-features = false, features = [
     "cookies",
     "multipart",
     "stream",
+    # App bundles started from Finder/Dock don't inherit a shell's proxy
+    # variables; this also reads macOS/Windows system proxy settings.
+    "system-proxy",
     "rustls",
     "rustls-native-certs",
 ] }

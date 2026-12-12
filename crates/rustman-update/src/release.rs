@@ -1,11 +1,14 @@
+use std::time::{Duration, Instant};
+
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
-use reqwest::{Client, Url};
+use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Url};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::archive;
 use crate::error::UpdateError;
+use crate::proxy;
 use crate::{Asset, Progress, UpdateInfo};
 
 /// The update channel: this fork's own releases. Upstream's
@@ -57,11 +60,31 @@ const DOWNLOAD_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 
+/// Public GitHub download proxies, tried only after GitHub itself is slow
+/// or unreachable. They can change which bytes arrive and how fast, never
+/// whether they are accepted: a mirror is used only when the release's
+/// `SHA256SUMS` was fetched from GitHub first and verifies the archive.
+const MIRRORS: &[(&str, &str)] = &[
+    ("ghfast.top", "https://ghfast.top/"),
+    ("gh-proxy.com", "https://gh-proxy.com/"),
+    ("ghproxy.net", "https://ghproxy.net/"),
+    ("ghproxy.link", "https://ghproxy.link/"),
+];
+
 /// Larger than any release archive; a download past it is refused.
 const MAX_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const MAX_REDIRECTS: usize = 10;
 const HEX: &[u8; 16] = b"0123456789abcdef";
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A route that delivers less than this after its grace period is assumed
+/// to be the slow GitHub path, so the next mirror gets a turn.
+const MIN_RATE_BYTES_PER_SEC: u64 = 100 * 1024;
+const SLOW_GRACE: Duration = Duration::from_secs(8);
+const STALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// An API token for this channel's repository, sent to the GitHub API only,
 /// and only when set here rather than picked up from a CI-style
@@ -94,7 +117,9 @@ fn releases_api_for(slug: &str) -> String {
 
 pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateError> {
     let target = asset_target()?;
-    let release = newest_release(fetch_releases(current).await?).ok_or(UpdateError::NoRelease)?;
+    let proxy = update_proxy().await;
+    let release = newest_release(fetch_releases(current, proxy.as_deref()).await?)
+        .ok_or(UpdateError::NoRelease)?;
     let latest = latest_version(&release);
     if !version_gt(&latest, current) {
         return Ok(None);
@@ -132,16 +157,29 @@ pub(crate) async fn install(
             current: current.to_owned(),
         });
     }
-    let client = download_client(current)?;
+    let proxy = update_proxy().await;
+    let direct = download_client(current, proxy.as_deref(), Redirects::Github)?;
     let asset = &update.asset;
-    let archive = download(&client, &asset.url, MAX_ARCHIVE_BYTES, |received, total| {
+    // Fetching the checksum list first is not just ordering: it is the trust
+    // anchor that lets a third-party mirror carry the archive at all.
+    let checksums = match &asset.checksums {
+        Some(url) => Some(download(&direct, url, MAX_CHECKSUMS_BYTES, &mut |_, _| {}, None).await?),
+        None => None,
+    };
+    let routes = archive_routes(
+        &asset.url,
+        checksums.is_some(),
+        &direct,
+        current,
+        proxy.as_deref(),
+    )?;
+    let expected = checksums
+        .as_deref()
+        .map(|checksums| (checksums, asset.name.as_str()));
+    let archive = download_routes(&routes, MAX_ARCHIVE_BYTES, expected, |received, total| {
         progress(Progress { received, total });
     })
     .await?;
-    if let Some(checksums) = &asset.checksums {
-        let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES, |_, _| {}).await?;
-        verify(&archive, &asset.name, &checksums)?;
-    }
     tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
     Ok(update.version.clone())
 }
@@ -184,8 +222,78 @@ fn asset_target() -> Result<&'static str, UpdateError> {
     }
 }
 
+/// Resolving a proxy reads environment variables and probes loopback ports,
+/// so it runs off the async runtime.
+async fn update_proxy() -> Option<String> {
+    let detected = tokio::task::spawn_blocking(proxy::detect)
+        .await
+        .ok()
+        .flatten();
+    if let Some(url) = &detected
+        && let Ok(parsed) = Url::parse(url)
+    {
+        log::info!("update traffic uses proxy {}", proxy_label(&parsed));
+    }
+    detected
+}
+
+/// Scheme, host and port only: proxy URLs in environment variables may
+/// carry user credentials.
+fn proxy_label(url: &Url) -> String {
+    match (url.host_str(), url.port()) {
+        (Some(host), Some(port)) => format!("{}://{host}:{port}", url.scheme()),
+        (Some(host), None) => format!("{}://{host}", url.scheme()),
+        _ => "configured".to_owned(),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Redirects {
+    /// The canonical download path: only GitHub and the storage hosts it
+    /// redirects to.
+    Github,
+    /// A mirror may redirect to its own HTTPS CDN. The bytes are checked
+    /// against the GitHub checksum, so the host doesn't need to be pinned.
+    AnyHttps,
+}
+
+fn redirect_policy(redirects: Redirects) -> Policy {
+    Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else {
+            let allowed = match redirects {
+                Redirects::Github => is_trusted(attempt.url()),
+                Redirects::AnyHttps => attempt.url().scheme() == "https",
+            };
+            if allowed {
+                attempt.follow()
+            } else {
+                let to = attempt.url().to_string();
+                attempt.error(format!("refusing a redirect to {to}"))
+            }
+        }
+    })
+}
+
+fn client_builder(
+    current: &str,
+    proxy: Option<&str>,
+    redirects: Redirects,
+) -> Result<ClientBuilder, UpdateError> {
+    let mut builder = Client::builder()
+        .user_agent(format!("rustmanx/{current}"))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .redirect(redirect_policy(redirects));
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(Proxy::all(proxy)?.no_proxy(NoProxy::from_env()));
+    }
+    Ok(builder)
+}
+
 /// The client for the GitHub API, the only one that may carry a token.
-fn api_client(current: &str) -> Result<Client, UpdateError> {
+fn api_client(current: &str, proxy: Option<&str>) -> Result<Client, UpdateError> {
     let mut headers = HeaderMap::new();
     headers.insert(
         ACCEPT,
@@ -199,33 +307,23 @@ fn api_client(current: &str) -> Result<Client, UpdateError> {
             Err(_) => log::warn!("ignoring a {TOKEN_VAR} that isn't a valid header"),
         }
     }
-    Ok(Client::builder()
-        .user_agent(format!("rustmanx/{current}"))
+    Ok(client_builder(current, proxy, Redirects::Github)?
         .default_headers(headers)
         .build()?)
 }
 
-/// The client for release downloads: no credentials, and redirects only to
-/// the [`DOWNLOAD_HOSTS`].
-fn download_client(current: &str) -> Result<Client, UpdateError> {
-    let policy = Policy::custom(|attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS {
-            attempt.error("too many redirects")
-        } else if is_trusted(attempt.url()) {
-            attempt.follow()
-        } else {
-            let to = attempt.url().to_string();
-            attempt.error(format!("refusing a redirect to {to}"))
-        }
-    });
-    Ok(Client::builder()
-        .user_agent(format!("rustmanx/{current}"))
-        .redirect(policy)
-        .build()?)
+/// The client for release downloads: no credentials, and redirects limited
+/// according to the route.
+fn download_client(
+    current: &str,
+    proxy: Option<&str>,
+    redirects: Redirects,
+) -> Result<Client, UpdateError> {
+    Ok(client_builder(current, proxy, redirects)?.build()?)
 }
 
-async fn fetch_releases(current: &str) -> Result<Vec<GhRelease>, UpdateError> {
-    Ok(api_client(current)?
+async fn fetch_releases(current: &str, proxy: Option<&str>) -> Result<Vec<GhRelease>, UpdateError> {
+    Ok(api_client(current, proxy)?
         .get(releases_api())
         .send()
         .await?
@@ -259,14 +357,150 @@ fn is_trusted(url: &Url) -> bool {
             .is_some_and(|host| DOWNLOAD_HOSTS.contains(&host))
 }
 
+/// One place an archive can be fetched from.
+struct Route {
+    label: &'static str,
+    url: String,
+    client: Client,
+    /// When set, a download that is still crawling after the watchdog's
+    /// grace period gives the next route a turn.
+    watchdog: Option<Watchdog>,
+}
+
+/// The pure part of route selection, so the ordering and the mirror-only-
+/// when-verified rule are testable without a network.
+struct RouteSpec {
+    label: &'static str,
+    url: String,
+    direct: bool,
+    watchdog: bool,
+}
+
+fn mirror_url(base: &str, canonical: &str) -> String {
+    format!("{}/{}", base.trim_end_matches('/'), canonical)
+}
+
+fn route_specs(asset_url: &str, verifiable: bool) -> Result<Vec<RouteSpec>, UpdateError> {
+    let canonical = trusted(asset_url)?;
+    let mut routes = vec![RouteSpec {
+        label: "GitHub",
+        url: canonical.clone(),
+        direct: true,
+        watchdog: verifiable,
+    }];
+    if verifiable {
+        for &(label, base) in MIRRORS {
+            routes.push(RouteSpec {
+                label,
+                url: mirror_url(base, &canonical),
+                direct: false,
+                watchdog: true,
+            });
+        }
+        // Every mirror can be down tomorrow. A slow GitHub is still better
+        // than no update, so retry it without the speed cutoff last.
+        routes.push(RouteSpec {
+            label: "GitHub (retry)",
+            url: canonical,
+            direct: true,
+            watchdog: false,
+        });
+    }
+    Ok(routes)
+}
+
+fn archive_routes(
+    asset_url: &str,
+    verifiable: bool,
+    direct: &Client,
+    current: &str,
+    proxy: Option<&str>,
+) -> Result<Vec<Route>, UpdateError> {
+    let mirror = download_client(current, proxy, Redirects::AnyHttps)?;
+    Ok(route_specs(asset_url, verifiable)?
+        .into_iter()
+        .map(|spec| Route {
+            label: spec.label,
+            url: spec.url,
+            client: if spec.direct {
+                direct.clone()
+            } else {
+                mirror.clone()
+            },
+            watchdog: spec.watchdog.then_some(Watchdog::DEFAULT),
+        })
+        .collect())
+}
+
+#[derive(Clone, Copy)]
+struct Watchdog {
+    grace: Duration,
+    min_rate: u64,
+}
+
+impl Watchdog {
+    const DEFAULT: Self = Self {
+        grace: SLOW_GRACE,
+        min_rate: MIN_RATE_BYTES_PER_SEC,
+    };
+}
+
+/// Downloads from the first route that delivers a complete archive. A route
+/// that stalls or is still slower than [`MIN_RATE_BYTES_PER_SEC`] after its
+/// grace period is abandoned for the next one. When `checksums` is given,
+/// only an archive that matches it ends the search: a mirror serving an
+/// error page or altered bytes is just another failed route.
+async fn download_routes(
+    routes: &[Route],
+    limit: usize,
+    checksums: Option<(&[u8], &str)>,
+    mut on_chunk: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, UpdateError> {
+    let mut last = None;
+    for route in routes {
+        log::info!("update download via {}", route.label);
+        match download(
+            &route.client,
+            &route.url,
+            limit,
+            &mut on_chunk,
+            route.watchdog,
+        )
+        .await
+        {
+            Ok(body) => {
+                if let Some((list, name)) = checksums
+                    && let Err(e) = verify(&body, name, list)
+                {
+                    log::warn!("update route {} served a bad archive: {e}", route.label);
+                    last = Some(e);
+                    continue;
+                }
+                return Ok(body);
+            }
+            Err(e) => {
+                log::warn!("update route {} failed: {e}", route.label);
+                last = Some(e);
+            }
+        }
+    }
+    Err(UpdateError::AllRoutes(last.map_or_else(
+        || "no route was tried".to_owned(),
+        |e| e.to_string(),
+    )))
+}
+
 /// The body at `url`, read as it streams in, and refused once it passes
-/// `limit` bytes.
+/// `limit` bytes. A chunk that takes longer than [`STALL_TIMEOUT`] ends the
+/// attempt, and `watchdog` may end it early when the route is merely slow.
 async fn download(
     client: &Client,
     url: &str,
     limit: usize,
-    mut on_chunk: impl FnMut(u64, Option<u64>),
+    on_chunk: &mut impl FnMut(u64, Option<u64>),
+    watchdog: Option<Watchdog>,
 ) -> Result<Vec<u8>, UpdateError> {
+    let started = Instant::now();
     let mut response = client.get(url).send().await?.error_for_status()?;
     let expected = response
         .content_length()
@@ -276,12 +510,28 @@ async fn download(
     }
     let mut body = Vec::with_capacity(expected);
     let total = (expected > 0).then_some(expected as u64);
-    while let Some(chunk) = response.chunk().await? {
+    loop {
+        let chunk = tokio::time::timeout(STALL_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| UpdateError::Stalled)??;
+        let Some(chunk) = chunk else {
+            break;
+        };
         if body.len() + chunk.len() > limit {
             return Err(UpdateError::TooLarge(limit));
         }
         body.extend_from_slice(&chunk);
         on_chunk(body.len() as u64, total);
+        if let Some(watchdog) = watchdog {
+            let elapsed = started.elapsed();
+            if elapsed >= watchdog.grace {
+                let mostly_done = expected > 0 && body.len() >= expected / 4;
+                let rate = body.len() as f64 / elapsed.as_secs_f64().max(0.001);
+                if !mostly_done && rate < watchdog.min_rate as f64 {
+                    return Err(UpdateError::TooSlow);
+                }
+            }
+        }
     }
     Ok(body)
 }
@@ -677,20 +927,22 @@ mod tests {
         let client = Client::new();
         let declared = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n".to_vec());
         assert!(matches!(
-            download(&client, &declared, 10, |_, _| {}).await,
+            download(&client, &declared, 10, &mut |_, _| {}, None).await,
             Err(UpdateError::TooLarge(10))
         ));
 
         let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         chunked.extend_from_slice(b"8\r\n12345678\r\n8\r\n12345678\r\n0\r\n\r\n");
         assert!(matches!(
-            download(&client, &serve(chunked), 10, |_, _| {}).await,
+            download(&client, &serve(chunked), 10, &mut |_, _| {}, None).await,
             Err(UpdateError::TooLarge(10))
         ));
 
         let small = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec());
         assert_eq!(
-            download(&client, &small, 10, |_, _| {}).await.unwrap(),
+            download(&client, &small, 10, &mut |_, _| {}, None)
+                .await
+                .unwrap(),
             b"abc"
         );
     }
@@ -703,9 +955,15 @@ mod tests {
         let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         chunked.extend_from_slice(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
         let mut seen = Vec::new();
-        let body = download(&client, &serve(chunked), 64, |received, total| {
-            seen.push((received, total));
-        })
+        let body = download(
+            &client,
+            &serve(chunked),
+            64,
+            &mut |received, total| {
+                seen.push((received, total));
+            },
+            None,
+        )
         .await
         .unwrap();
         assert_eq!(body, b"abcde");
@@ -713,6 +971,149 @@ mod tests {
             seen,
             [(3, None), (5, None)],
             "chunked responses announce no size"
+        );
+    }
+
+    #[test]
+    fn mirrors_are_prefixed_with_the_canonical_github_url() {
+        let canonical = "https://github.com/misswell/rustman/releases/download/v1.2.3/a.tar.gz";
+        for &(_, base) in MIRRORS {
+            assert_eq!(
+                mirror_url(base, canonical),
+                format!("{}/{canonical}", base.trim_end_matches('/'))
+            );
+        }
+        assert_eq!(
+            mirror_url("https://ghfast.top", canonical),
+            format!("https://ghfast.top/{canonical}")
+        );
+    }
+
+    #[test]
+    fn mirrors_are_only_routed_when_a_github_checksum_can_verify_them() {
+        let canonical = "https://github.com/misswell/rustman/releases/download/v1.2.3/a.tar.gz";
+        let unverified = route_specs(canonical, false).unwrap();
+        assert_eq!(unverified.len(), 1);
+        assert_eq!(unverified[0].label, "GitHub");
+        assert!(unverified[0].direct);
+        assert!(
+            !unverified[0].watchdog,
+            "the only route must not cut itself off"
+        );
+
+        let verified = route_specs(canonical, true).unwrap();
+        assert_eq!(verified.len(), MIRRORS.len() + 2);
+        assert_eq!(verified[0].label, "GitHub");
+        for route in &verified[1..=MIRRORS.len()] {
+            assert!(!route.direct, "{}", route.label);
+            assert!(route.url.starts_with("https://"));
+            assert!(route.url.ends_with(canonical), "{}", route.url);
+        }
+        let last = verified.last().unwrap();
+        assert_eq!(last.label, "GitHub (retry)");
+        assert!(last.direct);
+        assert!(
+            !last.watchdog,
+            "the last resort must finish a slow download"
+        );
+    }
+
+    fn serve_after(response: Vec<u8>, delay: Duration) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.zip", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            assert!(stream.read(&mut buf).unwrap() > 0);
+            std::thread::sleep(delay);
+            stream.write_all(&response).unwrap();
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_slow_route_gives_the_next_route_a_turn() {
+        let slow = serve_after(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n".to_vec(),
+            Duration::from_millis(40),
+        );
+        let fast = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde".to_vec());
+        let routes = [
+            Route {
+                label: "slow",
+                url: slow,
+                client: Client::new(),
+                watchdog: Some(Watchdog {
+                    grace: Duration::from_millis(1),
+                    min_rate: u64::MAX,
+                }),
+            },
+            Route {
+                label: "fast",
+                url: fast,
+                client: Client::new(),
+                watchdog: None,
+            },
+        ];
+        assert_eq!(
+            download_routes(&routes, 64, None, |_, _| {}).await.unwrap(),
+            b"abcde"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failing_route_falls_through_to_the_next_one() {
+        let missing = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec());
+        let found = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok!".to_vec());
+        let routes = [
+            Route {
+                label: "missing",
+                url: missing,
+                client: Client::new(),
+                watchdog: None,
+            },
+            Route {
+                label: "found",
+                url: found,
+                client: Client::new(),
+                watchdog: None,
+            },
+        ];
+        assert_eq!(
+            download_routes(&routes, 64, None, |_, _| {}).await.unwrap(),
+            b"ok!"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_serving_the_wrong_bytes_falls_through() {
+        let altered = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbad!".to_vec());
+        let intact = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ngood".to_vec());
+        let wanted: String = Sha256::digest(b"good")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let sums = format!("{wanted}  a.zip");
+        let routes = [
+            Route {
+                label: "altered",
+                url: altered,
+                client: Client::new(),
+                watchdog: None,
+            },
+            Route {
+                label: "intact",
+                url: intact,
+                client: Client::new(),
+                watchdog: None,
+            },
+        ];
+        assert_eq!(
+            download_routes(&routes, 64, Some((sums.as_bytes(), "a.zip")), |_, _| {})
+                .await
+                .unwrap(),
+            b"good"
         );
     }
 }
