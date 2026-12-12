@@ -385,6 +385,25 @@ mod format_tests {
         assert!(!state.tabs.active_tab().modified);
     }
 
+    #[test]
+    fn xml_bodies_use_the_xml_formatter() {
+        let dir = TempDir::new("format-xml");
+        let mut state = with_body(&dir, "");
+        let tab = state.tabs.active_tab_mut();
+        tab.body_type = BodyType::Xml;
+        tab.reset_body_editor("<root><a>1</a></root>");
+        tab.modified = false;
+
+        run(&mut state, RequestMsg::FormatBody);
+        let tab = state.tabs.active_tab();
+        assert!(tab.modified);
+        assert_eq!(
+            tab.body_editor.content(),
+            "<root>\n  <a>1</a>\n</root>"
+        );
+        assert_eq!(tab.body_editor.syntax(), "xml");
+    }
+
     /// A large body is swapped in whole rather than pasted through the
     /// editor's history, and still undoes in one step.
     #[test]

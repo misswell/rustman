@@ -4,6 +4,7 @@ use rustman_service::{Origin, SendOutcome, SendRequestOptions};
 
 use crate::{
     domain::collection::SavedRequest,
+    domain::request::BodyType,
     domain::response::HttpResponse,
     jobs::JobKind,
     message::{AppMsg, FormatTarget, Message},
@@ -20,6 +21,7 @@ pub(crate) fn format_body(
     target: FormatTarget,
 ) -> Task<Message> {
     let use_tabs = tab.body_indent_tabs;
+    let body_type = tab.body_type.clone();
     let tab_id = tab.id.clone();
     let (generation, cancel) = tab.jobs.start(JobKind::Format);
     Task::perform(
@@ -27,7 +29,14 @@ pub(crate) fn format_body(
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => AppMsg::Noop,
-                out = tokio::task::spawn_blocking(move || format::pretty_json(&text, use_tabs).filter(|pretty| *pretty != text)) => {
+                out = tokio::task::spawn_blocking(move || {
+                    let formatted = match body_type {
+                        BodyType::Json => format::pretty_json(&text, use_tabs),
+                        BodyType::Xml => format::pretty_xml(&text, use_tabs),
+                        _ => None,
+                    };
+                    formatted.filter(|pretty| *pretty != text)
+                }) => {
                     match out {
                         Ok(Some(text)) => AppMsg::Formatted { generation, tab_id, target, text },
                         _ => AppMsg::Noop,
