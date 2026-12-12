@@ -738,7 +738,7 @@ pub enum AppMsg {
         generation: u64,
         tab_id: String,
         content_text: String,
-        is_json: bool,
+        syntax: &'static str,
     },
 
     Formatted {

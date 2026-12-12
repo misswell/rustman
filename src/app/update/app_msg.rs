@@ -45,6 +45,18 @@ impl Preview {
     }
 }
 
+fn prepare_viewer_body(body: String, is_xml: bool, use_tabs: bool) -> (String, &'static str) {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+        return (rustman_core::text::pretty_value(&json, use_tabs), "json");
+    }
+    if is_xml
+        && let Some(formatted) = crate::services::format::pretty_xml(&body, use_tabs)
+    {
+        return (formatted, "xml");
+    }
+    (body, "txt")
+}
+
 /// Moves the keyboard focus into the active tab's URL bar. The operation
 /// runs on the next view, so it finds a tab opened in the same update.
 pub(super) fn focus_url_bar(state: &mut AppState) -> Task<Message> {
@@ -168,22 +180,20 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             };
             let (parse_generation, parse_cancel) = t.jobs.start(JobKind::Parse);
             let use_tabs = t.body_indent_tabs;
+            let body_is_xml = t.response.as_ref().is_some_and(HttpResponse::is_xml);
             return Task::perform(
                 async move {
                     tokio::select! {
                         biased;
                         () = parse_cancel.cancelled() => AppMsg::Noop,
                         built = tokio::task::spawn_blocking(move || {
-                            match serde_json::from_str::<serde_json::Value>(&body) {
-                                Ok(json) => (rustman_core::text::pretty_value(&json, use_tabs), true),
-                                Err(_) => (body, false),
-                            }
+                            prepare_viewer_body(body, body_is_xml, use_tabs)
                         }) => match built {
-                            Ok((content_text, is_json)) => AppMsg::ViewerReady {
+                            Ok((content_text, syntax)) => AppMsg::ViewerReady {
                                 generation: parse_generation,
                                 tab_id,
                                 content_text,
-                                is_json,
+                                syntax,
                             },
                             Err(_) => AppMsg::Noop,
                         },
@@ -196,12 +206,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             generation,
             tab_id,
             content_text,
-            is_json,
+            syntax,
         } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
                 && tab.jobs.is_current(JobKind::Parse, generation)
             {
-                tab.set_viewer_content(content_text, is_json);
+                tab.set_viewer_content(content_text, syntax);
                 tab.html_fallback_text = tab
                     .response
                     .as_ref()
@@ -357,6 +367,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
 
 #[cfg(test)]
 mod format_tests {
+    use super::prepare_viewer_body;
     use crate::app::AppState;
     use crate::consts::BODY_PASTE_LIMIT;
     use crate::domain::request::BodyType;
@@ -402,6 +413,19 @@ mod format_tests {
             "<root>\n  <a>1</a>\n</root>"
         );
         assert_eq!(tab.body_editor.syntax(), "xml");
+    }
+
+    #[test]
+    fn xml_response_bodies_use_the_xml_viewer_syntax() {
+        let (body, syntax) =
+            prepare_viewer_body("<root><item>1</item></root>".to_owned(), true, false);
+        assert_eq!(body, "<root>\n  <item>1</item>\n</root>");
+        assert_eq!(syntax, "xml");
+
+        let (body, syntax) =
+            prepare_viewer_body("<root><item>1</item></root>".to_owned(), false, false);
+        assert_eq!(body, "<root><item>1</item></root>");
+        assert_eq!(syntax, "txt");
     }
 
     /// A large body is swapped in whole rather than pasted through the

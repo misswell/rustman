@@ -456,7 +456,7 @@ mod body_search_tests {
         );
         let tab = state.tabs.active_tab_mut();
         tab.response = Some(HttpResponse::default());
-        tab.set_viewer_content(body.clone(), true);
+        tab.set_viewer_content(body.clone(), "json");
         assert!(state.tabs.active_tab().viewer_page_count() >= 3);
         (state, dir, body)
     }
@@ -555,7 +555,10 @@ mod body_search_tests {
         assert!(state.tabs.active_tab().viewer_search.current.is_some());
 
         let tab = state.tabs.active_tab_mut();
-        tab.set_viewer_content("{\"needle\": 1, \"other\": \"needle\", \"x\": \"NEEDLE\"}".to_owned(), true);
+        tab.set_viewer_content(
+            "{\"needle\": 1, \"other\": \"needle\", \"x\": \"NEEDLE\"}".to_owned(),
+            "json",
+        );
         assert_eq!(tab.viewer_search.current, None);
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("3 results"));
         assert_eq!(tab.viewer_page, 0);
@@ -612,7 +615,10 @@ mod body_search_tests {
     #[test]
     fn a_small_body_is_searched_as_you_type() {
         let (mut state, _dir, _) = paged_state();
-        state.tabs.active_tab_mut().set_viewer_content("{\"needle\": 1}".to_owned(), true);
+        state
+            .tabs
+            .active_tab_mut()
+            .set_viewer_content("{\"needle\": 1}".to_owned(), "json");
         send(&mut state, ResponseMsg::SearchOpen);
         send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
         let search = &state.tabs.active_tab().viewer_search;
@@ -642,7 +648,10 @@ mod body_search_tests {
     #[test]
     fn line_shortcuts_leave_the_response_as_received() {
         let (mut state, _dir, _) = paged_state();
-        state.tabs.active_tab_mut().set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}".to_owned(), true);
+        state
+            .tabs
+            .active_tab_mut()
+            .set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}".to_owned(), "json");
         let shown = state.tabs.active_tab().response_editor.content();
         for msg in [
             EditorMessage::MoveLineDown,

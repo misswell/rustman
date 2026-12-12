@@ -579,7 +579,7 @@ mod undo_key_tests {
         let (_dir, mut state) = app("undo-key-untracked");
         let tab = state.tabs.active_tab_mut();
         tab.set_response(crate::domain::response::HttpResponse { status: 200, body: "{}".into(), ..Default::default() }, 30_000);
-        tab.set_viewer_content("{}".into(), true);
+        tab.set_viewer_content("{}".into(), "json");
         tab.viewer_search.open("{}");
         assert!(undoes_request(&ctrl_z(&state, Some(crate::ui::request::url_bar::URL_EDITOR_ID))), "the URL bar's edits are the request's");
         assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::response::body::SEARCH_INPUT_ID))), "find bar");

@@ -77,7 +77,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Requests and responses
 
 - **HTTP through reqwest.** No browser CORS limits. gzip, deflate, brotli and zstd responses are decoded, and the response keeps its real `Content-Encoding`, `Content-Length` and size on the wire. The response header shows how many redirects were followed.
-- **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown. The viewer pages through the body, and search covers all of it.
+- **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown. JSON and XML responses are pretty-printed with matching syntax highlighting, mixed-content XML stays inline, the viewer pages through the body, and search covers all of it.
 - **Network & TLS.** Send HTTP/1.1 only, ignore certificate errors for ordinary requests, or force TLS 1.2 or 1.3.
 - **Client certificates (mTLS).** In Settings → Network & TLS, save an HTTPS origin such as `https://api.example.com:8443` with absolute paths to a client certificate chain and an unencrypted private key in PEM format. An optional PEM root CA bundle adds trust for internal servers. Client-certificate connections always verify the server and connect directly. The same local settings apply to GUI, CLI and MCP sends alongside the request's HTTP authentication.
 - **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.

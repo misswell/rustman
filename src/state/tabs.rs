@@ -215,7 +215,7 @@ pub struct RequestTabState {
     /// Find bar over the whole of `viewer_full` (not just the shown page).
     /// Rescanned in `set_viewer_content`; driven by `ResponseMsg::Search*`.
     pub viewer_search: crate::services::format::BodySearch,
-    pub viewer_full_is_json: bool,
+    pub viewer_full_syntax: &'static str,
     pub viewer_processing: bool,
     pub response_preview: ResponsePreview,
     /// Results of the last test-script run against this tab's response.
@@ -687,7 +687,7 @@ impl RequestTabState {
             html_fallback_text: None,
             viewer_page: 0,
             viewer_search: crate::services::format::BodySearch::default(),
-            viewer_full_is_json: false,
+            viewer_full_syntax: "txt",
             viewer_processing: false,
             response_preview: ResponsePreview::default(),
             test_results: Vec::new(),
@@ -888,7 +888,7 @@ impl RequestTabState {
         self.console_editor = text_editor::Content::with_text(&super::console::shown_text(&self.script_logs));
     }
 
-    pub fn set_viewer_content(&mut self, text: String, is_json: bool) {
+    pub fn set_viewer_content(&mut self, text: String, syntax: &'static str) {
         // Very large bodies must not go into the editor verbatim.
         //
         // The editor keeps one `VisualLine` per wrapped segment and sizes its
@@ -900,7 +900,7 @@ impl RequestTabState {
         // time; page navigation (not a bigger limit) is what makes the whole
         // body inspectable.
         self.viewer_full = text;
-        self.viewer_full_is_json = is_json;
+        self.viewer_full_syntax = syntax;
         self.viewer_page_starts = page_starts(&self.viewer_full);
         self.viewer_page = 0;
         self.viewer_search.content_changed(&self.viewer_full);
@@ -945,12 +945,7 @@ impl RequestTabState {
             None
         };
         self.response_viewer_lines = lines;
-        let syntax = if self.viewer_full_is_json {
-            "json"
-        } else {
-            "txt"
-        };
-        self.response_editor = make_code_editor(&display, syntax);
+        self.response_editor = make_code_editor(&display, self.viewer_full_syntax);
     }
 
     /// Toggle the expanded editor for form field `id`. Expanding computes
@@ -1141,7 +1136,7 @@ impl RequestTabState {
         self.html_fallback_text = old.html_fallback_text;
         self.viewer_page = old.viewer_page;
         self.viewer_search = old.viewer_search;
-        self.viewer_full_is_json = old.viewer_full_is_json;
+        self.viewer_full_syntax = old.viewer_full_syntax;
         self.viewer_processing = old.viewer_processing;
         self.response_preview = old.response_preview;
         self.test_results = old.test_results;
@@ -1957,13 +1952,16 @@ mod viewer_page_tests {
     fn set_viewer_content_pages_and_navigates() {
         let mut tab = RequestTabState::new();
 
-        tab.set_viewer_content("small".to_owned(), false);
+        tab.set_viewer_content("small".to_owned(), "txt");
         assert_eq!(tab.response_truncated_bytes, None);
         assert_eq!(tab.viewer_page_count(), 1);
         assert_eq!(tab.response_editor.content(), "small");
 
+        tab.set_viewer_content("<root/>".to_owned(), "xml");
+        assert_eq!(tab.response_editor.syntax(), "xml");
+
         let huge = "y".repeat(VIEWER_PAGE_BYTES + 1_000);
-        tab.set_viewer_content(huge.clone(), false);
+        tab.set_viewer_content(huge.clone(), "txt");
         assert_eq!(tab.viewer_page_count(), 2);
         assert_eq!(tab.response_truncated_bytes, Some(huge.len()));
         // The editor must hold only the current page, not the whole body.

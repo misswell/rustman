@@ -46,14 +46,17 @@ pub enum BinaryPreviewKind {
 }
 
 impl HttpResponse {
-    /// Which preview `binary_data` should be rendered with, from Content-Type.
-    pub fn binary_preview_kind(&self) -> BinaryPreviewKind {
-        let content_type = self
-            .headers
+    fn content_type(&self) -> &str {
+        self.headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.to_ascii_lowercase())
-            .unwrap_or_default();
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_default()
+    }
+
+    /// Which preview `binary_data` should be rendered with, from Content-Type.
+    pub fn binary_preview_kind(&self) -> BinaryPreviewKind {
+        let content_type = self.content_type().to_ascii_lowercase();
 
         if content_type.contains("spreadsheet")
             || content_type.contains("ms-excel")
@@ -67,9 +70,40 @@ impl HttpResponse {
 
     /// Whether the Content-Type is HTML.
     pub fn is_html(&self) -> bool {
-        self.headers.iter().any(|(name, value)| {
-            name.eq_ignore_ascii_case("content-type")
-                && value.to_ascii_lowercase().contains("text/html")
-        })
+        self.content_type()
+            .to_ascii_lowercase()
+            .contains("text/html")
+    }
+
+    /// Whether the Content-Type is XML, including SOAP, Atom and XHTML.
+    pub fn is_xml(&self) -> bool {
+        self.content_type().to_ascii_lowercase().contains("xml")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_content_type(value: &str) -> HttpResponse {
+        HttpResponse {
+            headers: HashMap::from([("Content-Type".to_owned(), value.to_owned())]),
+            ..HttpResponse::default()
+        }
+    }
+
+    #[test]
+    fn content_type_checks_are_case_insensitive_and_distinguish_xml_types() {
+        let xml = with_content_type("Application/SOAP+XML; charset=utf-8");
+        assert!(xml.is_xml());
+        assert!(!xml.is_html());
+
+        let xhtml = with_content_type("application/xhtml+xml");
+        assert!(xhtml.is_xml());
+        assert!(!xhtml.is_html());
+
+        let html = with_content_type("Text/HTML; charset=utf-8");
+        assert!(html.is_html());
+        assert!(!html.is_xml());
     }
 }
