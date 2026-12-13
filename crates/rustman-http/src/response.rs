@@ -122,7 +122,7 @@ struct Capture<'file, 'target> {
 
 impl Capture<'_, '_> {
     fn needs_more(&self) -> bool {
-        self.download.is_some() || self.decoded <= self.limit
+        self.download.is_some() || self.sse.is_some() || self.decoded <= self.limit
     }
 
     async fn push(&mut self, bytes: &[u8]) -> Result<(), SendError> {

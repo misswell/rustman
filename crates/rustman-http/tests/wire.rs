@@ -1577,3 +1577,175 @@ async fn sse_events_arrive_before_the_stream_closes() {
             .any(|update| matches!(update, SseUpdate::Ended { events: 3, .. }))
     );
 }
+
+#[tokio::test]
+async fn sse_keeps_reading_past_the_body_preview_limit() {
+    const FILLER_BYTES: usize = 11 * 1024 * 1024;
+    const PREVIEW_BYTES: usize = 4096;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (event_tx, event_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let mut socket = accept_within(&listener, SERVER_PATIENCE);
+        socket.set_read_timeout(Some(SERVER_PATIENCE)).unwrap();
+        socket.set_write_timeout(Some(SERVER_PATIENCE)).unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            let read = socket.read(&mut chunk).unwrap();
+            assert!(read > 0, "the client closed before sending its request");
+            request.extend_from_slice(&chunk[..read]);
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let filler_line = b": padding\n";
+        let filler_chunk = filler_line.repeat(16 * 1024);
+        let mut written = 0;
+        while written < FILLER_BYTES {
+            let remaining = FILLER_BYTES - written;
+            let n = remaining.min(filler_chunk.len());
+            socket.write_all(&filler_chunk[..n]).unwrap();
+            written += n;
+        }
+        // Dispatch one bounded filler event, then the marker. If the client
+        // stopped at the ordinary preview limit, this write would time out.
+        // The filler length can end mid-line, so the first newline completes
+        // it and the second dispatches the bounded filler event.
+        socket.write_all(b"\n\n").unwrap();
+        socket.write_all(b"data: FINAL-MARKER\n\n").unwrap();
+        socket.flush().unwrap();
+    });
+
+    let options = SseOptions::new(move |update| {
+        let _ = event_tx.send(update);
+    })
+    .with_limits(2, 96)
+    .with_stream_limit(1024);
+    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+        .with_sse(options, tokio_util::sync::CancellationToken::new());
+    let runner = Runner::new(
+        transport,
+        SendOptions {
+            body_limit: PREVIEW_BYTES,
+            timeout: Duration::from_secs(30),
+            ..SendOptions::default()
+        },
+    );
+    let mut request = post(url, BodyType::None);
+    request.method = HttpMethod::Get;
+    let response = HttpResponse::from(runner.execute(request.resolve(None)).await);
+    assert_eq!(response.status, 200, "{:?}", response.error);
+    assert_eq!(
+        response.body_size,
+        FILLER_BYTES + b"\n\n".len() + b"data: FINAL-MARKER\n\n".len()
+    );
+    assert!(response.body_stored);
+    assert!(response.body.len() <= PREVIEW_BYTES);
+
+    assert!(matches!(
+        event_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        SseUpdate::Connected { status: 200, .. }
+    ));
+    server.join().unwrap();
+    let rest: Vec<_> = event_rx.try_iter().collect();
+    assert!(
+        rest.first()
+            .is_some_and(|update| matches!(update, SseUpdate::Event(_)))
+    );
+    assert!(
+        rest[1..].iter().any(|update| {
+            matches!(
+                update,
+                SseUpdate::Event(event) if event.data == "FINAL-MARKER"
+            )
+        }),
+        "{rest:#?}"
+    );
+    assert!(rest.iter().any(|update| {
+        matches!(
+            update,
+            SseUpdate::Event(event) if event.raw.len() <= 96
+        )
+    }));
+    assert!(
+        rest.iter()
+            .any(|update| matches!(update, SseUpdate::Ended { events: 2, .. }))
+    );
+}
+
+#[tokio::test]
+async fn an_open_sse_stream_stops_immediately_when_cancelled() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (close_tx, close_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let mut socket = accept_within(&listener, SERVER_PATIENCE);
+        socket.set_read_timeout(Some(SERVER_PATIENCE)).unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            let read = socket.read(&mut chunk).unwrap();
+            assert!(read > 0);
+            request.extend_from_slice(&chunk[..read]);
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: open\n\n",
+            )
+            .unwrap();
+        socket.flush().unwrap();
+        close_rx.recv_timeout(SERVER_PATIENCE).unwrap();
+    });
+
+    let options = SseOptions::new(move |update| {
+        let _ = event_tx.send(update);
+    });
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+        .with_sse(options, cancel.clone());
+    let runner = Runner::new(
+        transport,
+        SendOptions {
+            timeout: Duration::from_secs(30),
+            ..SendOptions::default()
+        },
+    );
+    let mut request = post(url, BodyType::None);
+    request.method = HttpMethod::Get;
+    let task =
+        tokio::spawn(
+            async move { HttpResponse::from(runner.execute(request.resolve(None)).await) },
+        );
+    let update = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(update, SseUpdate::Connected { status: 200, .. }));
+    let update = tokio::time::timeout(Duration::from_secs(2), event_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(update, SseUpdate::Event(_)));
+    let started = Instant::now();
+    cancel.cancel();
+    let response = tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        response
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("ended by user")),
+        "{:?}",
+        response.error
+    );
+    close_tx.send(()).unwrap();
+    server.join().unwrap();
+}

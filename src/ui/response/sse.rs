@@ -13,21 +13,33 @@ const DISPLAY_DATA_BYTES: usize = 64 * 1024;
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let status = match &tab.sse.status {
         Status::Connecting => t.tr("Connecting", "正在连接"),
-        Status::Open { .. } => t.tr("Connected", "已连接"),
-        Status::Ended {
+        Status::Connected { .. } => t.tr("Connected", "已连接"),
+        Status::Receiving { .. } => t.tr("Receiving", "接收中"),
+        Status::Truncated { .. } => t.tr("Connected · cache truncated", "已连接 · 缓存已截断"),
+        Status::Completed {
             truncated: true, ..
-        } => t.tr("Ended · truncated", "已结束 · 已截断"),
-        Status::Ended { .. } => t.tr("Ended", "已结束"),
+        } => t.tr("Completed · truncated", "已完成 · 已截断"),
+        Status::Completed { .. } => t.tr("Completed", "已完成"),
         Status::Cancelled => t.tr("Cancelled", "已取消"),
         Status::Failed(_) => t.tr("Failed", "失败"),
         Status::Unsupported { .. } | Status::Inactive => t.tr("Not an event stream", "不是事件流"),
     };
     let detail = match &tab.sse.status {
-        Status::Open {
+        Status::Connected {
             status,
             content_type,
         } => format!("HTTP {status} · {content_type}"),
-        Status::Ended { events, truncated } => format!(
+        Status::Receiving {
+            status,
+            content_type,
+            events,
+        }
+        | Status::Truncated {
+            status,
+            content_type,
+            events,
+        } => format!("HTTP {status} · {content_type} · {events} cached events"),
+        Status::Completed { events, truncated } => format!(
             "{} events{}",
             events,
             if *truncated {

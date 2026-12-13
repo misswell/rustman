@@ -32,10 +32,21 @@ pub struct SseEvent {
 /// Connection and event progress delivered while the stream is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SseUpdate {
-    Connected { status: u16, content_type: String },
+    Connected {
+        status: u16,
+        content_type: String,
+    },
     Event(SseEvent),
-    Ended { events: usize, truncated: bool },
-    Unsupported { content_type: String },
+    /// The bounded event cache stopped accepting events. The network stream
+    /// remains open and continues to be consumed.
+    Truncated,
+    Ended {
+        events: usize,
+        truncated: bool,
+    },
+    Unsupported {
+        content_type: String,
+    },
 }
 
 #[derive(Clone)]
@@ -101,16 +112,19 @@ pub(crate) struct SseReader {
     options: SseOptions,
     pending: Vec<u8>,
     raw: String,
-    data: Vec<String>,
+    data: String,
+    data_lines: usize,
     event: Option<String>,
     id: Option<String>,
     retry: Option<u64>,
     comments: Vec<String>,
+    comment_bytes: usize,
     has_fields: bool,
     truncated: bool,
     events: usize,
     emitted_bytes: usize,
     overflowed: bool,
+    truncation_reported: bool,
 }
 
 impl SseReader {
@@ -123,16 +137,19 @@ impl SseReader {
             options,
             pending: Vec::new(),
             raw: String::new(),
-            data: Vec::new(),
+            data: String::new(),
+            data_lines: 0,
             event: None,
             id: None,
             retry: None,
             comments: Vec::new(),
+            comment_bytes: 0,
             has_fields: false,
             truncated: false,
             events: 0,
             emitted_bytes: 0,
             overflowed: false,
+            truncation_reported: false,
         }
     }
 
@@ -192,24 +209,27 @@ impl SseReader {
     }
 
     fn line(&mut self, line: &str) -> Result<(), SendError> {
-        if self.raw.len().saturating_add(line.len() + 1) > self.options.max_event_bytes {
-            self.truncated = true;
-        } else {
-            self.raw.push_str(line);
-            self.raw.push('\n');
-        }
+        self.append_raw_line(line);
         if line.is_empty() {
             if self.has_fields {
                 self.dispatch();
             }
-            self.raw.clear();
             return Ok(());
         }
         self.has_fields = true;
         if let Some(comment) = line.strip_prefix(':') {
             let comment = comment.strip_prefix(' ').unwrap_or(comment).to_owned();
             if self.comments.len() < 64 {
-                self.comments.push(comment);
+                let remaining = self
+                    .options
+                    .max_event_bytes
+                    .saturating_sub(self.comment_bytes);
+                let kept = head_capped(&comment, remaining);
+                self.comment_bytes = self.comment_bytes.saturating_add(kept.len());
+                self.comments.push(kept.to_owned());
+                if kept.len() != comment.len() {
+                    self.truncated = true;
+                }
             } else {
                 self.truncated = true;
             }
@@ -218,15 +238,21 @@ impl SseReader {
         let (field, value) = line.split_once(':').unwrap_or((line, ""));
         let value = value.strip_prefix(' ').unwrap_or(value);
         match field {
-            "data" => {
-                if self.data.len() < 256 {
-                    self.data.push(value.to_owned());
-                } else {
+            "data" => self.append_data_line(value),
+            "event" if !value.contains('\0') => {
+                let kept = head_capped(value, self.options.max_event_bytes);
+                if kept.len() != value.len() {
                     self.truncated = true;
                 }
+                self.event = Some(kept.to_owned());
             }
-            "event" if !value.contains('\0') => self.event = Some(value.to_owned()),
-            "id" if !value.contains('\0') => self.id = Some(value.to_owned()),
+            "id" if !value.contains('\0') => {
+                let kept = head_capped(value, self.options.max_event_bytes);
+                if kept.len() != value.len() {
+                    self.truncated = true;
+                }
+                self.id = Some(kept.to_owned());
+            }
             "retry" => {
                 self.retry = value.parse().ok();
             }
@@ -240,11 +266,11 @@ impl SseReader {
         self.events = self.events.saturating_add(1);
         let mut event = SseEvent {
             event: self.event.take(),
-            data: self.data.join("\n"),
+            data: std::mem::take(&mut self.data),
             id: self.id.clone(),
             retry: self.retry,
             comments: self.comments.split_off(0),
-            raw: self.raw.clone(),
+            raw: std::mem::take(&mut self.raw),
             received_at_ms: now_ms(),
             truncated: self.truncated,
         };
@@ -253,7 +279,8 @@ impl SseReader {
             event.data.truncate(end);
             event.truncated = true;
         }
-        self.data.clear();
+        self.data_lines = 0;
+        self.comment_bytes = 0;
         self.has_fields = false;
         self.truncated = false;
         let event_bytes = event.stored_bytes();
@@ -267,7 +294,46 @@ impl SseReader {
             self.options.emit(SseUpdate::Event(event));
         } else {
             self.overflowed = true;
+            if !self.truncation_reported {
+                self.truncation_reported = true;
+                self.options.emit(SseUpdate::Truncated);
+            }
         }
+    }
+
+    fn append_raw_line(&mut self, line: &str) {
+        let cap = self.options.max_event_bytes;
+        let remaining = cap.saturating_sub(self.raw.len());
+        if remaining > line.len() {
+            self.raw.push_str(line);
+            self.raw.push('\n');
+            return;
+        }
+        let prefix = head_capped(line, remaining);
+        self.raw.push_str(prefix);
+        if self.raw.len() < cap {
+            self.raw.push('\n');
+        }
+        self.truncated = true;
+    }
+
+    fn append_data_line(&mut self, value: &str) {
+        let cap = self.options.max_event_bytes;
+        if self.data_lines > 0 {
+            if self.data.len() >= cap {
+                self.truncated = true;
+                self.data_lines = self.data_lines.saturating_add(1);
+                return;
+            }
+            self.data.push('\n');
+        }
+        let remaining = cap.saturating_sub(self.data.len());
+        let kept = head_capped(value, remaining);
+        self.data.push_str(kept);
+        if kept.len() != value.len() {
+            self.truncated = true;
+        }
+        self.data_lines = self.data_lines.saturating_add(1);
     }
 }
 
@@ -302,7 +368,7 @@ fn redact_update(update: &mut SseUpdate, redactions: &[String]) {
                 redact_text(comment, &values);
             }
         }
-        SseUpdate::Ended { .. } => {}
+        SseUpdate::Truncated | SseUpdate::Ended { .. } => {}
     }
 }
 
@@ -494,5 +560,80 @@ mod tests {
                 .count()
                 < 4
         );
+    }
+
+    #[test]
+    fn field_storage_is_bounded_before_dispatch_and_later_events_still_parse() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update)).with_limits(8, 32),
+            200,
+            "text/event-stream".into(),
+        );
+        reader
+            .push(
+                b": comment-comment-comment\n\
+                  event: oversized-event-name\n\
+                  id: oversized-event-id\n\
+                  data: 0123456789\n\
+                  data: abcdefghij\n\
+                  data: klmnopqrst\n\n\
+                  data: surviving-event\n\n",
+            )
+            .unwrap();
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(first) = &updates[1] else {
+            panic!("expected the first event");
+        };
+        assert!(first.truncated);
+        assert!(first.data.len() <= 32);
+        assert!(first.event.as_deref().is_some_and(|value| {
+            value.len() <= 32 && "oversized-event-name".starts_with(value)
+        }));
+        assert!(
+            first.id.as_deref().is_some_and(|value| {
+                value.len() <= 32 && "oversized-event-id".starts_with(value)
+            })
+        );
+        assert!(first.raw.len() <= 32);
+        assert!(first.comments.iter().map(String::len).sum::<usize>() <= 32);
+        let SseUpdate::Event(second) = &updates[2] else {
+            panic!("the oversized event broke the next event");
+        };
+        assert_eq!(second.data, "surviving-event");
+        assert!(!second.truncated);
+    }
+
+    #[test]
+    fn cache_overflow_is_reported_without_ending_the_reader() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update))
+                .with_limits(1, 64)
+                .with_stream_limit(16),
+            200,
+            "text/event-stream".into(),
+        );
+        reader.push(b"data: first\n\n").unwrap();
+        reader.push(b"data: second\n\n").unwrap();
+        assert!(
+            updates
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|update| matches!(update, SseUpdate::Truncated))
+        );
+        reader.push(b"data: third\n\n").unwrap();
+        reader.finish().unwrap();
+        assert!(matches!(
+            updates.lock().unwrap().last(),
+            Some(SseUpdate::Ended {
+                events: 3,
+                truncated: true
+            })
+        ));
     }
 }

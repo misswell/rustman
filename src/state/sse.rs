@@ -12,11 +12,21 @@ pub enum Status {
     #[default]
     Inactive,
     Connecting,
-    Open {
+    Connected {
         status: u16,
         content_type: String,
     },
-    Ended {
+    Receiving {
+        status: u16,
+        content_type: String,
+        events: usize,
+    },
+    Truncated {
+        status: u16,
+        content_type: String,
+        events: usize,
+    },
+    Completed {
         events: usize,
         truncated: bool,
     },
@@ -49,14 +59,39 @@ impl SseState {
                 status,
                 content_type,
             } => {
-                self.status = Status::Open {
+                self.status = Status::Connected {
                     status,
                     content_type,
                 }
             }
-            SseUpdate::Event(event) => self.push(event),
+            SseUpdate::Event(event) => {
+                let (status, content_type) = self.connection_details();
+                let previously_truncated = matches!(self.status, Status::Truncated { .. });
+                self.push(event);
+                self.status = if previously_truncated || self.dropped_events > 0 {
+                    Status::Truncated {
+                        status,
+                        content_type,
+                        events: self.events.len(),
+                    }
+                } else {
+                    Status::Receiving {
+                        status,
+                        content_type,
+                        events: self.events.len(),
+                    }
+                };
+            }
+            SseUpdate::Truncated => {
+                let (status, content_type) = self.connection_details();
+                self.status = Status::Truncated {
+                    status,
+                    content_type,
+                    events: self.events.len(),
+                };
+            }
             SseUpdate::Ended { events, truncated } => {
-                self.status = Status::Ended {
+                self.status = Status::Completed {
                     events,
                     truncated: truncated || self.dropped_events > 0,
                 };
@@ -110,8 +145,31 @@ impl SseState {
     pub fn is_active(&self) -> bool {
         matches!(
             self.status,
-            Status::Connecting | Status::Open { .. } | Status::Ended { .. }
+            Status::Connecting
+                | Status::Connected { .. }
+                | Status::Receiving { .. }
+                | Status::Truncated { .. }
         )
+    }
+
+    fn connection_details(&self) -> (u16, String) {
+        match &self.status {
+            Status::Connected {
+                status,
+                content_type,
+            }
+            | Status::Receiving {
+                status,
+                content_type,
+                ..
+            }
+            | Status::Truncated {
+                status,
+                content_type,
+                ..
+            } => (*status, content_type.clone()),
+            _ => (0, String::new()),
+        }
     }
 }
 
@@ -139,9 +197,21 @@ mod tests {
             status: 200,
             content_type: "text/event-stream".into(),
         });
+        assert_eq!(
+            state.status,
+            Status::Connected {
+                status: 200,
+                content_type: "text/event-stream".into()
+            }
+        );
         for number in 0..MAX_EVENTS + 2 {
             state.update(SseUpdate::Event(event(number)));
         }
+        assert!(matches!(state.status, Status::Truncated { .. }));
+        assert!(
+            state.is_active(),
+            "cache truncation must not end the stream"
+        );
         state.update(SseUpdate::Ended {
             events: MAX_EVENTS + 2,
             truncated: false,
@@ -150,7 +220,7 @@ mod tests {
         assert_eq!(state.dropped_events, 2);
         assert_eq!(
             state.status,
-            Status::Ended {
+            Status::Completed {
                 events: MAX_EVENTS + 2,
                 truncated: true
             }
