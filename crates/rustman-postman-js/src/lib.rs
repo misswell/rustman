@@ -84,6 +84,8 @@ pub struct CookieView {
     pub value: String,
     pub secure: bool,
     pub http_only: bool,
+    pub expires: Option<String>,
+    pub session: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -569,7 +571,13 @@ function __cookiePublic(cookie) {{
     path: cookie.path,
     secure: !!cookie.secure,
     httpOnly: !!cookie.http_only,
-    hostOnly: !String(cookie.domain || "").startsWith(".")
+    hostOnly: !String(cookie.domain || "").startsWith("."),
+    expires: cookie.expires || null,
+    session: !!cookie.session,
+    expirationDate: cookie.expires && Number.isFinite(Date.parse(cookie.expires))
+      ? Date.parse(cookie.expires) / 1000
+      : null,
+    extensions: []
   }};
 }}
 function __jarCookies(url) {{
@@ -621,7 +629,9 @@ const __cookieJar = {{
       name: cookieName,
       value: cookieValue,
       secure: parsed.secure,
-      http_only: false
+      http_only: false,
+      expires: null,
+      session: true
     }};
     __cookieJarState.splice(
       0,
@@ -1471,6 +1481,8 @@ pm.sendRequest("https://example.test").catch(error => console.error(error.messag
                 value: "existing".into(),
                 secure: true,
                 http_only: true,
+                expires: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
+                session: false,
             },
             CookieView {
                 domain: "other.example.test".into(),
@@ -1479,6 +1491,8 @@ pm.sendRequest("https://example.test").catch(error => console.error(error.messag
                 value: "not-visible".into(),
                 secure: false,
                 http_only: false,
+                expires: None,
+                session: true,
             },
         ];
         let output = execute(
@@ -1517,6 +1531,8 @@ pm.test("cookies", function () {
                 value: "existing".into(),
                 secure: true,
                 http_only: true,
+                expires: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
+                session: false,
             },
             CookieView {
                 domain: "other.example.test".into(),
@@ -1525,6 +1541,8 @@ pm.test("cookies", function () {
                 value: "not-cleared".into(),
                 secure: false,
                 http_only: false,
+                expires: None,
+                session: true,
             },
         ];
         let output = execute(
@@ -1533,9 +1551,14 @@ pm.test("cookies", function () {
 pm.test("Cookie Jar", async function () {
   const jar = pm.cookies.jar();
   await jar.set("https://api.example.test/users/1", "added", "value");
+  const existing = await jar.get("https://api.example.test/users/1", "sid");
+  pm.expect(existing.session).to.be.false;
+  pm.expect(existing.expirationDate).to.be.above(0);
   const added = await jar.get("https://api.example.test/users/1", "added");
   pm.expect(added.value).to.equal("value");
   pm.expect(added.httpOnly).to.be.false;
+  pm.expect(added.session).to.be.true;
+  pm.expect(added.expirationDate).to.be.null;
   const all = await new Promise((resolve, reject) => {
     jar.getAll("https://api.example.test/users/1", (error, cookies) => {
       if (error) reject(error); else resolve(cookies);

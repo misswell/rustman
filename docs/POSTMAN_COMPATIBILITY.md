@@ -33,7 +33,7 @@ Supported APIs include `pm.environment`, `pm.collectionVariables`, `pm.globals`,
 
 Collection and Global writes are applied to the live workspace so later requests and iterations see them. Collection writes are stored in the collection's preserved Postman variable metadata and carry secret classification. Environment writes use the existing environment persistence path.
 
-`pm.cookies.jar()` supports `get`, `getAll`, `set`, `unset` and `clear` with either callbacks or returned Promises. URL domain and path matching are applied before a cookie is returned or removed. Jar writes are applied to the same encrypted Cookie Jar used by GUI, CLI and MCP sends. Cookie values present in the jar, including values set by the script, are masked from script logs and test names.
+`pm.cookies.jar()` supports `get`, `getAll`, `set`, `unset` and `clear` with either callbacks or returned Promises. URL domain and path matching are applied before a cookie is returned or removed. Returned Cookie objects include domain, path, Secure, HttpOnly, host-only, session, raw expiry and parsed `expirationDate` state. Jar writes are applied to the same encrypted Cookie Jar used by GUI, CLI and MCP sends. Cookie values present in the jar, including values set by the script, are masked from script logs and test names.
 
 ## Current execution limits
 

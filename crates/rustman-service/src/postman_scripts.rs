@@ -53,6 +53,8 @@ pub(crate) async fn run(
                 value: cookie.value,
                 secure: cookie.secure,
                 http_only: cookie.http_only,
+                expires: cookie.expires,
+                session: cookie.session,
             })
             .collect(),
         info: ScriptInfo {
