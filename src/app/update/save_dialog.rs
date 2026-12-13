@@ -18,7 +18,11 @@ pub(super) fn save(state: &mut AppState) -> Task<Message> {
     if let Some((request_id, placement)) = current_placement(state, &tab_id) {
         return save_request(state, &tab_id, request_id, placement);
     }
-    let name = if tab.url.is_empty() { tab.title.clone() } else { tab.url.clone() };
+    let name = if tab.url.is_empty() {
+        tab.title.clone()
+    } else {
+        tab.url.clone()
+    };
     state.save_dialog = Some(SaveDialog {
         tab_id,
         name,
@@ -83,7 +87,12 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         name.clone_into(&mut tab.title);
     }
     let placement = Placement::last_in(state, collection_id, group_id);
-    let saved = save_request(state, &dialog.tab_id, uuid::Uuid::new_v4().to_string(), placement);
+    let saved = save_request(
+        state,
+        &dialog.tab_id,
+        uuid::Uuid::new_v4().to_string(),
+        placement,
+    );
     // The close dialog that opened this Save dialog is answered by the save:
     // the tab closes now that it has a home, unless the write was refused.
     if state.close_after_save.as_deref() == Some(dialog.tab_id.as_str())
@@ -101,7 +110,11 @@ fn confirm(state: &mut AppState) -> Task<Message> {
 
 fn destination(state: &mut AppState, dialog: &SaveDialog) -> Option<(String, Option<String>)> {
     if let Some(typed) = &dialog.new_collection {
-        let name = if typed.trim().is_empty() { NEW_COLLECTION } else { typed.trim() };
+        let name = if typed.trim().is_empty() {
+            NEW_COLLECTION
+        } else {
+            typed.trim()
+        };
         return Some((new_collection(state, name), None));
     }
     let parent = dialog.parent.as_ref()?;

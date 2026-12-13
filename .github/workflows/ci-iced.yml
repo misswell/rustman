@@ -103,6 +103,8 @@ jobs:
         run: cargo test --workspace --all-targets
       - name: Test (no default features)
         run: cargo test --workspace --all-targets --no-default-features
+      - name: Performance regression gate
+        run: cargo test -p rustman --bin rustman regression_gate -- --ignored --nocapture
 
   lint:
     name: Lint

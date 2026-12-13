@@ -11,7 +11,7 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 pub(crate) struct Outcome {
     pub(crate) name: String,
-    pub(crate) method: &'static str,
+    pub(crate) method: String,
     pub(crate) url: String,
     /// `0` when no response came back.
     pub(crate) status: u16,
@@ -46,7 +46,7 @@ impl Outcome {
             .collect();
         Self {
             name: name.to_owned(),
-            method: run.request.method.as_str(),
+            method: run.request.method.to_string(),
             url: redact_url(&run.url),
             status: response.status,
             duration_ms: response.duration_ms,
@@ -75,7 +75,7 @@ impl Outcome {
             .collect();
         Self {
             name: name.to_owned(),
-            method: sent.request.method.as_str(),
+            method: sent.request.method.to_string(),
             url: redact_url(&sent.url),
             status: response.status,
             duration_ms: response.duration_ms,
@@ -95,7 +95,7 @@ impl Outcome {
     pub(crate) fn failed(name: &str, error: String) -> Self {
         Self {
             name: name.to_owned(),
-            method: "?",
+            method: "?".to_owned(),
             url: String::new(),
             status: 0,
             duration_ms: 0,

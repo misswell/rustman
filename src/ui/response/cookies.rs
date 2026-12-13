@@ -17,7 +17,10 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let cookies = set_cookies(&resp.headers);
 
     if cookies.is_empty() {
-        return kv_table::empty_state(Palette::tokens().tr("No Set-Cookie headers in this response.", "此响应没有 Set-Cookie 头。"));
+        return kv_table::empty_state(Palette::tokens().tr(
+            "No Set-Cookie headers in this response.",
+            "此响应没有 Set-Cookie 头。",
+        ));
     }
 
     let mut col = column![].spacing(0);
@@ -151,6 +154,9 @@ mod tests {
             "set-cookie".to_owned(),
             "sid=abc; Path=/; HttpOnly\ntheme=dark\nempty=".to_owned(),
         )]);
-        assert_eq!(set_cookies(&headers), [("sid", "abc"), ("theme", "dark"), ("empty", "")]);
+        assert_eq!(
+            set_cookies(&headers),
+            [("sid", "abc"), ("theme", "dark"), ("empty", "")]
+        );
     }
 }

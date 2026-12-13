@@ -202,7 +202,10 @@ mod tests {
         let state = crate::app::boot::load(dir.path().to_path_buf());
         let store = state.store.as_ref().unwrap();
         let read = store.now(|s| Ok(read_collections(s.connection(), &["unsaved".to_owned()])));
-        assert!(read.is_err(), "a short list would delete the collection's file");
+        assert!(
+            read.is_err(),
+            "a short list would delete the collection's file"
+        );
     }
 
     #[test]

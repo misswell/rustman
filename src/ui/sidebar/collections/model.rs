@@ -13,11 +13,21 @@ use crate::domain::request::HttpMethod;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKind {
     /// `refreshable` when it was imported from a URL.
-    Collection { expanded: bool, refreshable: bool },
-    Folder { expanded: bool },
-    Request { collection_id: String, method: HttpMethod },
+    Collection {
+        expanded: bool,
+        refreshable: bool,
+    },
+    Folder {
+        expanded: bool,
+    },
+    Request {
+        collection_id: String,
+        method: HttpMethod,
+    },
     /// Stands in for the children of an open collection or folder that has none.
-    Empty { parent_is_collection: bool },
+    Empty {
+        parent_is_collection: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,7 +139,9 @@ impl<'a> Index<'a> {
                 id: parent.to_owned(),
                 name: String::new(),
                 depth,
-                kind: RowKind::Empty { parent_is_collection },
+                kind: RowKind::Empty {
+                    parent_is_collection,
+                },
             });
             return;
         }
@@ -165,7 +177,14 @@ pub fn fingerprint(state: &AppState) -> u64 {
         (&c.id, &c.name, c.source.is_some()).hash(&mut h);
     }
     for g in &state.groups {
-        (&g.id, &g.parent_id, g.parent_is_collection, g.sort_order, &g.name).hash(&mut h);
+        (
+            &g.id,
+            &g.parent_id,
+            g.parent_is_collection,
+            g.sort_order,
+            &g.name,
+        )
+            .hash(&mut h);
     }
     for (collection_id, requests) in &state.requests {
         collection_id.hash(&mut h);

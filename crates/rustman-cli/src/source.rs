@@ -58,14 +58,14 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     };
     let mut env = match (&options.env, &options.env_file, workspace) {
         (Some(name), _, Some(ws)) => saved_env(ws, name)?,
+        (None, None, Some(ws)) => ws
+            .environments
+            .iter()
+            .find(|environment| environment.is_active)
+            .cloned()
+            .unwrap_or_else(empty_environment),
         (_, Some(file), _) => imported_environment(file)?,
-        _ => AppEnvironment {
-            id: "rustman-cli".to_owned(),
-            name: "rustman-cli".to_owned(),
-            variables: Default::default(),
-            secret_keys: Default::default(),
-            is_active: true,
-        },
+        _ => empty_environment(),
     };
     for defaults in outcome.environments {
         for (key, value) in defaults.variables {
@@ -87,6 +87,16 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         local_settings,
         data_dir,
     })
+}
+
+fn empty_environment() -> AppEnvironment {
+    AppEnvironment {
+        id: "rustman-cli".to_owned(),
+        name: "rustman-cli".to_owned(),
+        variables: Default::default(),
+        secret_keys: Default::default(),
+        is_active: true,
+    }
 }
 
 fn data_dir(options: &RunOptions) -> PathBuf {

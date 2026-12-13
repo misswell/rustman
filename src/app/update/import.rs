@@ -118,7 +118,10 @@ fn report_import(
 ) {
     outcome.log_warnings();
     state.status_message = Some(if let Some(report) = outcome.postman_report {
-        let counts = format!("{} · {environments_added} environments added", report.summary());
+        let counts = format!(
+            "{} · {environments_added} environments added",
+            report.summary()
+        );
         state.sidebar.postman_report = Some((counts.clone(), outcome.warnings.clone()));
         let mut status = counts;
         append_warnings(&mut status, &outcome.warnings);
@@ -148,6 +151,7 @@ fn fetch_source(
         timeout: state.request_timeout(),
         body_limit: crate::consts::IMPORT_FILE_LIMIT,
         guard: None,
+        follow_redirects: true,
     };
     Task::perform(
         async move {
@@ -382,13 +386,14 @@ mod tests {
     #[test]
     fn importing_a_postman_file_reports_its_warnings() {
         let postman = r#"{"info":{"name":"Dav","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
-            "item":[{"name":"Find","request":{"method":"PROPFIND","url":"https://dav.example/files"}}]}"#;
+            "item":[{"name":"Find","request":{"method":"PROPFIND","url":"https://dav.example/files","body":{"mode":"unsupported"}}}]}"#;
         let outcome =
             crate::services::import::import_collection(postman).expect("valid Postman file");
-        assert!(
-            !outcome.warnings.is_empty(),
-            "PROPFIND has no RustmanX method"
+        assert_eq!(
+            outcome.collections[0].requests[0].method.as_str(),
+            "PROPFIND"
         );
+        assert_eq!(outcome.warnings.len(), 1);
         let dir = TempDir::new("postman-warnings");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let _ = crate::app::update::update(

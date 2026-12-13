@@ -47,7 +47,11 @@ pub fn shown_text(logs: &[ScriptLog]) -> String {
 
 /// The length of the tag `line` starts with, if it starts with one.
 pub fn tag_len(line: &str) -> Option<usize> {
-    SOURCES.into_iter().map(tag).find(|tag| line.starts_with(tag)).map(str::len)
+    SOURCES
+        .into_iter()
+        .map(tag)
+        .find(|tag| line.starts_with(tag))
+        .map(str::len)
 }
 
 #[cfg(test)]
@@ -55,12 +59,18 @@ mod tests {
     use super::*;
 
     fn log(source: ScriptSource, text: &str) -> ScriptLog {
-        ScriptLog { source, text: text.to_owned() }
+        ScriptLog {
+            source,
+            text: text.to_owned(),
+        }
     }
 
     #[test]
     fn each_line_is_tagged_with_the_script_that_printed_it() {
-        let logs = [log(ScriptSource::PreRequest, "token"), log(ScriptSource::GlobalTest, "a\nb")];
+        let logs = [
+            log(ScriptSource::PreRequest, "token"),
+            log(ScriptSource::GlobalTest, "a\nb"),
+        ];
         assert_eq!(full_text(&logs), "[pre] token\n[global test] a\nb");
         assert_eq!(shown_text(&logs), full_text(&logs));
         assert_eq!(tag_len("[global test] a"), Some("[global test] ".len()));

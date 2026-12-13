@@ -100,10 +100,21 @@ pub(super) fn insert_collection_with_environments(
     );
     changes.extend(environments.iter().cloned().map(Change::PutEnvironment));
     changes.push(Change::PutCollection(col.clone()));
-    changes.push(Change::DeleteRequestsIn { collection_id: col.id.clone() });
-    changes.extend(old_group_ids.iter().chain(&moved).map(|id| Change::DeleteGroup { id: id.clone() }));
+    changes.push(Change::DeleteRequestsIn {
+        collection_id: col.id.clone(),
+    });
+    changes.extend(
+        old_group_ids
+            .iter()
+            .chain(&moved)
+            .map(|id| Change::DeleteGroup { id: id.clone() }),
+    );
     changes.extend(groups.iter().cloned().map(Change::AddGroup));
-    changes.extend(requests.iter().map(|r| Change::PutRequest(Box::new(r.clone()))));
+    changes.extend(
+        requests
+            .iter()
+            .map(|r| Change::PutRequest(Box::new(r.clone()))),
+    );
     state.write(changes);
 
     state.environments.extend(environments);
@@ -139,7 +150,11 @@ fn moved_in(groups: &[Group], own: &[String], incoming: &[Group]) -> Vec<String>
         .collect();
     groups
         .iter()
-        .filter(|g| roots.iter().any(|root| group_is_within(groups, &g.id, root)))
+        .filter(|g| {
+            roots
+                .iter()
+                .any(|root| group_is_within(groups, &g.id, root))
+        })
         .map(|g| g.id.clone())
         .collect()
 }
@@ -387,10 +402,11 @@ pub fn apply_drop(
         let order = insert_at_anchor(ids, dragged, &plan.anchor);
         for (i, id) in order.iter().enumerate() {
             if let Some(g) = groups.iter_mut().find(|g| &g.id == id)
-                && (g.sort_order != i as i64 || g.id == dragged) {
-                    g.sort_order = i as i64;
-                    outcome.groups.push(g.id.clone());
-                }
+                && (g.sort_order != i as i64 || g.id == dragged)
+            {
+                g.sort_order = i as i64;
+                outcome.groups.push(g.id.clone());
+            }
         }
         // A folder that changes collection takes its whole subtree's
         // requests along: they carry their collection id themselves.
@@ -448,20 +464,19 @@ pub fn apply_drop(
     req.collection_id = plan.collection_id.clone();
     req.group_id = new_group_id.clone();
     let dest = requests.entry(plan.collection_id.clone()).or_default();
-    let mut siblings: Vec<&SavedRequest> = dest
-        .iter()
-        .filter(|r| r.group_id == new_group_id)
-        .collect();
+    let mut siblings: Vec<&SavedRequest> =
+        dest.iter().filter(|r| r.group_id == new_group_id).collect();
     siblings.sort_by_key(|r| r.sort_order);
     let ids: Vec<String> = siblings.iter().map(|r| r.id.clone()).collect();
     let order = insert_at_anchor(ids, dragged, &plan.anchor);
     dest.push(req);
     for (i, id) in order.iter().enumerate() {
         if let Some(r) = dest.iter_mut().find(|r| &r.id == id)
-            && (r.sort_order != i as i64 || r.id == dragged) {
-                r.sort_order = i as i64;
-                outcome.requests.push(r.id.clone());
-            }
+            && (r.sort_order != i as i64 || r.id == dragged)
+        {
+            r.sort_order = i as i64;
+            outcome.requests.push(r.id.clone());
+        }
     }
     outcome
 }
@@ -589,7 +604,10 @@ mod drop_tests {
         assert_eq!(r3.group_id, None);
         assert_eq!(f.order("c2", None), vec!["r3", "r4"]);
         assert!(f.requests["c1"].iter().all(|r| r.id != "r3"));
-        assert_eq!(out.moved_collection, vec![("r3".to_owned(), "c2".to_owned())]);
+        assert_eq!(
+            out.moved_collection,
+            vec![("r3".to_owned(), "c2".to_owned())]
+        );
     }
 
     #[test]
@@ -630,7 +648,10 @@ mod drop_tests {
         assert_eq!(r3.collection_id, "c2");
         assert_eq!(r3.group_id.as_deref(), Some("g2"), "stays in its folder");
         assert!(out.groups.contains(&"g2".to_owned()));
-        assert_eq!(out.moved_collection, vec![("r3".to_owned(), "c2".to_owned())]);
+        assert_eq!(
+            out.moved_collection,
+            vec![("r3".to_owned(), "c2".to_owned())]
+        );
         assert_eq!(root_collection_of(&f.groups, "g2").as_deref(), Some("c2"));
     }
 

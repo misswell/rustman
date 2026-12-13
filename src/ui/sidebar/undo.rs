@@ -28,21 +28,34 @@ pub fn layer<'a>(state: &'a AppState, panel: Element<'a, Message>) -> Element<'a
 }
 
 fn card<'a>(t: &'a Tokens, name: &'a str) -> Element<'a, Message> {
-    let label = text(t.tr("Deleted '{name}'", "已删除“{name}”").replace("{name}", name))
-        .size(TEXT_SM)
-        .color(t.text)
-        .width(Length::Fill)
-        .wrapping(iced_core::text::Wrapping::None);
-    let undo = button_on(t, Surface::Raised, t.tr("Undo", "撤销"), Variant::Ghost, Size::Compact)
-        .on_press(Message::Sidebar(SidebarMsg::UndoDelete));
-    container(row![container(label).width(Length::Fill).clip(true), undo].spacing(SPACE_MD).align_y(Alignment::Center))
-        .width(Length::Fill)
-        .padding(Padding {
-            top: SPACE_XS,
-            right: SPACE_XS,
-            bottom: SPACE_XS,
-            left: SPACE_LG,
-        })
-        .style(move |_| panel_style(t))
-        .into()
+    let label = text(
+        t.tr("Deleted '{name}'", "已删除“{name}”")
+            .replace("{name}", name),
+    )
+    .size(TEXT_SM)
+    .color(t.text)
+    .width(Length::Fill)
+    .wrapping(iced_core::text::Wrapping::None);
+    let undo = button_on(
+        t,
+        Surface::Raised,
+        t.tr("Undo", "撤销"),
+        Variant::Ghost,
+        Size::Compact,
+    )
+    .on_press(Message::Sidebar(SidebarMsg::UndoDelete));
+    container(
+        row![container(label).width(Length::Fill).clip(true), undo]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding {
+        top: SPACE_XS,
+        right: SPACE_XS,
+        bottom: SPACE_XS,
+        left: SPACE_LG,
+    })
+    .style(move |_| panel_style(t))
+    .into()
 }

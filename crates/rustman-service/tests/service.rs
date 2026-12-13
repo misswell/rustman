@@ -1,9 +1,11 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustman_core::store::Change;
 use rustman_core::variables::Variables;
+use rustman_http::{SseOptions, SseUpdate};
 use rustman_service::{
     Origin, PermissionMode, RequestDraft, RequestFilter, SendRequestOptions, Service,
     ServiceSettings,
@@ -1006,6 +1008,207 @@ async fn variable_scopes_resolve_once_through_the_shared_send_pipeline() {
             .unwrap()
             .starts_with("GET /request/environment")
     );
+}
+
+#[tokio::test]
+async fn sse_events_flow_through_the_shared_service_pipeline() {
+    let service = Service::in_memory(settings()).unwrap();
+    let stream = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"delta\":{\"text\":\" World\"}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (url, server) = serve_once(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{stream}",
+            stream.len()
+        )
+        .into_bytes(),
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let sse = SseOptions::new(move |update| sink.lock().unwrap().push(update));
+    let mut request =
+        rustman_core::domain::collection::SavedRequest::new_in("sse".into(), "SSE".into());
+    request.url = url;
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions {
+                sse: Some(sse),
+                ..SendRequestOptions::default()
+            },
+            CancellationToken::new(),
+            Origin::Gui,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.response.status, 200, "{:?}", outcome.response.error);
+    let updates = seen.lock().unwrap();
+    assert!(matches!(
+        updates[0],
+        SseUpdate::Connected { status: 200, .. }
+    ));
+    assert_eq!(
+        updates
+            .iter()
+            .filter(|update| matches!(update, SseUpdate::Event(_)))
+            .count(),
+        3
+    );
+    assert!(matches!(
+        updates.last(),
+        Some(SseUpdate::Ended { events: 3, .. })
+    ));
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn request_timeout_and_redirect_policy_override_service_defaults() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Network", Origin::Mcp)
+        .await
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).unwrap();
+            assert!(read > 0);
+            request.extend_from_slice(&chunk[..read]);
+        }
+        std::thread::sleep(Duration::from_millis(1_600));
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    });
+    let slow = service
+        .create_request(
+            &collection.id,
+            None,
+            &RequestDraft {
+                url: Some(slow_url),
+                timeout_ms: Some(Some(1_000)),
+                ..RequestDraft::default()
+            },
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let outcome = service
+        .send_request(
+            &slow.id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(
+        outcome
+            .response
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("timed out"))
+    );
+    server.join().unwrap();
+
+    let (redirect_url, redirect_server) = serve_once(
+        b"HTTP/1.1 302 Found\r\nLocation: https://elsewhere.invalid/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+    );
+    let redirect = service
+        .create_request(
+            &collection.id,
+            None,
+            &RequestDraft {
+                url: Some(redirect_url),
+                follow_redirects: Some(false),
+                ..RequestDraft::default()
+            },
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let outcome = service
+        .send_request(
+            &redirect.id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.response.status, 302);
+    assert!(outcome.response.redirects.is_empty());
+    redirect_server.join().unwrap();
+}
+
+#[tokio::test]
+async fn session_cookies_from_one_send_are_replayed_to_the_same_origin() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Cookies", Origin::Mcp)
+        .await
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut wires = Vec::new();
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&chunk[..read]);
+            }
+            wires.push(String::from_utf8_lossy(&request).into_owned());
+            let cookie = if index == 0 {
+                "Set-Cookie: sid=shared; Path=/; HttpOnly\r\n"
+            } else {
+                ""
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\n{cookie}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+        wires
+    });
+    for index in 0..2 {
+        let request = service
+            .create_request(
+                &collection.id,
+                None,
+                &RequestDraft {
+                    name: Some(format!("Cookie {index}")),
+                    url: Some(format!("{url}/cookie/{index}")),
+                    ..RequestDraft::default()
+                },
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        let outcome = service
+            .send_request(
+                &request.id,
+                SendRequestOptions::default(),
+                CancellationToken::new(),
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.response.status, 200);
+    }
+    let wires = server.join().unwrap();
+    assert!(!wires[0].to_ascii_lowercase().contains("cookie: sid=shared"));
+    assert!(wires[1].to_ascii_lowercase().contains("cookie: sid=shared"));
 }
 
 fn serve_many(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec<String>>) {

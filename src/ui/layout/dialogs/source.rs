@@ -41,7 +41,14 @@ pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Me
             t.on_raised.text_muted,
         ),
     };
-    column![label(t, t.tr("From a URL", "从 URL 导入")), url, Space::new().height(SPACE_MD), header, status].into()
+    column![
+        label(t, t.tr("From a URL", "从 URL 导入")),
+        url,
+        Space::new().height(SPACE_MD),
+        header,
+        status
+    ]
+    .into()
 }
 
 pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Message> {
@@ -49,25 +56,54 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
     let Some(refresh) = &state.refresh else {
         return Space::new().into();
     };
-    let collection = state.collections.iter().find(|c| c.id == refresh.collection_id);
+    let collection = state
+        .collections
+        .iter()
+        .find(|c| c.id == refresh.collection_id);
     let name = collection.map_or("", |c| c.name.as_str());
-    let url = collection.and_then(|c| c.source.as_ref()).map_or("", |s| s.url.as_str());
+    let url = collection
+        .and_then(|c| c.source.as_ref())
+        .map_or("", |s| s.url.as_str());
     let send = |msg| Message::Import(ImportMsg::Refresh(msg));
     let close = send(RefreshMsg::Closed);
     let (body, footer): (Element<'_, Message>, Vec<Element<'_, Message>>) = match &refresh.phase {
-        RefreshPhase::Fetching => (paragraph(t, t.tr("Fetching the latest version…", "正在获取最新版本…")), vec![cancel(t, t.tr("Cancel", "取消"), close.clone())]),
+        RefreshPhase::Fetching => (
+            paragraph(t, t.tr("Fetching the latest version…", "正在获取最新版本…")),
+            vec![cancel(t, t.tr("Cancel", "取消"), close.clone())],
+        ),
         RefreshPhase::UpToDate => (
-            paragraph(t, t.tr("Up to date: the source hasn't changed since it was last fetched.", "已是最新：来源自上次获取后没有变化。")),
+            paragraph(
+                t,
+                t.tr(
+                    "Up to date: the source hasn't changed since it was last fetched.",
+                    "已是最新：来源自上次获取后没有变化。",
+                ),
+            ),
             vec![cancel(t, t.tr("Close", "关闭"), close.clone())],
         ),
         RefreshPhase::Failed(error) => (
-            text(error.as_str()).size(TEXT_MD).line_height(line(LINE_MD)).color(t.on_raised.status.error).into(),
+            text(error.as_str())
+                .size(TEXT_MD)
+                .line_height(line(LINE_MD))
+                .color(t.on_raised.status.error)
+                .into(),
             vec![cancel(t, t.tr("Close", "关闭"), close.clone())],
         ),
         RefreshPhase::Ready { summary, .. } => {
-            let mut body = column![text(summary.counts()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text)];
+            let mut body = column![
+                text(summary.counts())
+                    .size(TEXT_MD)
+                    .line_height(line(LINE_MD))
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text)
+            ];
             for detail in summary.details() {
-                body = body.push(text(detail).size(TEXT_SM).line_height(line(LINE_SM)).color(t.on_raised.text_muted));
+                body = body.push(
+                    text(detail)
+                        .size(TEXT_SM)
+                        .line_height(line(LINE_SM))
+                        .color(t.on_raised.text_muted),
+                );
             }
             let body = body.push(Space::new().height(SPACE_MD)).push(paragraph(
                 t,
@@ -75,7 +111,14 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
             ));
             (
                 body.spacing(SPACE_XS).into(),
-                vec![cancel(t, t.tr("Cancel", "取消"), close.clone()), confirm(t, t.tr("Update collection", "更新集合"), send(RefreshMsg::Confirmed))],
+                vec![
+                    cancel(t, t.tr("Cancel", "取消"), close.clone()),
+                    confirm(
+                        t,
+                        t.tr("Update collection", "更新集合"),
+                        send(RefreshMsg::Confirmed),
+                    ),
+                ],
             )
         }
     };
@@ -87,8 +130,19 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
         .wrapping(iced_core::text::Wrapping::None);
     Dialog {
         width: MEDIUM,
-        title: title(t, t.tr("Refresh “{name}”", "刷新“{name}”").replace("{name}", name)),
-        subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
+        title: title(
+            t,
+            t.tr("Refresh “{name}”", "刷新“{name}”")
+                .replace("{name}", name),
+        ),
+        subtitle: Some(
+            container(subtitle)
+                .padding(Padding {
+                    top: SPACE_XS,
+                    ..Padding::ZERO
+                })
+                .into(),
+        ),
         body,
         footer,
         dismiss: close,
@@ -136,7 +190,12 @@ mod tests {
                 ..RefreshSummary::default()
             },
         };
-        for phase in [RefreshPhase::Fetching, RefreshPhase::UpToDate, RefreshPhase::Failed("offline".into()), ready] {
+        for phase in [
+            RefreshPhase::Fetching,
+            RefreshPhase::UpToDate,
+            RefreshPhase::Failed("offline".into()),
+            ready,
+        ] {
             state.refresh = Some(SourceRefresh {
                 collection_id: id.clone(),
                 phase,

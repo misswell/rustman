@@ -40,11 +40,19 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     let Some(dialog) = &state.save_dialog else {
         return Space::new().into();
     };
-    let tab = state.tabs.tabs.iter().find(|t| t.id == dialog.tab_id).unwrap_or_else(|| state.tabs.active_tab());
+    let tab = state
+        .tabs
+        .tabs
+        .iter()
+        .find(|t| t.id == dialog.tab_id)
+        .unwrap_or_else(|| state.tabs.active_tab());
     let method = tab.method.as_str();
     let subtitle = row![
         on_baseline(
-            text(method).size(TEXT_CAPTION).font(MONO).color(t.on_raised.methods.for_method(method)),
+            text(method)
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(t.on_raised.methods.for_method(method)),
             baseline_shift_in(LINE_MD, TEXT_SM, Face::Mono, TEXT_CAPTION, Face::Mono),
         ),
         text(tab.url.as_str())
@@ -62,7 +70,11 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
         .on_input(move |s| send(SaveDialogMsg::NameChanged(s)))
         .on_submit(send(SaveDialogMsg::Confirm));
     let picker = Picker {
-        checked: dialog.new_collection.is_none().then_some(dialog.parent.as_deref()).flatten(),
+        checked: dialog
+            .new_collection
+            .is_none()
+            .then_some(dialog.parent.as_deref())
+            .flatten(),
         new_collection: dialog.new_collection.as_deref(),
         pick: |id| Message::SaveDialog(SaveDialogMsg::ParentSelected(id)),
         toggle_new: send(SaveDialogMsg::ToggleNewCollection),
@@ -72,17 +84,34 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     let placed = dialog.new_collection.is_some() || dialog.parent.is_some();
     let body = with_hint(
         t,
-        column![label(t, t.tr("Name", "名称")), name, Space::new().height(SPACE_XL), label(t, t.tr("Location", "位置")), locations(state, t, picker)],
+        column![
+            label(t, t.tr("Name", "名称")),
+            name,
+            Space::new().height(SPACE_XL),
+            label(t, t.tr("Location", "位置")),
+            locations(state, t, picker)
+        ],
         (!placed).then_some(t.tr("Choose where to save the request", "选择保存请求的位置")),
     );
     Dialog {
         width: MEDIUM,
         title: title(t, t.tr("Save request", "保存请求")),
-        subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
+        subtitle: Some(
+            container(subtitle)
+                .padding(Padding {
+                    top: SPACE_XS,
+                    ..Padding::ZERO
+                })
+                .into(),
+        ),
         body: body.into(),
         footer: vec![
             cancel(t, t.tr("Cancel", "取消"), send(SaveDialogMsg::Close)),
-            confirm(t, t.tr("Save", "保存"), placed.then(|| send(SaveDialogMsg::Confirm))),
+            confirm(
+                t,
+                t.tr("Save", "保存"),
+                placed.then(|| send(SaveDialogMsg::Confirm)),
+            ),
         ],
         dismiss: send(SaveDialogMsg::Close),
     }
@@ -90,7 +119,11 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
 }
 
 /// `body`, then `hint` under it when a location is still missing.
-fn with_hint<'a>(t: &'a Tokens, body: iced::widget::Column<'a, Message>, hint: Option<&'static str>) -> iced::widget::Column<'a, Message> {
+fn with_hint<'a>(
+    t: &'a Tokens,
+    body: iced::widget::Column<'a, Message>,
+    hint: Option<&'static str>,
+) -> iced::widget::Column<'a, Message> {
     match hint {
         Some(hint) => body.push(note(hint, t.on_raised.text_muted)),
         None => body,
@@ -108,17 +141,35 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
         .on_input(move |s| send(FolderDialogMsg::NameChanged(s)))
         .on_submit(send(FolderDialogMsg::Confirmed));
     let picker = Picker {
-        checked: dialog.new_collection.is_none().then_some(dialog.parent.as_deref()).flatten(),
+        checked: dialog
+            .new_collection
+            .is_none()
+            .then_some(dialog.parent.as_deref())
+            .flatten(),
         new_collection: dialog.new_collection.as_deref(),
-        pick: |id| Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::ParentSelected(id))),
+        pick: |id| {
+            Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::ParentSelected(
+                id,
+            )))
+        },
         toggle_new: send(FolderDialogMsg::NewCollectionToggled),
-        name_new: |s| Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::NewCollectionNameChanged(s))),
+        name_new: |s| {
+            Message::Sidebar(SidebarMsg::FolderDialog(
+                FolderDialogMsg::NewCollectionNameChanged(s),
+            ))
+        },
         submit: send(FolderDialogMsg::Confirmed),
     };
     let placed = dialog.new_collection.is_some() || dialog.parent.is_some();
     let body = with_hint(
         t,
-        column![label(t, t.tr("Name", "名称")), name, Space::new().height(SPACE_XL), label(t, t.tr("Location", "位置")), locations(state, t, picker)],
+        column![
+            label(t, t.tr("Name", "名称")),
+            name,
+            Space::new().height(SPACE_XL),
+            label(t, t.tr("Location", "位置")),
+            locations(state, t, picker)
+        ],
         (!placed).then_some(t.tr("Choose where to put the folder", "选择文件夹的位置")),
     );
     Dialog {
@@ -128,14 +179,22 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
         body: body.into(),
         footer: vec![
             cancel(t, t.tr("Cancel", "取消"), send(FolderDialogMsg::Closed)),
-            confirm(t, t.tr("Create", "创建"), placed.then(|| send(FolderDialogMsg::Confirmed))),
+            confirm(
+                t,
+                t.tr("Create", "创建"),
+                placed.then(|| send(FolderDialogMsg::Confirmed)),
+            ),
         ],
         dismiss: send(FolderDialogMsg::Closed),
     }
     .view(t)
 }
 
-pub(super) fn name_field<'a>(t: &'a Tokens, placeholder: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
+pub(super) fn name_field<'a>(
+    t: &'a Tokens,
+    placeholder: &'a str,
+    value: &'a str,
+) -> text_input::TextInput<'a, Message> {
     text_input(placeholder, value)
         .size(TEXT_MD)
         .line_height(line(LINE_MD))
@@ -148,7 +207,13 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
     let mut list = column![];
     for collection in &state.collections {
         let checked = picker.checked == Some(collection.id.as_str());
-        list = list.push(location(t, &collection.name, 0, checked, (picker.pick)(collection.id.clone())));
+        list = list.push(location(
+            t,
+            &collection.name,
+            0,
+            checked,
+            (picker.pick)(collection.id.clone()),
+        ));
         list = folders(state, t, &picker, list, &collection.id, true, 1);
     }
     let new: Element<'a, Message> = if let Some(typed) = picker.new_collection {
@@ -158,17 +223,23 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
             .size(TEXT_MD)
             .padding([SPACE_XS, SPACE_MD])
             .style(move |_, s| field::field_on(t, s, Surface::Raised));
-        container(row![icon(icons::folder_plus(), t), input].spacing(SPACE_MD).align_y(Alignment::Center))
-            .height(CONTROL_LG)
-            .align_y(Alignment::Center)
-            .padding([0.0, SPACE_LG])
-            .into()
+        container(
+            row![icon(icons::folder_plus(), t), input]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center),
+        )
+        .height(CONTROL_LG)
+        .align_y(Alignment::Center)
+        .padding([0.0, SPACE_LG])
+        .into()
     } else {
         location_button(
             t,
             row![
                 icon(icons::folder_plus(), t),
-                text(t.tr("New collection", "新建集合")).size(TEXT_MD).color(t.on_raised.text_muted),
+                text(t.tr("New collection", "新建集合"))
+                    .size(TEXT_MD)
+                    .color(t.on_raised.text_muted),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
@@ -180,13 +251,21 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
     };
     let mut content = column![];
     if !state.collections.is_empty() {
-        let divider = container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| container::Style {
-            background: Some(Background::Color(t.on_raised.border)),
-            ..Default::default()
-        });
-        content = content.push(scroll::vertical(t, list).height(Length::Shrink)).push(Space::new().height(SPACE_XS)).push(divider);
+        let divider =
+            container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| {
+                container::Style {
+                    background: Some(Background::Color(t.on_raised.border)),
+                    ..Default::default()
+                }
+            });
+        content = content
+            .push(scroll::vertical(t, list).height(Length::Shrink))
+            .push(Space::new().height(SPACE_XS))
+            .push(divider);
     }
-    panel(t, content.push(new)).padding([SPACE_XS + HAIRLINE, HAIRLINE]).into()
+    panel(t, content.push(new))
+        .padding([SPACE_XS + HAIRLINE, HAIRLINE])
+        .into()
 }
 
 /// The folders under `parent`, sorted as in the sidebar, each followed by
@@ -208,7 +287,13 @@ fn folders<'a>(
     children.sort_by_key(|g| g.sort_order);
     for group in children {
         let checked = picker.checked == Some(group.id.as_str());
-        list = list.push(location(t, &group.name, depth, checked, (picker.pick)(group.id.clone())));
+        list = list.push(location(
+            t,
+            &group.name,
+            depth,
+            checked,
+            (picker.pick)(group.id.clone()),
+        ));
         list = folders(state, t, picker, list, &group.id, false, depth + 1);
     }
     list
@@ -216,10 +301,18 @@ fn folders<'a>(
 
 /// A row's leading icon, centered in the 16 px box the rows align on.
 fn icon<'a>(glyph: iced::widget::Text<'a>, t: &'a Tokens) -> Element<'a, Message> {
-    container(glyph.size(ICON_MD).color(t.on_raised.text_muted)).center_x(ICON_LG).into()
+    container(glyph.size(ICON_MD).color(t.on_raised.text_muted))
+        .center_x(ICON_LG)
+        .into()
 }
 
-fn location<'a>(t: &'a Tokens, name: &'a str, depth: usize, checked: bool, on_press: Message) -> Element<'a, Message> {
+fn location<'a>(
+    t: &'a Tokens,
+    name: &'a str,
+    depth: usize,
+    checked: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
     let mut content = row![
         icon(icons::folder(), t),
         text(name).size(TEXT_MD).color(t.text).width(Length::Fill),
@@ -227,7 +320,8 @@ fn location<'a>(t: &'a Tokens, name: &'a str, depth: usize, checked: bool, on_pr
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     if checked {
-        content = content.push(container(icons::check().size(ICON_MD).color(t.accent_text)).center_x(ICON_LG));
+        content = content
+            .push(container(icons::check().size(ICON_MD).color(t.accent_text)).center_x(ICON_LG));
     }
     location_button(t, content, depth, checked, ROW_HEIGHT, on_press)
 }
@@ -241,16 +335,22 @@ fn location_button<'a>(
     on_press: Message,
 ) -> Element<'a, Message> {
     let indent = SPACE_LG + depth as f32 * INDENT;
-    let padded = container(content).height(Length::Fill).align_y(Alignment::Center).padding(Padding {
-        left: indent,
-        right: SPACE_LG,
-        ..Padding::ZERO
-    });
-    let inner: Element<'a, Message> = if checked {
-        let bar = container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| container::Style {
-            background: Some(Background::Color(t.accent)),
-            ..Default::default()
+    let padded = container(content)
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            left: indent,
+            right: SPACE_LG,
+            ..Padding::ZERO
         });
+    let inner: Element<'a, Message> = if checked {
+        let bar =
+            container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| {
+                container::Style {
+                    background: Some(Background::Color(t.accent)),
+                    ..Default::default()
+                }
+            });
         stack![padded, bar].into()
     } else {
         padded.into()

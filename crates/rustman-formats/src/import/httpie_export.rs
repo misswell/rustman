@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use serde::Deserialize;
 
 use rustman_core::domain::{
@@ -17,7 +15,7 @@ struct HttpieExport {
 #[derive(Deserialize)]
 struct HttpieRequest {
     name: Option<String>,
-    method: Option<String>,
+    method: Option<HttpMethod>,
     url: Option<String>,
     headers: Option<std::collections::HashMap<String, String>>,
     body: Option<String>,
@@ -37,10 +35,7 @@ pub fn import(json: &str) -> Result<Vec<ImportedCollection>, String> {
 
     for req in export.requests {
         let name = req.name.unwrap_or_else(|| "Untitled".to_owned());
-        let method = req
-            .method
-            .and_then(|m| HttpMethod::from_str(&m).ok())
-            .unwrap_or(HttpMethod::Get);
+        let method = req.method.unwrap_or(HttpMethod::Get);
         let url = req.url.unwrap_or_default();
 
         let mut headers = Vec::new();

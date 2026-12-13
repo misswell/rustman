@@ -1,30 +1,15 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
+use reqwest::header::{ACCEPT, LOCATION};
 use reqwest::redirect::Policy;
-use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Url};
+use reqwest::{Client, ClientBuilder, Response, StatusCode, Url};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::archive;
 use crate::error::UpdateError;
 use crate::proxy;
-use crate::{Asset, Progress, UpdateInfo};
-
-/// The update channel: this fork's own releases. Upstream's
-/// (`rust-man-org/rustman`) is a different product — different binary name,
-/// different bundle id — so its archives must never be offered here.
-const DEFAULT_REPO: &str = "misswell/rustman";
-
-/// Points the updater at another repository of the same shape, for a staging
-/// channel or a mirror. `owner/repo`; anything else is ignored.
-const REPO_VAR: &str = "RUSTMANX_UPDATE_REPO";
-
-/// The archive prefix this channel publishes. Assets without it belong to
-/// the other project on this workspace (Rustman's own releases), whose binary
-/// must never be installed here: it is a different product with a different
-/// name, and swapping it in would replace this app with that one.
-const ASSET_PREFIX: &str = "RustmanX-";
+use crate::{Asset, Progress, UPDATE_REPO, UpdateInfo};
 
 /// The archive type the updater installs. The macOS release also uploads a
 /// DMG whose name holds the same platform token, so the name alone can't
@@ -52,23 +37,11 @@ struct GhAsset {
 /// The checksum list the release workflow uploads, in `sha256sum` format.
 const CHECKSUMS_ASSET: &str = "SHA256SUMS";
 
-/// Where an update may come from: GitHub, and the storage hosts its release
-/// downloads redirect to. Always over HTTPS.
-const DOWNLOAD_HOSTS: &[&str] = &[
-    "github.com",
+/// Only GitHub can direct a release download to storage. These hosts
+/// cannot be supplied as the original URL in release metadata.
+const STORAGE_HOSTS: &[&str] = &[
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
-];
-
-/// Public GitHub download proxies, tried only after GitHub itself is slow
-/// or unreachable. They can change which bytes arrive and how fast, never
-/// whether they are accepted: a mirror is used only when the release's
-/// `SHA256SUMS` was fetched from GitHub first and verifies the archive.
-const MIRRORS: &[(&str, &str)] = &[
-    ("ghfast.top", "https://ghfast.top/"),
-    ("gh-proxy.com", "https://gh-proxy.com/"),
-    ("ghproxy.net", "https://ghproxy.net/"),
-    ("ghproxy.link", "https://ghproxy.link/"),
 ];
 
 /// Larger than any release archive; a download past it is refused.
@@ -79,11 +52,6 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// A route that delivers less than this after its grace period is assumed
-/// to be the slow GitHub path, so the next mirror gets a turn.
-const MIN_RATE_BYTES_PER_SEC: u64 = 100 * 1024;
-const SLOW_GRACE: Duration = Duration::from_secs(8);
 const STALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// An API token for this channel's repository, sent to the GitHub API only,
@@ -91,61 +59,66 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// `GITHUB_TOKEN`.
 const TOKEN_VAR: &str = "RUSTMANX_GITHUB_TOKEN";
 
-/// The channel's repository: [`DEFAULT_REPO`], or [`REPO_VAR`] when it holds
-/// an `owner/repo`.
-fn repo() -> String {
-    repo_from(std::env::var(REPO_VAR).ok())
-}
-
-fn repo_from(overridden: Option<String>) -> String {
-    overridden
-        .map(|slug| slug.trim().to_owned())
-        .filter(|slug| {
-            slug.split_once('/')
-                .is_some_and(|(owner, repo)| !owner.is_empty() && !repo.is_empty())
-        })
-        .unwrap_or_else(|| DEFAULT_REPO.to_owned())
-}
-
 fn releases_api() -> String {
-    releases_api_for(&repo())
-}
-
-fn releases_api_for(slug: &str) -> String {
-    format!("https://api.github.com/repos/{slug}/releases?per_page=30")
+    format!("https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30")
 }
 
 pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateError> {
     let target = asset_target()?;
-    let proxy = update_proxy().await;
-    let release = newest_release(fetch_releases(current, proxy.as_deref()).await?)
-        .ok_or(UpdateError::NoRelease)?;
+    let release = newest_release(fetch_releases(current).await?).ok_or(UpdateError::NoRelease)?;
     let latest = latest_version(&release);
     if !version_gt(&latest, current) {
         return Ok(None);
     }
-    let archive = pick_asset(&release.assets, &latest, target, ASSET_EXTENSION)?;
+    let asset = release_asset(&release, target, ASSET_EXTENSION)?;
+    Ok(Some(UpdateInfo {
+        version: latest,
+        current: current.to_owned(),
+        asset,
+    }))
+}
+
+fn release_asset(
+    release: &GhRelease,
+    target: &'static str,
+    extension: &'static str,
+) -> Result<Asset, UpdateError> {
+    let tag = &release.tag_name;
+    // Treat the tag as one literal path segment. Never let it supply URL
+    // syntax, encoded separators, or a parent-directory reference.
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    if !version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+    {
+        return Err(UpdateError::Untrusted);
+    }
+    let archive = pick_asset(&release.assets, version, target, extension)?;
     let checksums = release
         .assets
         .iter()
         .find(|a| a.name == CHECKSUMS_ASSET)
-        .map(|a| trusted(&a.browser_download_url))
-        .transpose()?;
-    Ok(Some(UpdateInfo {
-        version: latest,
-        current: current.to_owned(),
-        asset: Asset {
-            name: archive.name.clone(),
-            url: trusted(&archive.browser_download_url)?,
-            checksums,
-        },
-    }))
+        .ok_or(UpdateError::MissingChecksums)?;
+    // Both file names have already been matched exactly against local names.
+    let canonical = |asset: &GhAsset| {
+        let url = format!(
+            "https://github.com/{UPDATE_REPO}/releases/download/{tag}/{}",
+            asset.name
+        );
+        if asset.browser_download_url != url {
+            return Err(UpdateError::Untrusted);
+        }
+        Ok(url)
+    };
+    Ok(Asset {
+        name: archive.name.clone(),
+        url: canonical(archive)?,
+        checksums: canonical(checksums)?,
+    })
 }
 
-/// Installs exactly the release `update` describes, which [`check`] found
-/// and the user accepted, after making sure it is still newer than
-/// `current` and, when the release lists checksums, that the archive
-/// matches its own.
+/// Install only the release the user accepted, after verifying its archive.
 pub(crate) async fn install(
     update: &UpdateInfo,
     current: &str,
@@ -157,29 +130,26 @@ pub(crate) async fn install(
             current: current.to_owned(),
         });
     }
-    let proxy = update_proxy().await;
-    let direct = download_client(current, proxy.as_deref(), Redirects::Github)?;
+    let client = client(current)?;
     let asset = &update.asset;
-    // Fetching the checksum list first is not just ordering: it is the trust
-    // anchor that lets a third-party mirror carry the archive at all.
-    let checksums = match &asset.checksums {
-        Some(url) => Some(download(&direct, url, MAX_CHECKSUMS_BYTES, &mut |_, _| {}, None).await?),
-        None => None,
-    };
-    let routes = archive_routes(
-        &asset.url,
-        checksums.is_some(),
-        &direct,
-        current,
-        proxy.as_deref(),
-    )?;
-    let expected = checksums
-        .as_deref()
-        .map(|checksums| (checksums, asset.name.as_str()));
-    let archive = download_routes(&routes, MAX_ARCHIVE_BYTES, expected, |received, total| {
-        progress(Progress { received, total });
-    })
+    let checksums = download(
+        &client,
+        &asset.checksums,
+        MAX_CHECKSUMS_BYTES,
+        &mut |_, _| {},
+    )
     .await?;
+    let expected = checksum(&asset.name, &checksums)?;
+    let archive = download(
+        &client,
+        &asset.url,
+        MAX_ARCHIVE_BYTES,
+        &mut |received, total| {
+            progress(Progress { received, total });
+        },
+    )
+    .await?;
+    verify(&archive, &asset.name, expected)?;
     tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
     Ok(update.version.clone())
 }
@@ -222,114 +192,43 @@ fn asset_target() -> Result<&'static str, UpdateError> {
     }
 }
 
-/// Resolving a proxy reads environment variables and probes loopback ports,
-/// so it runs off the async runtime.
-async fn update_proxy() -> Option<String> {
-    let detected = tokio::task::spawn_blocking(proxy::detect)
-        .await
-        .ok()
-        .flatten();
-    if let Some(url) = &detected
-        && let Ok(parsed) = Url::parse(url)
-    {
-        log::info!("update traffic uses proxy {}", proxy_label(&parsed));
-    }
-    detected
-}
-
-/// Scheme, host and port only: proxy URLs in environment variables may
-/// carry user credentials.
-fn proxy_label(url: &Url) -> String {
-    match (url.host_str(), url.port()) {
-        (Some(host), Some(port)) => format!("{}://{host}:{port}", url.scheme()),
-        (Some(host), None) => format!("{}://{host}", url.scheme()),
-        _ => "configured".to_owned(),
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Redirects {
-    /// The canonical download path: only GitHub and the storage hosts it
-    /// redirects to.
-    Github,
-    /// A mirror may redirect to its own HTTPS CDN. The bytes are checked
-    /// against the GitHub checksum, so the host doesn't need to be pinned.
-    AnyHttps,
-}
-
-fn redirect_policy(redirects: Redirects) -> Policy {
-    Policy::custom(move |attempt| {
-        if attempt.previous().len() >= MAX_REDIRECTS {
-            attempt.error("too many redirects")
-        } else {
-            let allowed = match redirects {
-                Redirects::Github => is_trusted(attempt.url()),
-                Redirects::AnyHttps => attempt.url().scheme() == "https",
-            };
-            if allowed {
-                attempt.follow()
-            } else {
-                let to = attempt.url().to_string();
-                attempt.error(format!("refusing a redirect to {to}"))
-            }
-        }
-    })
-}
-
-fn client_builder(
-    current: &str,
-    proxy: Option<&str>,
-    redirects: Redirects,
-) -> Result<ClientBuilder, UpdateError> {
-    let mut builder = Client::builder()
+/// Never follow redirects automatically. Only downloads may redirect, and
+/// each hop needs a fresh check before a request goes out.
+fn client_builder(current: &str) -> ClientBuilder {
+    Client::builder()
         .user_agent(format!("rustmanx/{current}"))
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
-        .redirect(redirect_policy(redirects));
-    if let Some(proxy) = proxy {
-        builder = builder.proxy(Proxy::all(proxy)?.no_proxy(NoProxy::from_env()));
+        .https_only(true)
+        .redirect(Policy::none())
+}
+
+fn client(current: &str) -> Result<Client, UpdateError> {
+    let mut builder = client_builder(current);
+    if let Some(proxy) = proxy::configured()? {
+        builder = builder.proxy(proxy);
     }
-    Ok(builder)
+    Ok(builder.build()?)
 }
 
-/// The client for the GitHub API, the only one that may carry a token.
-fn api_client(current: &str, proxy: Option<&str>) -> Result<Client, UpdateError> {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        ACCEPT,
-        HeaderValue::from_static("application/vnd.github+json"),
-    );
-    if let Ok(token) = std::env::var(TOKEN_VAR) {
-        match HeaderValue::from_str(&format!("Bearer {token}")) {
-            Ok(value) => {
-                headers.insert(AUTHORIZATION, value);
-            }
-            Err(_) => log::warn!("ignoring a {TOKEN_VAR} that isn't a valid header"),
-        }
-    }
-    Ok(client_builder(current, proxy, Redirects::Github)?
-        .default_headers(headers)
-        .build()?)
-}
-
-/// The client for release downloads: no credentials, and redirects limited
-/// according to the route.
-fn download_client(
-    current: &str,
-    proxy: Option<&str>,
-    redirects: Redirects,
-) -> Result<Client, UpdateError> {
-    Ok(client_builder(current, proxy, redirects)?.build()?)
-}
-
-async fn fetch_releases(current: &str, proxy: Option<&str>) -> Result<Vec<GhRelease>, UpdateError> {
-    Ok(api_client(current, proxy)?
+async fn fetch_releases(current: &str) -> Result<Vec<GhRelease>, UpdateError> {
+    let mut request = client(current)?
         .get(releases_api())
-        .send()
-        .await?
-        .error_for_status()?
-        .json::<Vec<GhRelease>>()
-        .await?)
+        .header(ACCEPT, "application/vnd.github+json");
+    // Never attach API credentials to the client or follow an API redirect.
+    if let Ok(token) = std::env::var(TOKEN_VAR) {
+        request = request.bearer_auth(token);
+    }
+    let response = require_ok(request.send().await?)?;
+    Ok(response.json().await?)
+}
+
+fn require_ok(response: Response) -> Result<Response, UpdateError> {
+    let response = response.error_for_status()?;
+    match response.status() {
+        StatusCode::OK => Ok(response),
+        status => Err(UpdateError::UnexpectedStatus(status)),
+    }
 }
 
 /// The highest published version, including pre-releases. GitHub's
@@ -342,166 +241,48 @@ fn newest_release(releases: Vec<GhRelease>) -> Option<GhRelease> {
         .max_by_key(|release| parse_version(&latest_version(release)))
 }
 
-/// `url` when it is HTTPS on one of the [`DOWNLOAD_HOSTS`].
-fn trusted(url: &str) -> Result<String, UpdateError> {
-    match Url::parse(url) {
-        Ok(parsed) if is_trusted(&parsed) => Ok(url.to_owned()),
-        _ => Err(UpdateError::Untrusted(url.to_owned())),
-    }
-}
-
-fn is_trusted(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url
+fn storage_redirect(location: &str) -> Result<Url, UpdateError> {
+    let url = Url::parse(location).map_err(|_| UpdateError::Untrusted)?;
+    if url.scheme() != "https"
+        || !url
             .host_str()
-            .is_some_and(|host| DOWNLOAD_HOSTS.contains(&host))
-}
-
-/// One place an archive can be fetched from.
-struct Route {
-    label: &'static str,
-    url: String,
-    client: Client,
-    /// When set, a download that is still crawling after the watchdog's
-    /// grace period gives the next route a turn.
-    watchdog: Option<Watchdog>,
-}
-
-/// The pure part of route selection, so the ordering and the mirror-only-
-/// when-verified rule are testable without a network.
-struct RouteSpec {
-    label: &'static str,
-    url: String,
-    direct: bool,
-    watchdog: bool,
-}
-
-fn mirror_url(base: &str, canonical: &str) -> String {
-    format!("{}/{}", base.trim_end_matches('/'), canonical)
-}
-
-fn route_specs(asset_url: &str, verifiable: bool) -> Result<Vec<RouteSpec>, UpdateError> {
-    let canonical = trusted(asset_url)?;
-    let mut routes = vec![RouteSpec {
-        label: "GitHub",
-        url: canonical.clone(),
-        direct: true,
-        watchdog: verifiable,
-    }];
-    if verifiable {
-        for &(label, base) in MIRRORS {
-            routes.push(RouteSpec {
-                label,
-                url: mirror_url(base, &canonical),
-                direct: false,
-                watchdog: true,
-            });
-        }
-        // Every mirror can be down tomorrow. A slow GitHub is still better
-        // than no update, so retry it without the speed cutoff last.
-        routes.push(RouteSpec {
-            label: "GitHub (retry)",
-            url: canonical,
-            direct: true,
-            watchdog: false,
-        });
+            .is_some_and(|host| STORAGE_HOSTS.contains(&host))
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(UpdateError::Untrusted);
     }
-    Ok(routes)
+    Ok(url)
 }
 
-fn archive_routes(
-    asset_url: &str,
-    verifiable: bool,
-    direct: &Client,
-    current: &str,
-    proxy: Option<&str>,
-) -> Result<Vec<Route>, UpdateError> {
-    let mirror = download_client(current, proxy, Redirects::AnyHttps)?;
-    Ok(route_specs(asset_url, verifiable)?
-        .into_iter()
-        .map(|spec| Route {
-            label: spec.label,
-            url: spec.url,
-            client: if spec.direct {
-                direct.clone()
-            } else {
-                mirror.clone()
-            },
-            watchdog: spec.watchdog.then_some(Watchdog::DEFAULT),
-        })
-        .collect())
-}
-
-#[derive(Clone, Copy)]
-struct Watchdog {
-    grace: Duration,
-    min_rate: u64,
-}
-
-impl Watchdog {
-    const DEFAULT: Self = Self {
-        grace: SLOW_GRACE,
-        min_rate: MIN_RATE_BYTES_PER_SEC,
-    };
-}
-
-/// Downloads from the first route that delivers a complete archive. A route
-/// that stalls or is still slower than [`MIN_RATE_BYTES_PER_SEC`] after its
-/// grace period is abandoned for the next one. When `checksums` is given,
-/// only an archive that matches it ends the search: a mirror serving an
-/// error page or altered bytes is just another failed route.
-async fn download_routes(
-    routes: &[Route],
-    limit: usize,
-    checksums: Option<(&[u8], &str)>,
-    mut on_chunk: impl FnMut(u64, Option<u64>),
-) -> Result<Vec<u8>, UpdateError> {
-    let mut last = None;
-    for route in routes {
-        log::info!("update download via {}", route.label);
-        match download(
-            &route.client,
-            &route.url,
-            limit,
-            &mut on_chunk,
-            route.watchdog,
-        )
-        .await
-        {
-            Ok(body) => {
-                if let Some((list, name)) = checksums
-                    && let Err(e) = verify(&body, name, list)
-                {
-                    log::warn!("update route {} served a bad archive: {e}", route.label);
-                    last = Some(e);
-                    continue;
-                }
-                return Ok(body);
-            }
-            Err(e) => {
-                log::warn!("update route {} failed: {e}", route.label);
-                last = Some(e);
-            }
+async fn download_response(client: &Client, url: &str) -> Result<Response, UpdateError> {
+    let mut response = client.get(url).send().await?;
+    for _ in 0..MAX_REDIRECTS {
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            break;
         }
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(UpdateError::Untrusted)?;
+        let next = storage_redirect(location)?;
+        response = client.get(next).send().await?;
     }
-    Err(UpdateError::AllRoutes(last.map_or_else(
-        || "no route was tried".to_owned(),
-        |e| e.to_string(),
-    )))
+    require_ok(response)
 }
 
-/// The body at `url`, read as it streams in, and refused once it passes
-/// `limit` bytes. A chunk that takes longer than [`STALL_TIMEOUT`] ends the
-/// attempt, and `watchdog` may end it early when the route is merely slow.
+/// Check both the declared length and the bytes actually received, including
+/// responses sent without a `Content-Length`.
 async fn download(
     client: &Client,
     url: &str,
     limit: usize,
     on_chunk: &mut impl FnMut(u64, Option<u64>),
-    watchdog: Option<Watchdog>,
 ) -> Result<Vec<u8>, UpdateError> {
-    let started = Instant::now();
-    let mut response = client.get(url).send().await?.error_for_status()?;
+    let mut response = download_response(client, url).await?;
     let expected = response
         .content_length()
         .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -522,32 +303,29 @@ async fn download(
         }
         body.extend_from_slice(&chunk);
         on_chunk(body.len() as u64, total);
-        if let Some(watchdog) = watchdog {
-            let elapsed = started.elapsed();
-            if elapsed >= watchdog.grace {
-                let mostly_done = expected > 0 && body.len() >= expected / 4;
-                let rate = body.len() as f64 / elapsed.as_secs_f64().max(0.001);
-                if !mostly_done && rate < watchdog.min_rate as f64 {
-                    return Err(UpdateError::TooSlow);
-                }
-            }
-        }
     }
     Ok(body)
 }
 
-/// Checks `archive` against its line in `checksums` (`<sha256>  <name>`, as
-/// `sha256sum` writes it).
-fn verify(archive: &[u8], name: &str, checksums: &[u8]) -> Result<(), UpdateError> {
+/// Resolve exactly one sha256sum entry before starting the larger transfer.
+fn checksum<'a>(name: &str, checksums: &'a [u8]) -> Result<&'a str, UpdateError> {
     let checksums = std::str::from_utf8(checksums).map_err(|_| UpdateError::BadChecksums)?;
-    let expected = checksums
-        .lines()
-        .find_map(|line| {
-            let (hash, file) = line.split_once(char::is_whitespace)?;
-            let file = file.trim_start().trim_start_matches('*');
-            (file == name).then_some(hash)
-        })
+    let mut matches = checksums.lines().filter_map(|line| {
+        let (hash, file) = line.split_once(char::is_whitespace)?;
+        let file = file.trim_start();
+        (file.strip_prefix('*').unwrap_or(file) == name).then_some(hash)
+    });
+    let hash = matches
+        .next()
         .ok_or_else(|| UpdateError::NoChecksum(name.to_owned()))?;
+    if matches.next().is_some() || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(UpdateError::BadChecksums);
+    }
+    Ok(hash)
+}
+
+fn verify(archive: &[u8], name: &str, expected: &str) -> Result<(), UpdateError> {
     let actual: String = Sha256::digest(archive)
         .iter()
         .flat_map(|byte| [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0xf)]])
@@ -560,23 +338,17 @@ fn verify(archive: &[u8], name: &str, checksums: &[u8]) -> Result<(), UpdateErro
     }
 }
 
-/// The asset for `target` with `extension`, published by this channel
-/// ([`ASSET_PREFIX`]). Assets with `nokit` in their name are a variant older
-/// releases also published; the standard build is the one to install.
+/// Require the exact archive name emitted by the release workflow.
 fn pick_asset<'a>(
     assets: &'a [GhAsset],
     release: &str,
     target: &'static str,
     extension: &'static str,
 ) -> Result<&'a GhAsset, UpdateError> {
+    let name = format!("RustmanX-{target}{extension}");
     assets
         .iter()
-        .find(|a| {
-            a.name.starts_with(ASSET_PREFIX)
-                && !a.name.contains("nokit")
-                && a.name.contains(target)
-                && a.name.ends_with(extension)
-        })
+        .find(|a| a.name == name)
         .ok_or_else(|| UpdateError::NoAsset {
             release: release.to_owned(),
             target,
@@ -685,40 +457,9 @@ mod tests {
     /// different binary and the swap would install it over ours.
     #[test]
     fn the_channel_is_this_forks_repository() {
-        assert_eq!(DEFAULT_REPO, "misswell/rustman");
-        assert!(
-            !releases_api().contains("rust-man-org"),
-            "{}",
-            releases_api()
-        );
-        assert!(
-            releases_api().ends_with("/repos/misswell/rustman/releases?per_page=30"),
-            "{}",
-            releases_api()
-        );
-    }
-
-    #[test]
-    fn the_update_repository_can_be_overridden() {
         assert_eq!(
-            repo_from(Some("staging/rustmanx".to_owned())),
-            "staging/rustmanx"
-        );
-        assert_eq!(
-            repo_from(Some("  staging/rustmanx  ".to_owned())),
-            "staging/rustmanx"
-        );
-        for malformed in ["not-a-slug", "/repo", "owner/", "", "   "] {
-            assert_eq!(
-                repo_from(Some(malformed.to_owned())),
-                DEFAULT_REPO,
-                "{malformed:?} is ignored"
-            );
-        }
-        assert_eq!(repo_from(None), DEFAULT_REPO);
-        assert_eq!(
-            releases_api_for("owner/repo"),
-            "https://api.github.com/repos/owner/repo/releases?per_page=30"
+            releases_api(),
+            "https://api.github.com/repos/misswell/rustman/releases?per_page=30"
         );
     }
 
@@ -749,12 +490,13 @@ mod tests {
     fn asset(name: &str) -> GhAsset {
         GhAsset {
             name: name.to_owned(),
-            browser_download_url: format!("https://example.test/{name}"),
+            browser_download_url: format!(
+                "https://github.com/misswell/rustman/releases/download/v1.2.3/{name}"
+            ),
         }
     }
 
-    /// Rustman's own archives sit beside ours in no release we publish, but
-    /// a fork that mirrors them must still never install their binary here.
+    /// Never install the upstream application's binary over this fork.
     #[test]
     fn another_projects_archive_is_never_the_update() {
         let assets = vec![
@@ -823,13 +565,18 @@ mod tests {
         let err = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz")
             .unwrap_err()
             .to_string();
-        assert_eq!(err, "release 1.2.3 has no 'macos-universal*.tar.gz' asset");
+        assert_eq!(
+            err,
+            "release 1.2.3 has no 'RustmanX-macos-universal.tar.gz' asset"
+        );
     }
 
     #[test]
     fn never_picks_a_nokit_asset() {
         let assets = vec![
             asset("RustmanX-linux-x86_64-nokit.tar.gz"),
+            asset("RustmanX-other-linux-x86_64.tar.gz"),
+            asset("RustmanX-linux-x86_64-extra.tar.gz"),
             asset("RustmanX-linux-x86_64.tar.gz"),
         ];
         let picked = pick_asset(&assets, "1.2.3", "linux-x86_64", ".tar.gz").unwrap();
@@ -838,51 +585,106 @@ mod tests {
 
     const ARCHIVE: &[u8] = b"archive bytes";
 
-    fn sums(lines: &[String]) -> Vec<u8> {
-        lines.join("\n").into_bytes()
-    }
-
     #[test]
     fn an_archive_is_checked_against_its_own_line() {
-        let actual: String = Sha256::digest(ARCHIVE)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let good = sums(&[
-            format!("{} other.zip", "0".repeat(64)),
-            format!("{actual}  RustmanX-linux-x86_64.tar.gz"),
-        ]);
-        verify(ARCHIVE, "RustmanX-linux-x86_64.tar.gz", &good).unwrap();
-        let binary_mode = sums(&[format!("{} *a.zip", actual.to_uppercase())]);
-        verify(ARCHIVE, "a.zip", &binary_mode).unwrap();
-
-        let altered = sums(&[format!("{}  a.zip", "f".repeat(64))]);
+        // Independent test vector for the bytes in ARCHIVE.
+        let actual = "cc9c340301ad4ba5e54aa24b442ff938d1ed84f7f32c4c5a73773c58af37bd1b";
+        let list = format!("{}  other.zip\n{actual}  a.zip", "0".repeat(64));
+        let expected = checksum("a.zip", list.as_bytes()).unwrap();
+        verify(ARCHIVE, "a.zip", expected).unwrap();
         assert!(matches!(
-            verify(ARCHIVE, "a.zip", &altered),
+            verify(b"tampered", "a.zip", expected),
             Err(UpdateError::ChecksumMismatch(_))
         ));
+        let binary = format!("{} *a.zip", actual.to_uppercase());
+        verify(
+            ARCHIVE,
+            "a.zip",
+            checksum("a.zip", binary.as_bytes()).unwrap(),
+        )
+        .unwrap();
         assert!(matches!(
-            verify(ARCHIVE, "missing.zip", &good),
+            checksum("missing.zip", list.as_bytes()),
             Err(UpdateError::NoChecksum(_))
+        ));
+        for invalid in [
+            format!("{list}\n{binary}"),
+            format!("{}  a.zip", "z".repeat(64)),
+            "1234  a.zip".to_owned(),
+        ] {
+            assert!(matches!(
+                checksum("a.zip", invalid.as_bytes()),
+                Err(UpdateError::BadChecksums)
+            ));
+        }
+        assert!(matches!(
+            checksum("a.zip", &[0xff]),
+            Err(UpdateError::BadChecksums)
         ));
     }
 
     #[test]
-    fn only_https_github_downloads_are_trusted() {
+    fn both_files_must_belong_to_the_exact_official_release() {
+        let mut release = release("v1.2.3", false);
+        let pick = |r: &GhRelease| release_asset(r, "windows-x86_64", ".zip");
+        release.assets.push(asset("RustmanX-windows-x86_64.zip"));
+        assert!(matches!(pick(&release), Err(UpdateError::MissingChecksums)));
+        release.assets.push(asset(CHECKSUMS_ASSET));
+        let canonical = pick(&release).unwrap();
+        assert_eq!(canonical.name, "RustmanX-windows-x86_64.zip");
+        for name in ["RustmanX-windows-x86_64.zip", CHECKSUMS_ASSET] {
+            let url = asset(name).browser_download_url;
+            for bad in [
+                url.replace("https:", "http:"),
+                url.replace("github.com", "github.com.example.org"),
+                url.replace("github.com", "release-assets.githubusercontent.com"),
+                url.replace("github.com", "user@github.com"),
+                url.replace("github.com", "github.com:8443"),
+                url.replace("misswell", "another-owner"),
+                url.replace("/rustman/", "/another-project/"),
+                url.replace("v1.2.3", "v1.2.2"),
+                format!("{url}.other"),
+                format!("{url}?token=secret"),
+            ] {
+                let file = release.assets.iter_mut().find(|a| a.name == name).unwrap();
+                file.browser_download_url = bad;
+                assert!(matches!(pick(&release), Err(UpdateError::Untrusted)));
+            }
+            let file = release.assets.iter_mut().find(|a| a.name == name).unwrap();
+            file.browser_download_url = url;
+        }
+
+        for tag in ["v1/../another", "v1%2F..", "v1?x", "v1#x", ".."] {
+            tag.clone_into(&mut release.tag_name);
+            for file in &mut release.assets {
+                file.browser_download_url = asset(&file.name)
+                    .browser_download_url
+                    .replace("v1.2.3", tag);
+            }
+            assert!(matches!(pick(&release), Err(UpdateError::Untrusted)));
+        }
+    }
+
+    #[test]
+    fn redirects_only_allow_https_github_release_storage() {
         for url in [
-            "https://github.com/misswell/rustman/releases/download/v1/a.zip",
             "https://objects.githubusercontent.com/x",
-            "https://release-assets.githubusercontent.com/x",
+            "https://release-assets.githubusercontent.com/x?sig=signed",
         ] {
-            assert!(trusted(url).is_ok(), "{url}");
+            assert!(storage_redirect(url).is_ok(), "{url}");
         }
         for url in [
-            "http://github.com/a.zip",
-            "https://github.com.evil.test/a.zip",
-            "https://evil.test/github.com/a.zip",
-            "not a url",
+            "/relative",
+            "http://objects.githubusercontent.com/x",
+            "https://github.com/other/project/releases/download/v1/x",
+            "https://api.github.com/x",
+            "https://objects.githubusercontent.com.evil.test/x",
+            "https://user:pw@objects.githubusercontent.com/x",
+            "https://objects.githubusercontent.com:8443/x",
+            "https://objects.githubusercontent.com/x#fragment",
+            "https://127.0.0.1/x",
         ] {
-            assert!(trusted(url).is_err(), "{url}");
+            assert!(storage_redirect(url).is_err(), "{url}");
         }
     }
 
@@ -893,7 +695,7 @@ mod tests {
             asset: Asset {
                 name: "a.zip".into(),
                 url: "https://github.com/a.zip".into(),
-                checksums: None,
+                checksums: "https://github.com/SHA256SUMS".into(),
             },
         }
     }
@@ -906,6 +708,14 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(err, UpdateError::NotNewer { .. }), "{err}");
         }
+    }
+
+    fn test_client() -> Client {
+        client_builder("1.0.0")
+            .https_only(false)
+            .no_proxy()
+            .build()
+            .unwrap()
     }
 
     /// Serves one response, whatever is asked.
@@ -924,25 +734,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_download_past_its_limit_is_refused() {
-        let client = Client::new();
+        let client = test_client();
         let declared = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n".to_vec());
         assert!(matches!(
-            download(&client, &declared, 10, &mut |_, _| {}, None).await,
+            download(&client, &declared, 10, &mut |_, _| {}).await,
             Err(UpdateError::TooLarge(10))
         ));
 
         let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         chunked.extend_from_slice(b"8\r\n12345678\r\n8\r\n12345678\r\n0\r\n\r\n");
         assert!(matches!(
-            download(&client, &serve(chunked), 10, &mut |_, _| {}, None).await,
+            download(&client, &serve(chunked), 10, &mut |_, _| {}).await,
             Err(UpdateError::TooLarge(10))
         ));
 
         let small = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".to_vec());
         assert_eq!(
-            download(&client, &small, 10, &mut |_, _| {}, None)
-                .await
-                .unwrap(),
+            download(&client, &small, 10, &mut |_, _| {}).await.unwrap(),
             b"abc"
         );
     }
@@ -951,19 +759,13 @@ mod tests {
     /// draw a real bar instead of an indeterminate spinner.
     #[tokio::test]
     async fn a_download_reports_its_progress_against_the_announced_size() {
-        let client = Client::new();
+        let client = test_client();
         let mut chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         chunked.extend_from_slice(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
         let mut seen = Vec::new();
-        let body = download(
-            &client,
-            &serve(chunked),
-            64,
-            &mut |received, total| {
-                seen.push((received, total));
-            },
-            None,
-        )
+        let body = download(&client, &serve(chunked), 64, &mut |received, total| {
+            seen.push((received, total));
+        })
         .await
         .unwrap();
         assert_eq!(body, b"abcde");
@@ -974,146 +776,34 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mirrors_are_prefixed_with_the_canonical_github_url() {
-        let canonical = "https://github.com/misswell/rustman/releases/download/v1.2.3/a.tar.gz";
-        for &(_, base) in MIRRORS {
-            assert_eq!(
-                mirror_url(base, canonical),
-                format!("{}/{canonical}", base.trim_end_matches('/'))
-            );
-        }
-        assert_eq!(
-            mirror_url("https://ghfast.top", canonical),
-            format!("https://ghfast.top/{canonical}")
-        );
-    }
-
-    #[test]
-    fn mirrors_are_only_routed_when_a_github_checksum_can_verify_them() {
-        let canonical = "https://github.com/misswell/rustman/releases/download/v1.2.3/a.tar.gz";
-        let unverified = route_specs(canonical, false).unwrap();
-        assert_eq!(unverified.len(), 1);
-        assert_eq!(unverified[0].label, "GitHub");
-        assert!(unverified[0].direct);
-        assert!(
-            !unverified[0].watchdog,
-            "the only route must not cut itself off"
-        );
-
-        let verified = route_specs(canonical, true).unwrap();
-        assert_eq!(verified.len(), MIRRORS.len() + 2);
-        assert_eq!(verified[0].label, "GitHub");
-        for route in &verified[1..=MIRRORS.len()] {
-            assert!(!route.direct, "{}", route.label);
-            assert!(route.url.starts_with("https://"));
-            assert!(route.url.ends_with(canonical), "{}", route.url);
-        }
-        let last = verified.last().unwrap();
-        assert_eq!(last.label, "GitHub (retry)");
-        assert!(last.direct);
-        assert!(
-            !last.watchdog,
-            "the last resort must finish a slow download"
-        );
-    }
-
-    fn serve_after(response: Vec<u8>, delay: Duration) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/a.zip", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            use std::io::{Read, Write};
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0; 4096];
-            assert!(stream.read(&mut buf).unwrap() > 0);
-            std::thread::sleep(delay);
-            stream.write_all(&response).unwrap();
-        });
-        url
+    #[tokio::test]
+    async fn redirects_are_checked_before_following_and_never_returned_as_content() {
+        let client = test_client();
+        let redirect = b"HTTP/1.1 302 Found\r\nLocation: https://example.invalid/?sig=secret\r\nContent-Length: 0\r\n\r\n";
+        let api = client.get(serve(redirect.to_vec())).send().await.unwrap();
+        assert!(matches!(
+            require_ok(api),
+            Err(UpdateError::UnexpectedStatus(StatusCode::FOUND))
+        ));
+        let err = download_response(&client, &serve(redirect.to_vec()))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, UpdateError::Untrusted));
+        assert!(!err.to_string().contains("secret"));
+        let missing = serve(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n".to_vec());
+        assert!(matches!(
+            download_response(&client, &missing).await,
+            Err(UpdateError::Untrusted)
+        ));
     }
 
     #[tokio::test]
-    async fn a_slow_route_gives_the_next_route_a_turn() {
-        let slow = serve_after(
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n".to_vec(),
-            Duration::from_millis(40),
-        );
-        let fast = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde".to_vec());
-        let routes = [
-            Route {
-                label: "slow",
-                url: slow,
-                client: Client::new(),
-                watchdog: Some(Watchdog {
-                    grace: Duration::from_millis(1),
-                    min_rate: u64::MAX,
-                }),
-            },
-            Route {
-                label: "fast",
-                url: fast,
-                client: Client::new(),
-                watchdog: None,
-            },
-        ];
-        assert_eq!(
-            download_routes(&routes, 64, None, |_, _| {}).await.unwrap(),
-            b"abcde"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_failing_route_falls_through_to_the_next_one() {
+    async fn download_errors_do_not_display_signed_urls() {
         let missing = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec());
-        let found = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok!".to_vec());
-        let routes = [
-            Route {
-                label: "missing",
-                url: missing,
-                client: Client::new(),
-                watchdog: None,
-            },
-            Route {
-                label: "found",
-                url: found,
-                client: Client::new(),
-                watchdog: None,
-            },
-        ];
-        assert_eq!(
-            download_routes(&routes, 64, None, |_, _| {}).await.unwrap(),
-            b"ok!"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_route_serving_the_wrong_bytes_falls_through() {
-        let altered = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbad!".to_vec());
-        let intact = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ngood".to_vec());
-        let wanted: String = Sha256::digest(b"good")
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let sums = format!("{wanted}  a.zip");
-        let routes = [
-            Route {
-                label: "altered",
-                url: altered,
-                client: Client::new(),
-                watchdog: None,
-            },
-            Route {
-                label: "intact",
-                url: intact,
-                client: Client::new(),
-                watchdog: None,
-            },
-        ];
-        assert_eq!(
-            download_routes(&routes, 64, Some((sums.as_bytes(), "a.zip")), |_, _| {})
-                .await
-                .unwrap(),
-            b"good"
-        );
+        let err = download_response(&test_client(), &format!("{missing}?sig=secret"))
+            .await
+            .unwrap_err();
+        assert!(!err.to_string().contains("secret"));
+        assert!(err.to_string().contains("404"));
     }
 }

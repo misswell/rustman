@@ -46,11 +46,21 @@ impl Face {
         static MEDIUM: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
         static MONO_FACE: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
         let (cell, data): (&std::sync::OnceLock<ParsedFace>, &'static [u8]) = match self {
-            Face::Regular => (&REGULAR, include_bytes!("../../assets/fonts/NotoSans-Regular.ttf")),
-            Face::Medium => (&MEDIUM, include_bytes!("../../assets/fonts/NotoSans-Medium.ttf")),
-            Face::Mono => (&MONO_FACE, include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf")),
+            Face::Regular => (
+                &REGULAR,
+                include_bytes!("../../assets/fonts/NotoSans-Regular.ttf"),
+            ),
+            Face::Medium => (
+                &MEDIUM,
+                include_bytes!("../../assets/fonts/NotoSans-Medium.ttf"),
+            ),
+            Face::Mono => (
+                &MONO_FACE,
+                include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+            ),
         };
-        cell.get_or_init(|| ttf_parser::Face::parse(data, 0).ok()).as_ref()
+        cell.get_or_init(|| ttf_parser::Face::parse(data, 0).ok())
+            .as_ref()
     }
 
     /// The font's ascent at `size` px: from the line box's top to the
@@ -83,12 +93,24 @@ impl Face {
 /// ascend by different fractions of their size, so a smaller label rides
 /// high by the difference. A positive result moves the smaller text down.
 pub fn baseline_shift(base_size: f32, base_face: Face, size: f32, face: Face) -> f32 {
-    baseline_shift_in(DEFAULT_LINE_HEIGHT * base_size, base_size, base_face, size, face)
+    baseline_shift_in(
+        DEFAULT_LINE_HEIGHT * base_size,
+        base_size,
+        base_face,
+        size,
+        face,
+    )
 }
 
 /// [`baseline_shift`] when the neighbour's line box is not the default
 /// 1.3× its size, but an explicit height (text drawn with a line height).
-pub fn baseline_shift_in(base_line: f32, base_size: f32, base_face: Face, size: f32, face: Face) -> f32 {
+pub fn baseline_shift_in(
+    base_line: f32,
+    base_size: f32,
+    base_face: Face,
+    size: f32,
+    face: Face,
+) -> f32 {
     (DEFAULT_LINE_HEIGHT * size - base_line) / 2.0 + base_face.ascent(base_size) - face.ascent(size)
 }
 
@@ -100,9 +122,15 @@ pub fn on_baseline<'a, M: 'a>(label: impl Into<Element<'a, M>>, shift: f32) -> E
     }
     // The row centers this container; half its top padding becomes the shift.
     let padding = if shift > 0.0 {
-        Padding { top: 2.0 * shift, ..Padding::ZERO }
+        Padding {
+            top: 2.0 * shift,
+            ..Padding::ZERO
+        }
     } else {
-        Padding { bottom: -2.0 * shift, ..Padding::ZERO }
+        Padding {
+            bottom: -2.0 * shift,
+            ..Padding::ZERO
+        }
     };
     container(label).padding(padding).into()
 }
@@ -131,7 +159,12 @@ impl Measured {
                 (i + c.len_utf8(), x)
             })
             .collect();
-        Measured { text, size, face, edges }
+        Measured {
+            text,
+            size,
+            face,
+            edges,
+        }
     }
 
     pub fn into_text(self) -> String {
@@ -165,7 +198,12 @@ impl Measured {
     /// The label as a single line filling its row. `fitted` is what
     /// [`Measured::fitted`] returned; a cut label shows the full text in a
     /// tooltip.
-    pub fn view<'a, M: 'a>(&self, fitted: Option<&str>, color: Color, t: &'a Tokens) -> Element<'a, M> {
+    pub fn view<'a, M: 'a>(
+        &self,
+        fitted: Option<&str>,
+        color: Color,
+        t: &'a Tokens,
+    ) -> Element<'a, M> {
         let label = text(fitted.unwrap_or(&self.text).to_owned())
             .size(self.size)
             .font(self.face.font())
@@ -203,7 +241,9 @@ mod tests {
         let narrow = width_of("iiiiii", 12.0, Face::Regular);
         let wide = width_of("mmmmmm", 12.0, Face::Regular);
         assert!(wide > narrow * 1.5, "m-run {wide} vs i-run {narrow}");
-        assert!(width_of("Get user", 13.0, Face::Medium) >= width_of("Get user", 13.0, Face::Regular));
+        assert!(
+            width_of("Get user", 13.0, Face::Medium) >= width_of("Get user", 13.0, Face::Regular)
+        );
     }
 
     #[test]
@@ -214,7 +254,11 @@ mod tests {
 
     #[test]
     fn overflowing_text_is_cut_with_an_ellipsis_within_budget() {
-        let label = Measured::new("a-quite-long-endpoint-name-for-testing", 12.0, Face::Regular);
+        let label = Measured::new(
+            "a-quite-long-endpoint-name-for-testing",
+            12.0,
+            Face::Regular,
+        );
         let cut = label.fitted(100.0).expect("too long for 100 px");
         assert!(cut.ends_with(ELLIPSIS), "expected ellipsis, got {cut:?}");
         assert!(width_of(&cut, 12.0, Face::Regular) <= 100.0 + 0.5);
@@ -222,7 +266,12 @@ mod tests {
 
     #[test]
     fn a_budget_that_fits_nothing_still_shows_the_ellipsis() {
-        assert_eq!(Measured::new("Health check", 12.0, Face::Regular).fitted(0.0).as_deref(), Some("…"));
+        assert_eq!(
+            Measured::new("Health check", 12.0, Face::Regular)
+                .fitted(0.0)
+                .as_deref(),
+            Some("…")
+        );
     }
 
     #[test]
@@ -232,7 +281,11 @@ mod tests {
             "🎉".repeat(60),
             "日本語のコミットメッセージ".repeat(8),
         ] {
-            assert!(Measured::new(name, 12.0, Face::Regular).fitted(60.0).is_some_and(|c| c.ends_with(ELLIPSIS)));
+            assert!(
+                Measured::new(name, 12.0, Face::Regular)
+                    .fitted(60.0)
+                    .is_some_and(|c| c.ends_with(ELLIPSIS))
+            );
         }
     }
 
@@ -250,7 +303,10 @@ mod tests {
         let shift = baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono);
         assert!((shift - 1.38).abs() < 0.1, "shift {shift}");
         // Same size and face needs no correction.
-        assert_eq!(baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_CAPTION, Face::Mono), 0.0);
+        assert_eq!(
+            baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_CAPTION, Face::Mono),
+            0.0
+        );
         // A label larger than its neighbour is raised instead.
         assert!(baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_MD, Face::Regular) < 0.0);
     }
@@ -260,7 +316,10 @@ mod tests {
         let name = "x".repeat(5_000_000);
         let label = Measured::new(name.clone(), 12.0, Face::Regular);
         assert!(label.edges.len() <= LABEL_RENDER_LIMIT);
-        assert!(label.fitted(f32::MAX / 2.0).is_some(), "an unmeasured tail is never claimed to fit");
+        assert!(
+            label.fitted(f32::MAX / 2.0).is_some(),
+            "an unmeasured tail is never claimed to fit"
+        );
         assert!(tip_text(&name).len() <= HOVER_TIP_BYTES + ELLIPSIS.len_utf8());
     }
 }

@@ -21,6 +21,32 @@ pub struct Group {
 }
 
 impl Group {
+    /// Nearest folder first. Validate the *whole* path before exposing any
+    /// ancestor, since a broken link must never grant another collection's auth.
+    #[must_use]
+    pub fn ancestors<'a>(
+        groups: &'a [Self],
+        group_id: Option<&str>,
+        collection_id: &str,
+    ) -> Option<Vec<&'a Self>> {
+        let mut path = Vec::new();
+        let Some(mut id) = group_id else {
+            return Some(path);
+        };
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            if !seen.insert(id) {
+                return None;
+            }
+            let group = groups.iter().find(|g| g.id == id)?;
+            path.push(group);
+            if group.parent_is_collection {
+                return (group.parent_id == collection_id).then_some(path);
+            }
+            id = &group.parent_id;
+        }
+    }
+
     /// A new group under `parent_id` with a fresh id.
     pub fn new(
         parent_id: String,

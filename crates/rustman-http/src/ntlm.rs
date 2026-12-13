@@ -282,6 +282,7 @@ impl Exchange<'_, '_, '_> {
             reqwest::Response::from(final_response.map(Body::wrap)),
             self.body_limit,
             self.download,
+            None,
         )
         .await
     }

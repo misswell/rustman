@@ -5,7 +5,9 @@
 //! iced gives a style no clock, so the scroller appears and hides with the
 //! hover instead of fading.
 
-use iced::widget::scrollable::{self, AutoScroll, Direction, Rail, Scrollable, Scrollbar, Scroller, Status};
+use iced::widget::scrollable::{
+    self, AutoScroll, Direction, Rail, Scrollable, Scrollbar, Scroller, Status,
+};
 use iced::{Background, Border, Color, Element, Shadow, Theme};
 
 use crate::ui::theme::Tokens;
@@ -21,7 +23,10 @@ pub fn vertical<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) ->
     styled(t, content, Direction::Vertical(bar()))
 }
 
-pub fn horizontal<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
+pub fn horizontal<'a, M: 'a>(
+    t: &'a Tokens,
+    content: impl Into<Element<'a, M>>,
+) -> Scrollable<'a, M> {
     styled(t, content, Direction::Horizontal(bar()))
 }
 
@@ -33,15 +38,29 @@ pub fn hidden<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> S
 }
 
 pub fn both<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
-    styled(t, content, Direction::Both { vertical: bar(), horizontal: bar() })
+    styled(
+        t,
+        content,
+        Direction::Both {
+            vertical: bar(),
+            horizontal: bar(),
+        },
+    )
 }
 
-fn styled<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>, direction: Direction) -> Scrollable<'a, M> {
+fn styled<'a, M: 'a>(
+    t: &'a Tokens,
+    content: impl Into<Element<'a, M>>,
+    direction: Direction,
+) -> Scrollable<'a, M> {
     Scrollable::with_direction(content, direction).style(move |_: &Theme, status| style(t, status))
 }
 
 fn bar() -> Scrollbar {
-    Scrollbar::new().width(SCROLLER_WIDTH).scroller_width(SCROLLER_WIDTH).margin(INSET)
+    Scrollbar::new()
+        .width(SCROLLER_WIDTH)
+        .scroller_width(SCROLLER_WIDTH)
+        .margin(INSET)
 }
 
 /// Invisible at rest, muted over the area, full strength on the scroller
@@ -53,12 +72,18 @@ pub fn style(t: &Tokens, status: Status) -> scrollable::Style {
             is_vertical_scrollbar_hovered,
             is_horizontal_scrollbar_hovered,
             ..
-        } => (alpha(is_vertical_scrollbar_hovered), alpha(is_horizontal_scrollbar_hovered)),
+        } => (
+            alpha(is_vertical_scrollbar_hovered),
+            alpha(is_horizontal_scrollbar_hovered),
+        ),
         Status::Dragged {
             is_vertical_scrollbar_dragged,
             is_horizontal_scrollbar_dragged,
             ..
-        } => (alpha(is_vertical_scrollbar_dragged), alpha(is_horizontal_scrollbar_dragged)),
+        } => (
+            alpha(is_vertical_scrollbar_dragged),
+            alpha(is_horizontal_scrollbar_dragged),
+        ),
     };
     scrollable::Style {
         container: iced::widget::container::Style::default(),

@@ -8,8 +8,9 @@ use super::model::{Auth, Body, Request};
 use super::request::{
     ApiKeyLocation, FormField, FormFieldType, HttpMethod, KeyValue, graphql_body,
 };
-use crate::template::{resolve_url, substitute};
+use crate::template::{substitute, with_default_scheme};
 use crate::url::{encode_query_component, split_fragment};
+use crate::variables::{VariableContext, VariableIssue};
 
 /// What a request sends, variables expanded. File content is borrowed from
 /// the request it was resolved from.
@@ -33,6 +34,8 @@ pub enum ResolvedBody<'a> {
     None,
     Json(String),
     Text(String),
+    /// Display name only. The host supplies any local file separately.
+    Binary(&'a str),
     /// The enabled fields, with multipart inferred from file fields.
     Form(Vec<ResolvedField<'a>>),
     /// The enabled fields of an explicitly multipart form.
@@ -54,8 +57,9 @@ pub struct ResolvedField<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldValue<'a> {
     Text(String),
-    /// A file, carried inline as base64 (`None` until one is picked).
+    /// A file supplied by row ID, or a legacy inline base64 attachment.
     File {
+        id: &'a str,
         file_name: Option<&'a str>,
         data: Option<&'a str>,
         mime_type: Option<&'a str>,
@@ -65,6 +69,23 @@ pub enum FieldValue<'a> {
 impl Request {
     /// The request as sent with `env`'s variables.
     pub fn resolve(&self, env: Option<&AppEnvironment>) -> ResolvedRequest<'_> {
+        self.sendable().resolve(|text| substitute(text, env))
+    }
+
+    pub fn resolve_with(
+        &self,
+        context: &mut VariableContext<'_>,
+    ) -> (ResolvedRequest<'_>, Vec<VariableIssue>) {
+        let mut issues = Vec::new();
+        let request = self.sendable().resolve(|text| {
+            let (value, errors) = context.resolve(text);
+            issues.extend(errors);
+            value
+        });
+        (request, issues)
+    }
+
+    fn sendable(&self) -> Sendable<'_> {
         Sendable {
             method: &self.method,
             url: &self.url,
@@ -74,7 +95,6 @@ impl Request {
             body: self.body.effective(),
             force_multipart: self.force_multipart,
         }
-        .resolve(env)
     }
 }
 
@@ -90,7 +110,7 @@ impl SavedRequest {
             body: self.effective_body(),
             force_multipart: self.force_multipart,
         }
-        .resolve(env)
+        .resolve(|text| substitute(text, env))
     }
 }
 
@@ -106,18 +126,17 @@ struct Sendable<'a> {
 }
 
 impl<'a> Sendable<'a> {
-    fn resolve(self, env: Option<&AppEnvironment>) -> ResolvedRequest<'a> {
-        let sub = |text: &str| substitute(text, env);
+    fn resolve(self, mut sub: impl FnMut(&str) -> String) -> ResolvedRequest<'a> {
         let query: Vec<(String, String)> = self
             .params
             .iter()
             .filter(|p| p.enabled && !p.is_blank())
             .map(|p| (sub(&p.key), sub(&p.value)))
             .collect();
-        let auth = self.auth.map(sub);
+        let auth = self.auth.map(&mut sub);
         let carries_query = !query.is_empty()
             || matches!(&auth, Auth::ApiKey { name, location: ApiKeyLocation::Query, .. } if !name.is_empty());
-        let mut url = resolve_url(self.url, env);
+        let mut url = with_default_scheme(&sub(self.url));
         // The query is sent from the params; a URL that still carries one
         // would send every value twice, which servers read as an array.
         if carries_query {
@@ -138,6 +157,7 @@ impl<'a> Sendable<'a> {
             Body::Text(_) => Some("text/plain"),
             Body::Xml(_) => Some("application/xml"),
             Body::Html(_) => Some("text/html"),
+            Body::Binary(_) => Some("application/octet-stream"),
             Body::None | Body::Form(_) | Body::UrlEncoded(_) => None,
         };
         if let Some(content_type) = implied_type
@@ -152,7 +172,7 @@ impl<'a> Sendable<'a> {
             query,
             headers,
             auth,
-            body: resolve_body(self.body, self.force_multipart, env),
+            body: resolve_body(self.body, self.force_multipart, &mut sub),
         }
     }
 }
@@ -160,11 +180,11 @@ impl<'a> Sendable<'a> {
 fn resolve_body<'a>(
     body: Body<'a>,
     force_multipart: bool,
-    env: Option<&AppEnvironment>,
+    sub: &mut impl FnMut(&str) -> String,
 ) -> ResolvedBody<'a> {
-    let sub = |text: &str| substitute(text, env);
     match body {
         Body::None => ResolvedBody::None,
+        Body::Binary(name) => ResolvedBody::Binary(name),
         Body::Json(text) => ResolvedBody::Json(sub(text)),
         Body::Text(text) => ResolvedBody::Text(sub(text)),
         Body::Xml(text) | Body::Html(text) => ResolvedBody::Text(sub(text)),
@@ -176,14 +196,14 @@ fn resolve_body<'a>(
             fields
                 .iter()
                 .filter(|f| f.enabled && f.field_type == FormFieldType::Text)
-                .map(|f| resolve_field(f, env))
+                .map(|f| resolve_field(f, sub))
                 .collect(),
         ),
         Body::Form(fields) => {
             let fields: Vec<_> = fields
                 .iter()
                 .filter(|f| f.enabled)
-                .map(|f| resolve_field(f, env))
+                .map(|f| resolve_field(f, sub))
                 .collect();
             let has_files = fields
                 .iter()
@@ -197,12 +217,16 @@ fn resolve_body<'a>(
     }
 }
 
-fn resolve_field<'a>(field: &'a FormField, env: Option<&AppEnvironment>) -> ResolvedField<'a> {
+fn resolve_field<'a>(
+    field: &'a FormField,
+    sub: &mut impl FnMut(&str) -> String,
+) -> ResolvedField<'a> {
     ResolvedField {
-        name: substitute(&field.key, env),
+        name: sub(&field.key),
         value: match field.field_type {
-            FormFieldType::Text => FieldValue::Text(substitute(&field.value, env)),
+            FormFieldType::Text => FieldValue::Text(sub(&field.value)),
             FormFieldType::File => FieldValue::File {
+                id: &field.id,
                 file_name: field.file_name.as_deref(),
                 data: field.file_data.as_deref(),
                 mime_type: field.mime_type.as_deref(),
@@ -235,9 +259,10 @@ impl ResolvedBody<'_> {
     /// sent; nothing for no body or a form, which is no one text.
     pub fn sent_text(&self) -> String {
         match self {
-            ResolvedBody::None | ResolvedBody::Form(_) | ResolvedBody::Multipart(_) => {
-                String::new()
-            }
+            ResolvedBody::None
+            | ResolvedBody::Binary(_)
+            | ResolvedBody::Form(_)
+            | ResolvedBody::Multipart(_) => String::new(),
             ResolvedBody::Json(text) | ResolvedBody::Text(text) => text.clone(),
             ResolvedBody::GraphQl { query, variables } => {
                 graphql_body(query, variables).unwrap_or_else(|_| query.clone())

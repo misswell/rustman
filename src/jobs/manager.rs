@@ -66,6 +66,9 @@ mod tests {
         assert!(jobs.is_current(JobKind::Request, generation));
         jobs.cancel(JobKind::Request);
         assert!(token.is_cancelled());
-        assert!(!jobs.is_current(JobKind::Request, generation), "a response already queued is dropped");
+        assert!(
+            !jobs.is_current(JobKind::Request, generation),
+            "a response already queued is dropped"
+        );
     }
 }

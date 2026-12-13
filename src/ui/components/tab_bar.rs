@@ -139,18 +139,25 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
     }
     label = label.push(text(tab.label).size(TEXT_SM));
     if let Some(n) = tab.count {
-        label = label.push(text(crate::ui::format::count(n)).size(TEXT_CAPTION).color(t.text_muted));
+        label = label.push(
+            text(crate::ui::format::count(n))
+                .size(TEXT_CAPTION)
+                .color(t.text_muted),
+        );
     }
     let active = tab.active;
-    let indicator = container(Space::new().height(TAB_INDICATOR).width(Length::Fill)).style(move |_| {
-        container::Style {
-            background: active.then_some(Background::Color(t.accent)),
-            ..Default::default()
-        }
-    });
+    let indicator =
+        container(Space::new().height(TAB_INDICATOR).width(Length::Fill)).style(move |_| {
+            container::Style {
+                background: active.then_some(Background::Color(t.accent)),
+                ..Default::default()
+            }
+        });
     let content = stack![
         container(label).height(Length::Fill).center_y(Length::Fill),
-        container(indicator).height(Length::Fill).align_y(Alignment::End),
+        container(indicator)
+            .height(Length::Fill)
+            .align_y(Alignment::End),
     ];
     button(content)
         .height(TAB_BAR_HEIGHT)
@@ -160,7 +167,11 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
         .into()
 }
 
-fn style(t: &Tokens, status: iced::widget::button::Status, active: bool) -> iced::widget::button::Style {
+fn style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+    active: bool,
+) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     iced::widget::button::Style {
         background: None,
@@ -184,7 +195,11 @@ mod tests {
         assert_eq!(style(t, Status::Active, true).text_color, t.text);
         assert_eq!(style(t, Status::Hovered, false).text_color, t.text);
         assert_eq!(style(t, Status::Active, false).text_color, t.text_muted);
-        assert_eq!(style(t, Status::Disabled, false).text_color, t.text_muted, "captions stay muted");
+        assert_eq!(
+            style(t, Status::Disabled, false).text_color,
+            t.text_muted,
+            "captions stay muted"
+        );
     }
 
     #[test]

@@ -1,8 +1,23 @@
+use rustman_core::domain::request::HttpMethod;
 use serde_json::Value;
 
 use crate::curl::{CurlForm, Headers, ParsedCurl, tokenize};
 
-const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+// A bare host is also a valid method token. Only consume an extension
+// method when the next argument looks like a URL rather than a field.
+fn starts_url(next: &str) -> bool {
+    next.starts_with("http://")
+        || next.starts_with("https://")
+        || next.starts_with(':')
+        || next.split_once(':').is_some_and(|(host, port)| {
+            (host == "localhost" || host.contains('.'))
+                && port
+                    .split('/')
+                    .next()
+                    .is_some_and(|s| s.parse::<u16>().is_ok())
+        })
+        || (!next.starts_with('-') && !next.contains(['=', '@', ':']))
+}
 
 /// Whether `input` starts with an HTTPie (`http`, `https`) or xh command.
 /// Only a short prefix is looked at, so huge pastes cost nothing.
@@ -41,7 +56,7 @@ pub fn parse(input: &str) -> ParsedCurl {
     let mut auth_type = "basic".to_owned();
     let mut raw_body: Option<String> = None;
 
-    let mut tokens = tokenize(rest).into_iter();
+    let mut tokens = tokenize(rest).into_iter().peekable();
     while let Some(token) = tokens.next() {
         match token.as_str() {
             "-f" | "--form" => form_mode = true,
@@ -61,9 +76,12 @@ pub fn parse(input: &str) -> ParsedCurl {
             _ if token.starts_with('-') => {}
             _ if method.is_none()
                 && url.is_none()
-                && METHODS.contains(&token.to_uppercase().as_str()) =>
+                && (HttpMethod::all()
+                    .iter()
+                    .any(|m| m.as_str().eq_ignore_ascii_case(&token))
+                    || tokens.peek().is_some_and(|next| starts_url(next))) =>
             {
-                method = Some(token.to_uppercase());
+                method = Some(token.parse::<HttpMethod>().map_or(token, |m| m.to_string()));
             }
             _ if url.is_none() => url = Some(token),
             _ => classify_item(
@@ -209,6 +227,22 @@ mod tests {
         assert!(is_httpie_command("xh :3000/api"));
         assert!(!is_httpie_command("http://example.org"));
         assert!(!is_httpie_command("curl example.org"));
+    }
+
+    #[test]
+    fn an_extension_method_needs_a_following_url() {
+        let parsed = parse("http X-Fetch https://api.test/data");
+        assert_eq!(parsed.method.as_deref(), Some("X-Fetch"));
+        assert_eq!(parsed.url.as_deref(), Some("https://api.test/data"));
+        assert_eq!(
+            parse("xh PROPFIND dav.test").method.as_deref(),
+            Some("PROPFIND")
+        );
+        assert_eq!(
+            parse("http localhost X-Key:abc").url.as_deref(),
+            Some("http://localhost")
+        );
+        assert_eq!(parse("http example.org").method, None);
     }
 
     #[test]

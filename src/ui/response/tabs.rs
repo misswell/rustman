@@ -16,25 +16,35 @@ const TABS: [(ResponseTab, &str); 4] = [
 pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
     TABS.iter().fold(TabBar::new(t), |bar, (kind, label)| {
         bar.tab(
-            Tab::new(match kind {
-                ResponseTab::Body => t.tr(label, "正文"),
-                ResponseTab::Headers => t.tr(label, "响应头"),
-                ResponseTab::Cookies => t.tr(label, "Cookie"),
-                ResponseTab::Tests => t.tr(label, "测试"),
-            }, Message::Response(ResponseMsg::TabSelected(kind.clone())))
-                .active(&tab.active_response_tab == kind)
-                .count(count(tab, kind))
-                .dot(tests_dot(tab, kind, t)),
+            Tab::new(
+                match kind {
+                    ResponseTab::Body => t.tr(label, "正文"),
+                    ResponseTab::Headers => t.tr(label, "响应头"),
+                    ResponseTab::Cookies => t.tr(label, "Cookie"),
+                    ResponseTab::Tests => t.tr(label, "测试"),
+                },
+                Message::Response(ResponseMsg::TabSelected(kind.clone())),
+            )
+            .active(&tab.active_response_tab == kind)
+            .count(count(tab, kind))
+            .dot(tests_dot(tab, kind, t)),
         )
     })
 }
 
 fn count(tab: &RequestTabState, kind: &ResponseTab) -> usize {
-    let headers = || tab.response.as_ref().filter(|r| r.status != 0).map(|r| &r.headers);
+    let headers = || {
+        tab.response
+            .as_ref()
+            .filter(|r| r.status != 0)
+            .map(|r| &r.headers)
+    };
     match kind {
         ResponseTab::Headers => headers().map_or(0, std::collections::HashMap::len),
         ResponseTab::Cookies => headers().map_or(0, |h| {
-            h.keys().filter(|k| k.eq_ignore_ascii_case("set-cookie")).count()
+            h.keys()
+                .filter(|k| k.eq_ignore_ascii_case("set-cookie"))
+                .count()
         }),
         ResponseTab::Tests => tab.test_results.len(),
         ResponseTab::Body => 0,
@@ -46,11 +56,13 @@ fn tests_dot(tab: &RequestTabState, kind: &ResponseTab, t: &Tokens) -> Option<ic
     if *kind != ResponseTab::Tests || (tab.test_results.is_empty() && tab.script_error.is_none()) {
         return None;
     }
-    Some(if tab.script_error.is_some() || tab.test_results.iter().any(|r| !r.passed) {
-        t.status.error
-    } else {
-        t.status.success
-    })
+    Some(
+        if tab.script_error.is_some() || tab.test_results.iter().any(|r| !r.passed) {
+            t.status.error
+        } else {
+            t.status.success
+        },
+    )
 }
 
 #[cfg(test)]
@@ -63,7 +75,10 @@ mod tests {
         let mut tab = RequestTabState::new();
         assert_eq!(tests_dot(&tab, &ResponseTab::Tests, t), None);
         tab.script_error = Some("Test script error: boom".into());
-        assert_eq!(tests_dot(&tab, &ResponseTab::Tests, t), Some(t.status.error));
+        assert_eq!(
+            tests_dot(&tab, &ResponseTab::Tests, t),
+            Some(t.status.error)
+        );
         assert_eq!(tests_dot(&tab, &ResponseTab::Body, t), None);
     }
 }

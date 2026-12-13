@@ -356,22 +356,23 @@ fn saved_request_variants_golden_reads_back() {
         "{methods:?}"
     );
     // This fixture predates server-challenged and computed auth schemes.
-    for auth in every_auth_type()
-        .into_iter()
-        .filter(|auth| {
-            !matches!(
-                auth,
-                AuthType::Digest
-                    | AuthType::Ntlm
-                    | AuthType::OAuth1
-                    | AuthType::OAuth2
-                    | AuthType::AwsSigV4
-            )
-        })
-    {
+    for auth in every_auth_type().into_iter().filter(|auth| {
+        !matches!(
+            auth,
+            AuthType::Digest
+                | AuthType::Ntlm
+                | AuthType::OAuth1
+                | AuthType::OAuth2
+                | AuthType::AwsSigV4
+        )
+    }) {
         assert!(reqs.iter().any(|r| r.auth_type == auth), "{auth:?} missing");
     }
-    for body in every_body_type() {
+    // The original fixture predates host-selected binary uploads.
+    for body in every_body_type()
+        .into_iter()
+        .filter(|b| *b != BodyType::Binary)
+    {
         assert!(reqs.iter().any(|r| r.body_type == body), "{body:?} missing");
     }
     for loc in [ApiKeyLocation::Header, ApiKeyLocation::Query] {
@@ -443,8 +444,7 @@ fn legacy_saved_request_resaves_to_golden() {
 
 #[test]
 fn request_variants_from_before_xml_and_html_still_load() {
-    let reqs: Vec<SavedRequest> =
-        decode("legacy/saved_request_variants_2026_12_xml_html.json");
+    let reqs: Vec<SavedRequest> = decode("legacy/saved_request_variants_2026_12_xml_html.json");
     assert_eq!(reqs.len(), 7);
     assert!(
         reqs.iter()
@@ -466,7 +466,8 @@ fn every_saved_request() -> Vec<SavedRequest> {
     all.extend(sample_collection().all_requests().into_iter().cloned());
     all.extend(second_collection().all_requests().into_iter().cloned());
     all.push(decode("legacy/saved_request_2026_08.json"));
-    let legacy = import::native_import(&read_golden("legacy/collection_file_2026_08.json")).unwrap();
+    let legacy =
+        import::native_import(&read_golden("legacy/collection_file_2026_08.json")).unwrap();
     all.extend(legacy[0].requests.iter().cloned());
     all
 }
@@ -847,7 +848,6 @@ fn assert_sample_db_rows(
     sample: &ImportedCollection,
     expected_session: &AppSession,
 ) {
-
     let collections = storage::get_collections(conn).unwrap();
     assert_eq!(collections.len(), 1);
     assert_json_eq(
@@ -928,7 +928,11 @@ fn pre_postman_database_reads_before_and_after_migration() {
     );
     let before = storage::get_environments(&read_only).unwrap();
     assert!(!before.is_empty());
-    assert!(before.iter().all(|environment| environment.secret_keys.is_empty()));
+    assert!(
+        before
+            .iter()
+            .all(|environment| environment.secret_keys.is_empty())
+    );
     drop(read_only);
 
     let migrated = storage::open(dir.path()).unwrap();
@@ -938,7 +942,10 @@ fn pre_postman_database_reads_before_and_after_migration() {
         &without_ntlm_session(full_session()),
     );
     let after = storage::get_environments(&migrated).unwrap();
-    assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap()
+    );
     let fresh_dir = TempDir::new("db-postman-schema");
     let fresh = storage::open(fresh_dir.path()).unwrap();
     assert_eq!(dump_schema(&migrated), dump_schema(&fresh));

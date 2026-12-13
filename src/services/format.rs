@@ -59,12 +59,7 @@ pub fn find_matches(
 
 /// Each finder pushes ranges into `out` and returns `true` when it found a
 /// match past `cap` (i.e. the result is incomplete).
-fn find_exact(
-    text: &str,
-    query: &str,
-    cap: usize,
-    out: &mut Vec<std::ops::Range<usize>>,
-) -> bool {
+fn find_exact(text: &str, query: &str, cap: usize, out: &mut Vec<std::ops::Range<usize>>) -> bool {
     for (start, _) in text.match_indices(query) {
         if out.len() == cap {
             return true;
@@ -92,7 +87,9 @@ fn find_ascii_folded(
     if n == 0 || n > hay.len() {
         return false;
     }
-    let k = (0..n).min_by_key(|&i| byte_commonness(needle[i])).unwrap_or(0);
+    let k = (0..n)
+        .min_by_key(|&i| byte_commonness(needle[i]))
+        .unwrap_or(0);
     let (lo, up) = (needle[k], needle[k].to_ascii_uppercase());
     // Position of the rare byte for the last possible match start.
     let last = hay.len() - n + k;
@@ -138,9 +135,14 @@ fn find_either_byte(hay: &[u8], a: u8, b: u8) -> Option<usize> {
     let mut base = 0;
     let mut chunks = hay.chunks_exact(CHUNK);
     for chunk in &mut chunks {
-        let hit = chunk.iter().fold(false, |acc, &x| acc | (x == a) | (x == b));
+        let hit = chunk
+            .iter()
+            .fold(false, |acc, &x| acc | (x == a) | (x == b));
         if hit {
-            return chunk.iter().position(|&x| x == a || x == b).map(|p| base + p);
+            return chunk
+                .iter()
+                .position(|&x| x == a || x == b)
+                .map(|p| base + p);
         }
         base += CHUNK;
     }
@@ -239,7 +241,9 @@ pub struct PagePosition {
 /// cut at a byte budget), in which case its line 0 starts at the page start.
 pub fn locate_in_pages(text: &str, page_starts: &[usize], offset: usize) -> PagePosition {
     let offset = head_capped(text, offset).len();
-    let page = page_starts.partition_point(|&s| s <= offset).saturating_sub(1);
+    let page = page_starts
+        .partition_point(|&s| s <= offset)
+        .saturating_sub(1);
     let page_start = page_starts.get(page).copied().unwrap_or(0).min(offset);
     let before = &text.as_bytes()[page_start..offset];
     let line = before.iter().filter(|&&b| b == b'\n').count();
@@ -565,26 +569,46 @@ mod body_search_tests {
         let c = text.find('c').unwrap();
         assert_eq!(
             locate_in_pages(text, &[0], c),
-            PagePosition { page: 0, line: 1, col: 3 }
+            PagePosition {
+                page: 0,
+                line: 1,
+                col: 3
+            }
         );
         assert_eq!(
             locate_in_pages(text, &[0], 0),
-            PagePosition { page: 0, line: 0, col: 0 }
+            PagePosition {
+                page: 0,
+                line: 0,
+                col: 0
+            }
         );
         // A page that starts mid-line: its line 0 begins at the page start.
         let text = "0123456789\nabc";
         let starts = [0, 4];
         assert_eq!(
             locate_in_pages(text, &starts, 3),
-            PagePosition { page: 0, line: 0, col: 3 }
+            PagePosition {
+                page: 0,
+                line: 0,
+                col: 3
+            }
         );
         assert_eq!(
             locate_in_pages(text, &starts, 4),
-            PagePosition { page: 1, line: 0, col: 0 }
+            PagePosition {
+                page: 1,
+                line: 0,
+                col: 0
+            }
         );
         assert_eq!(
             locate_in_pages(text, &starts, text.find('b').unwrap()),
-            PagePosition { page: 1, line: 1, col: 1 }
+            PagePosition {
+                page: 1,
+                line: 1,
+                col: 1
+            }
         );
         // Out-of-range and mid-character offsets clamp instead of panicking.
         let _ = locate_in_pages("€", &[0], 1);
@@ -598,10 +622,18 @@ mod body_search_tests {
         let page = "{\n  \"név\": \"€uro\",\r\n  \"x\": 1\n}";
         for (offset, _) in page.char_indices() {
             let pos = locate_in_pages(page, &[0], offset);
-            assert_eq!(offset_in_page(page, pos.line, pos.col), offset, "at {offset}");
+            assert_eq!(
+                offset_in_page(page, pos.line, pos.col),
+                offset,
+                "at {offset}"
+            );
         }
         assert_eq!(offset_in_page(page, 0, 99), 1, "col clamps to line end");
-        assert_eq!(offset_in_page(page, 99, 0), page.len(), "line clamps to end");
+        assert_eq!(
+            offset_in_page(page, 99, 0),
+            page.len(),
+            "line clamps to end"
+        );
     }
 
     /// The bug in issue #71: a match on a later page must be found and
@@ -643,7 +675,14 @@ mod body_search_tests {
         let (ranges, _) = find_matches(&text, "needle", false, MAX_SEARCH_MATCHES);
         assert_eq!(ranges, vec![VIEWER_PAGE_BYTES - 3..VIEWER_PAGE_BYTES + 3]);
         let (pos, chars) = match_selection(&text, &starts, ranges[0].clone());
-        assert_eq!(pos, PagePosition { page: 0, line: 0, col: VIEWER_PAGE_BYTES - 3 });
+        assert_eq!(
+            pos,
+            PagePosition {
+                page: 0,
+                line: 0,
+                col: VIEWER_PAGE_BYTES - 3
+            }
+        );
         assert_eq!(chars, 3, "only the part on page 0 is selectable there");
 
         // Same with multi-byte chars around a mid-character byte budget.
@@ -698,7 +737,11 @@ mod body_search_tests {
         let text = "a.a.a";
         let mut s = BodySearch::default();
         s.set_query(text, "a");
-        assert_eq!(s.step(true, 1), Some(2..3), "first match at/after the cursor");
+        assert_eq!(
+            s.step(true, 1),
+            Some(2..3),
+            "first match at/after the cursor"
+        );
         s.forget_position();
         assert_eq!(s.step(false, 2), Some(0..1), "last match before the cursor");
         s.forget_position();

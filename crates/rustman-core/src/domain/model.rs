@@ -41,6 +41,8 @@ pub struct Request {
     /// What the scripting `cookie()` built-in reads. Not sent.
     pub script_cookies: Vec<KeyValue>,
     pub scripts: Scripts,
+    pub timeout_ms: Option<u64>,
+    pub follow_redirects: bool,
     pub postman: Option<Box<PostmanRequestMetadata>>,
 }
 
@@ -60,6 +62,7 @@ pub enum BodyKind {
     Text,
     Xml,
     Html,
+    Binary,
     Form,
     UrlEncoded,
     GraphQl,
@@ -69,7 +72,7 @@ pub enum BodyKind {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BodySettings {
     pub kind: BodyKind,
-    /// The JSON or text body, or the GraphQL query.
+    /// Raw text, GraphQL query, or the display name of a binary upload.
     pub text: String,
     /// GraphQL variables as typed (JSON text).
     pub graphql_variables: String,
@@ -84,6 +87,7 @@ pub enum Body<'a> {
     Text(&'a str),
     Xml(&'a str),
     Html(&'a str),
+    Binary(&'a str),
     Form(&'a [FormField]),
     UrlEncoded(&'a [FormField]),
     GraphQl { query: &'a str, variables: &'a str },
@@ -108,6 +112,7 @@ fn select_body<'a>(
         BodyKind::Text => Body::Text(text),
         BodyKind::Xml => Body::Xml(text),
         BodyKind::Html => Body::Html(text),
+        BodyKind::Binary => Body::Binary(text),
         BodyKind::Form => Body::Form(form),
         BodyKind::UrlEncoded => Body::UrlEncoded(form),
         BodyKind::GraphQl => Body::GraphQl {
@@ -495,6 +500,7 @@ impl From<BodyType> for BodyKind {
             BodyType::Text => Self::Text,
             BodyType::Xml => Self::Xml,
             BodyType::Html => Self::Html,
+            BodyType::Binary => Self::Binary,
             BodyType::FormData => Self::Form,
             BodyType::UrlEncoded => Self::UrlEncoded,
             BodyType::GraphQL => Self::GraphQl,
@@ -510,6 +516,7 @@ impl From<BodyKind> for BodyType {
             BodyKind::Text => Self::Text,
             BodyKind::Xml => Self::Xml,
             BodyKind::Html => Self::Html,
+            BodyKind::Binary => Self::Binary,
             BodyKind::Form => Self::FormData,
             BodyKind::UrlEncoded => Self::UrlEncoded,
             BodyKind::GraphQl => Self::GraphQL,
@@ -611,6 +618,8 @@ impl From<SavedRequest> for Request {
                 pre_request: r.pre_request_script,
                 test: r.test_script,
             },
+            timeout_ms: r.timeout_ms,
+            follow_redirects: r.follow_redirects,
             postman: r.postman,
         }
     }
@@ -669,6 +678,8 @@ impl From<Request> for SavedRequest {
             jwt_algo: JWT_ALGO.to_owned(),
             pre_request_script: r.scripts.pre_request,
             test_script: r.scripts.test,
+            timeout_ms: r.timeout_ms,
+            follow_redirects: r.follow_redirects,
             postman: r.postman,
         }
     }
@@ -725,6 +736,10 @@ struct SavedRequestRef<'a> {
     pre_request_script: &'a str,
     test_script: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "super::collection::follow_redirects_is_default")]
+    follow_redirects: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     postman: &'a Option<Box<PostmanRequestMetadata>>,
 }
 
@@ -768,6 +783,8 @@ impl Serialize for Request {
             jwt_algo: JWT_ALGO,
             pre_request_script: &self.scripts.pre_request,
             test_script: &self.scripts.test,
+            timeout_ms: self.timeout_ms,
+            follow_redirects: self.follow_redirects,
             postman: &self.postman,
         }
         .serialize(serializer)
@@ -1015,6 +1032,7 @@ mod tests {
             BodyKind::Text,
             BodyKind::Xml,
             BodyKind::Html,
+            BodyKind::Binary,
             BodyKind::Form,
             BodyKind::UrlEncoded,
             BodyKind::GraphQl,

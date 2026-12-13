@@ -14,6 +14,7 @@ use crate::client_certificate::{self, ClientCertificate};
 use crate::download::{DownloadFile, ResponseDownload};
 use crate::error::SendError;
 use crate::request::Built;
+use crate::sse::SseOptions;
 use crate::{digest, oauth1, redirect, request, response};
 
 /// [`HttpTransport`] over a reqwest [`Client`], whose cookie store, pool and
@@ -25,6 +26,8 @@ pub struct ReqwestTransport {
     tls: TlsOptions,
     client_certificates: Vec<ClientCertificate>,
     download: Option<(ResponseDownload, CancellationToken)>,
+    upload: Option<(crate::RequestUpload, CancellationToken)>,
+    sse: Option<(SseOptions, CancellationToken)>,
 }
 
 impl ReqwestTransport {
@@ -37,6 +40,8 @@ impl ReqwestTransport {
             tls: TlsOptions::default(),
             client_certificates: Vec::new(),
             download: None,
+            upload: None,
+            sse: None,
         }
     }
 
@@ -51,6 +56,8 @@ impl ReqwestTransport {
             tls,
             client_certificates: Vec::new(),
             download: None,
+            upload: None,
+            sse: None,
         })
     }
 
@@ -59,9 +66,22 @@ impl ReqwestTransport {
         self
     }
 
+    /// Supply only files explicitly chosen for this request.
+    pub fn with_upload(mut self, upload: crate::RequestUpload, cancel: CancellationToken) -> Self {
+        self.upload = Some((upload, cancel));
+        self
+    }
+
     /// Save the next response to a local file while keeping the usual bounded preview.
     pub fn with_download(mut self, download: ResponseDownload, cancel: CancellationToken) -> Self {
         self.download = Some((download, cancel));
+        self
+    }
+
+    /// Parse complete SSE events while bytes are arriving. The send resolves
+    /// when the server closes the stream or the token is cancelled.
+    pub fn with_sse(mut self, options: SseOptions, cancel: CancellationToken) -> Self {
+        self.sse = Some((options, cancel));
         self
     }
 
@@ -77,7 +97,14 @@ impl ReqwestTransport {
             () = cancel.cancelled() => Err(SendError::DownloadCancelled),
             result = async {
                 let mut file = DownloadFile::open(target).await?;
-                let response = exchange(self, request, options, Some(&mut file)).await?;
+                let response = exchange(
+                    self,
+                    request,
+                    options,
+                    Some(&mut file),
+                    self.sse.as_ref().map(|entry| &entry.0),
+                )
+                .await?;
                 file.finish(cancel).await?;
                 Ok(response)
             } => result,
@@ -91,10 +118,37 @@ impl HttpTransport for ReqwestTransport {
         request: ResolvedRequest<'_>,
         options: &SendOptions,
     ) -> Result<Response, TransportError> {
-        let result = if let Some((target, cancel)) = &self.download {
-            self.download(request, options, target, cancel).await
+        let send = async {
+            if let Some((target, cancel)) = &self.download {
+                self.download(request, options, target, cancel).await
+            } else {
+                exchange(
+                    self,
+                    request,
+                    options,
+                    None,
+                    self.sse.as_ref().map(|entry| &entry.0),
+                )
+                .await
+            }
+        };
+        let cancel = self
+            .upload
+            .as_ref()
+            .map(|(_, cancel)| cancel)
+            .or_else(|| self.sse.as_ref().map(|(_, cancel)| cancel));
+        let result = if let Some(cancel) = cancel {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(if self.sse.is_some() {
+                    SendError::StreamCancelled
+                } else {
+                    SendError::UploadCancelled
+                }),
+                result = send => result,
+            }
         } else {
-            exchange(self, request, options, None).await
+            send.await
         };
         result.map_err(|e| TransportError::new(e.to_string()))
     }
@@ -107,6 +161,7 @@ async fn exchange(
     request: ResolvedRequest<'_>,
     options: &SendOptions,
     download: Option<&mut DownloadFile<'_>>,
+    sse: Option<&SseOptions>,
 ) -> Result<Response, SendError> {
     if let Some(guard) = &options.guard {
         guard(&request.full_url()).map_err(SendError::Blocked)?;
@@ -119,7 +174,12 @@ async fn exchange(
         mut oauth1,
         ntlm,
         has_payload,
-    } = request::build(&transport.client, request)?;
+    } = tokio::time::timeout_at(
+        deadline.into(),
+        request::build(&transport.client, request, transport.upload.as_ref()),
+    )
+    .await
+    .map_err(|_| SendError::UploadTimeout)??;
     let origin = next.url().origin();
     if let Some(credentials) = ntlm {
         if transport.tls.accept_invalid_certs
@@ -155,7 +215,7 @@ async fn exchange(
     .map_err(|_| SendError::ClientCertificateTimeout)??;
     let mut redirects = Vec::new();
     loop {
-        // A streamed body (a multipart upload) can't be sent twice, so its
+        // A streamed upload can't be sent twice, so its
         // redirect is returned rather than followed.
         // A signature binds the exact request. Returning the 3xx keeps both
         // credentials and signed headers at the destination the user chose.
@@ -187,11 +247,12 @@ async fn exchange(
             *retry.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
             response = client.execute(retry).await.map_err(SendError::Transport)?;
         }
-        let followed = again.zip(redirect::target(&response));
+        let followed = options
+            .follow_redirects
+            .then(|| again.zip(redirect::target(&response)))
+            .flatten();
         let Some((again, to)) = followed else {
-            let mut out = response::read(response, options.body_limit, download).await?;
-            out.redirects = redirects;
-            return Ok(out);
+            return read_final_response(response, options, download, sse, redirects).await;
         };
         if redirects.len() == redirect::MAX_REDIRECTS {
             return Err(SendError::TooManyRedirects);
@@ -210,4 +271,16 @@ async fn exchange(
         }
         next = redirect::follow(again, response.status(), to, has_payload)?;
     }
+}
+
+async fn read_final_response(
+    response: reqwest::Response,
+    options: &SendOptions,
+    download: Option<&mut DownloadFile<'_>>,
+    sse: Option<&SseOptions>,
+    redirects: Vec<Redirect>,
+) -> Result<Response, SendError> {
+    let mut out = response::read(response, options.body_limit, download, sse).await?;
+    out.redirects = redirects;
+    Ok(out)
 }

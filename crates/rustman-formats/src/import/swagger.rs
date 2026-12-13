@@ -41,7 +41,7 @@ pub fn import(input: &str) -> Result<ImportOutcome, String> {
 
     let collection = Collection::new(name);
     let mut outcome = ImportOutcome::default();
-    let requests = walk_paths(&collection.id, &base_url, paths, body_of, &mut outcome);
+    let requests = walk_paths(&collection.id, &base_url, paths, body_of, &mut outcome)?;
     outcome.collections.push(ImportedCollection {
         collection,
         requests,
@@ -149,32 +149,34 @@ fn walk_paths(
     paths: &serde_json::Map<String, Value>,
     body_of: BodyOf,
     outcome: &mut ImportOutcome,
-) -> Vec<SavedRequest> {
-    const METHODS: [&str; 8] = [
-        "get", "post", "put", "patch", "delete", "head", "options", "trace",
+) -> Result<Vec<SavedRequest>, String> {
+    const METHODS: [&str; 9] = [
+        "get", "post", "put", "patch", "delete", "head", "options", "trace", "query",
     ];
     let mut out = Vec::new();
     for (path, path_item) in paths {
         let Some(po) = path_item.as_object() else {
             continue;
         };
-        for method_str in METHODS {
-            let Some(op) = po.get(method_str) else {
-                continue;
-            };
-            let label = format!("{} {path}", method_str.to_uppercase());
+        let fixed = METHODS
+            .into_iter()
+            .filter_map(|name| po.get(name).map(|op| (name.to_ascii_uppercase(), op)));
+        let extra = po
+            .get("additionalOperations")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(name, op)| (name.clone(), op));
+        for (method, op) in fixed.chain(extra) {
+            let method = method.parse::<HttpMethod>()?;
+            let label = format!("{method} {path}");
             let name = op
                 .get("summary")
                 .or_else(|| op.get("operationId"))
                 .and_then(Value::as_str)
                 .map_or_else(|| label.clone(), str::to_owned);
             let mut req = SavedRequest::new_in(col_id.to_owned(), name);
-            req.method = method_str.parse().unwrap_or_else(|_| {
-                outcome.warnings.push(format!(
-                    "{label} uses a method Rustman can't send, so it was imported as GET"
-                ));
-                HttpMethod::Get
-            });
+            req.method = method;
             req.url = operation_url(base_url, path, op);
             req.headers = extract_headers(op);
             (req.body, req.body_type) = body_of(op);
@@ -186,7 +188,7 @@ fn walk_paths(
             out.push(req);
         }
     }
-    out
+    Ok(out)
 }
 
 fn operation_url(base_url: &str, path: &str, op: &Value) -> String {
@@ -365,15 +367,12 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_methods_import_as_get_with_a_warning() {
+    fn trace_is_imported_as_an_http_method() {
         let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"},
             "paths": {"/debug": {"trace": {"summary": "Trace it"}}}}"#;
         let outcome = super::import(spec).unwrap();
-        assert_eq!(outcome.collections[0].requests[0].method, HttpMethod::Get);
-        assert_eq!(
-            outcome.warnings,
-            ["TRACE /debug uses a method Rustman can't send, so it was imported as GET"]
-        );
+        assert_eq!(outcome.collections[0].requests[0].method.as_str(), "TRACE");
+        assert!(outcome.warnings.is_empty());
     }
 
     #[test]

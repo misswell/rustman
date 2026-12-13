@@ -49,34 +49,37 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
             // A stream rather than one `perform`: the download reports each
             // chunk, so the bar moves while it runs, and the result arrives
             // as the final message of the same stream.
-            return Task::stream(iced::stream::channel(8, move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-                let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-                let install = update::install_with_progress(
-                    info,
-                    env!("CARGO_PKG_VERSION"),
-                    move |progress| {
-                        // `try_send` never blocks the transfer: a full
-                        // channel just means the bar skips one frame.
-                        let _ = tx.try_send(progress);
-                    },
-                );
-                tokio::pin!(install);
-                loop {
-                    tokio::select! {
-                        Some(progress) = rx.recv() => {
-                            let _ = output
-                                .send(Message::Update(UpdateMsg::Progress(progress)))
-                                .await;
-                        }
-                        result = &mut install => {
-                            let _ = output
-                                .send(Message::Update(UpdateMsg::Installed(result)))
-                                .await;
-                            break;
+            return Task::stream(iced::stream::channel(
+                8,
+                move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+                    let install = update::install_with_progress(
+                        info,
+                        env!("CARGO_PKG_VERSION"),
+                        move |progress| {
+                            // `try_send` never blocks the transfer: a full
+                            // channel just means the bar skips one frame.
+                            let _ = tx.try_send(progress);
+                        },
+                    );
+                    tokio::pin!(install);
+                    loop {
+                        tokio::select! {
+                            Some(progress) = rx.recv() => {
+                                let _ = output
+                                    .send(Message::Update(UpdateMsg::Progress(progress)))
+                                    .await;
+                            }
+                            result = &mut install => {
+                                let _ = output
+                                    .send(Message::Update(UpdateMsg::Installed(result)))
+                                    .await;
+                                break;
+                            }
                         }
                     }
-                }
-            }));
+                },
+            ));
         }
         UpdateMsg::Progress(progress) => state.update_progress = progress,
         UpdateMsg::Installed(Ok(version)) => state.update = UpdateState::Ready(version),
@@ -201,6 +204,10 @@ mod tests {
         assert_eq!(state.update_progress.received, 8);
         assert_eq!(state.update_progress.total, Some(32));
         let _ = handle(&mut state, UpdateMsg::Dismiss);
-        assert_eq!(state.update_progress, Progress::default(), "dismiss clears the bar");
+        assert_eq!(
+            state.update_progress,
+            Progress::default(),
+            "dismiss clears the bar"
+        );
     }
 }

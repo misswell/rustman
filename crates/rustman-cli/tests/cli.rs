@@ -234,7 +234,15 @@ fn json_output_reports_every_request() {
     let file = collection_file(&dir);
     let (base, server) = serve();
 
-    let output = cli(&["run", &file, "--json", "--var", &format!("base={base}")]);
+    let output = cli(&[
+        "run",
+        &file,
+        "--json",
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "token=t1",
+    ]);
 
     heads(&server);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -262,6 +270,8 @@ fn one_request_can_be_picked_by_name() {
         "Healthy",
         "--var",
         &format!("base={base}"),
+        "--var",
+        "token=t1",
     ]);
 
     assert_eq!(heads(&server).len(), 1);
@@ -585,6 +595,8 @@ fn the_report_shows_the_url_as_sent_with_its_credentials_masked() {
         "key=s3cret",
         "--var",
         "step=before",
+        "--var",
+        "token=t1",
     ]);
 
     let heads = heads(&server);
@@ -657,6 +669,8 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
         "Shop",
         "--data-dir",
         &data_dir,
+        "--env",
+        "Staging",
         "--request",
         "Healthy",
         "--json",
@@ -702,6 +716,8 @@ fn cli_uses_local_client_certificate_settings_for_saved_and_file_collections() {
             "Healthy",
             "--var",
             &format!("base={origin}"),
+            "--var",
+            "token=t1",
             "--json",
         ]);
         assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));

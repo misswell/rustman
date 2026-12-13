@@ -1,5 +1,5 @@
-use base64::Engine as _;
 use crate::state::response_view::{ResponseView, Sent};
+use base64::Engine as _;
 use iced::widget::text_editor;
 use iced_code_editor::CodeEditor;
 use rustman_core::domain::model::OAuth1Credentials;
@@ -50,7 +50,11 @@ impl WsMessage {
     /// A text frame, cut to the preview length.
     pub fn text(text: &str, frame: WsFrame) -> Self {
         let head = rustman_core::text::head_capped(text, PREVIEW_BYTES);
-        let text = if head.len() < text.len() { format!("{head}…") } else { head.to_owned() };
+        let text = if head.len() < text.len() {
+            format!("{head}…")
+        } else {
+            head.to_owned()
+        };
         WsMessage { text, frame }
     }
 
@@ -64,7 +68,10 @@ impl WsMessage {
         if data.len() > HEX_PREVIEW_BYTES {
             text.push_str(" …");
         }
-        WsMessage { text, frame: WsFrame::Binary }
+        WsMessage {
+            text,
+            frame: WsFrame::Binary,
+        }
     }
 }
 
@@ -123,6 +130,29 @@ pub struct TestResult {
     pub passed: bool,
 }
 
+/// A picker grant belongs to one live tab. The serialized request and
+/// session only retain display names, never paths or file contents.
+#[derive(Clone, Default, PartialEq)]
+pub struct UploadSelection {
+    pub binary_name: String,
+    pub binary: Option<std::path::PathBuf>,
+    pub fields: std::collections::HashMap<String, std::path::PathBuf>,
+}
+
+impl UploadSelection {
+    fn restored(kind: &BodyType, text: &str) -> Self {
+        let mut selection = Self::default();
+        if *kind == BodyType::Binary {
+            selection.binary_name = text
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+        }
+        selection
+    }
+}
+
 pub struct RequestTabState {
     pub id: String,
     pub title: String,
@@ -142,6 +172,9 @@ pub struct RequestTabState {
     pub params: Vec<KeyValue>,
     pub body_type: BodyType,
     pub body_editor: CodeEditor,
+    pub uploads: UploadSelection,
+    pub pending_upload: Option<uuid::Uuid>,
+    pub upload_progress: Option<rustman_http::UploadProgress>,
     /// GraphQL variables pane. Holds JSON text; only sent when `body_type` is
     /// `GraphQL` (the query lives in `body_editor`).
     pub graphql_variables_editor: CodeEditor,
@@ -175,12 +208,20 @@ pub struct RequestTabState {
     pub jwt_algo: String,
     pub pre_request_editor: CodeEditor,
     pub test_editor: CodeEditor,
+    /// Request-local timeout override. Empty means the service default.
+    pub timeout_ms: Option<u64>,
+    pub timeout_input: String,
+    pub timeout_valid: bool,
+    pub follow_redirects: bool,
     pub postman: Option<Box<PostmanRequestMetadata>>,
     pub active_request_tab: crate::message::RequestTab,
     pub active_response_tab: crate::message::ResponseTab,
     pub response: Option<HttpResponse>,
+    pub sse: super::sse::SseState,
+    pub sse_raw: bool,
     /// Display strings for `response`, derived when it is set.
     pub response_view: Option<ResponseView>,
+    pub(crate) inspector: super::response_view::inspect::Inspector,
     /// The request last put on the wire, for the loading state and the
     /// failure card.
     pub sent: Option<Sent>,
@@ -307,6 +348,7 @@ pub struct EditSnapshot {
     params: Vec<KeyValue>,
     headers: Vec<KeyValue>,
     auth_type: AuthType,
+    postman_auth: Option<serde_json::Value>,
     oauth_profile_id: String,
     oauth1: OAuth1Credentials,
     aws_sigv4: AwsSigV4,
@@ -328,6 +370,7 @@ pub struct EditSnapshot {
     body_type: BodyType,
     force_multipart: bool,
     form_fields: Option<Vec<FormField>>,
+    uploads: Option<UploadSelection>,
     body: Option<Box<BodySnapshot>>,
 }
 
@@ -347,7 +390,11 @@ impl EditSnapshot {
 
     /// About how much text it holds.
     fn bytes(&self) -> usize {
-        let rows = |rows: &[KeyValue]| rows.iter().map(|r| r.key.len() + r.value.len()).sum::<usize>();
+        let rows = |rows: &[KeyValue]| {
+            rows.iter()
+                .map(|r| r.key.len() + r.value.len())
+                .sum::<usize>()
+        };
         let fields = [
             &self.url,
             &self.oauth_profile_id,
@@ -380,8 +427,23 @@ impl EditSnapshot {
                 .map(|f| f.key.len() + f.value.len() + f.file_data.as_ref().map_or(0, String::len))
                 .sum()
         });
-        let body = self.body.as_ref().map_or(0, |b| b.text.len() + b.graphql_variables.len());
-        fields.iter().map(|f| f.len()).sum::<usize>() + rows(&self.params) + rows(&self.headers) + form + body
+        let body = self
+            .body
+            .as_ref()
+            .map_or(0, |b| b.text.len() + b.graphql_variables.len())
+            + self.uploads.as_ref().map_or(0, |u| {
+                u.binary_name.len()
+                    + u.binary
+                        .iter()
+                        .chain(u.fields.values())
+                        .map(|p| p.as_os_str().len())
+                        .sum::<usize>()
+            });
+        fields.iter().map(|f| f.len()).sum::<usize>()
+            + rows(&self.params)
+            + rows(&self.headers)
+            + form
+            + body
     }
 }
 
@@ -424,7 +486,10 @@ impl RequestTabState {
             | AuthType::OAuth1
             | AuthType::OAuth2
             | AuthType::AwsSigV4 => return None,
-            AuthType::Bearer => ("Authorization".to_owned(), format!("Bearer {}", self.bearer_token)),
+            AuthType::Bearer => (
+                "Authorization".to_owned(),
+                format!("Bearer {}", self.bearer_token),
+            ),
             AuthType::Basic => {
                 let encoded = base64::engine::general_purpose::STANDARD
                     .encode(format!("{}:{}", self.basic_user, self.basic_pass));
@@ -432,7 +497,10 @@ impl RequestTabState {
             }
             AuthType::ApiKey => (self.api_key_name.clone(), self.api_key_value.clone()),
             AuthType::Cookie => ("Cookie".to_owned(), self.cookie_string.clone()),
-            AuthType::JwtUser => ("Authorization".to_owned(), "Bearer <signed per request>".to_owned()),
+            AuthType::JwtUser => (
+                "Authorization".to_owned(),
+                "Bearer <signed per request>".to_owned(),
+            ),
         })
     }
 
@@ -441,14 +509,20 @@ impl RequestTabState {
     /// (`Authorization`) leaves that scheme alone, and any other name is a
     /// header API key carrying the value the row already showed.
     pub fn set_auth_key(&mut self, key: &str) {
-        let value = self.auth_header_row().map(|(_, value)| value).unwrap_or_default();
+        let value = self
+            .auth_header_row()
+            .map(|(_, value)| value)
+            .unwrap_or_default();
         if key.eq_ignore_ascii_case("cookie") {
             self.auth_type = AuthType::Cookie;
             self.cookie_string = value;
             return;
         }
         if key.eq_ignore_ascii_case("authorization")
-            && matches!(self.auth_type, AuthType::Bearer | AuthType::Basic | AuthType::JwtUser)
+            && matches!(
+                self.auth_type,
+                AuthType::Bearer | AuthType::Basic | AuthType::JwtUser
+            )
         {
             return;
         }
@@ -469,7 +543,10 @@ impl RequestTabState {
     /// that scheme, even when the row is currently a header API key, so
     /// retyping `Bearer …` after clearing the row returns to Bearer.
     pub fn set_auth_value(&mut self, value: &str) {
-        let key = self.auth_header_row().map(|(key, _)| key).unwrap_or_default();
+        let key = self
+            .auth_header_row()
+            .map(|(key, _)| key)
+            .unwrap_or_default();
         if key.eq_ignore_ascii_case("authorization") && self.set_authorization(value) {
             return;
         }
@@ -534,7 +611,7 @@ impl RequestTabState {
             headers: self.headers.clone(),
             body: BodySettings {
                 kind: self.body_type.clone().into(),
-                text: self.body_editor.content(),
+                text: self.saved_body(),
                 graphql_variables: self.graphql_variables_editor.content(),
                 form: self.form_fields.clone(),
             },
@@ -578,6 +655,8 @@ impl RequestTabState {
                 pre_request: self.pre_request_editor.content(),
                 test: self.test_editor.content(),
             },
+            timeout_ms: self.timeout_ms,
+            follow_redirects: self.follow_redirects,
             postman: self.postman.clone(),
         }
     }
@@ -587,12 +666,19 @@ impl RequestTabState {
     /// opening a request rebuilds them from its URL under fresh ids.
     pub fn matches_saved(&self, saved: Option<&SavedRequest>) -> bool {
         fn rows(rows: &[KeyValue]) -> Vec<(&str, &str, bool)> {
-            rows.iter().map(|r| (r.key.as_str(), r.value.as_str(), r.enabled)).collect()
+            rows.iter()
+                .map(|r| (r.key.as_str(), r.value.as_str(), r.enabled))
+                .collect()
         }
-        let saved = saved.cloned().unwrap_or_else(|| SavedRequest::new_in(String::new(), String::new()));
-        let (opened_url, opened_params) = crate::domain::request::reconcile_url_params(&saved.url, &saved.params);
+        let saved = saved
+            .cloned()
+            .unwrap_or_else(|| SavedRequest::new_in(String::new(), String::new()));
+        let (opened_url, opened_params) =
+            crate::domain::request::reconcile_url_params(&saved.url, &saved.params);
         let query = (self.url.as_str(), rows(&self.params));
-        if query != (saved.url.as_str(), rows(&saved.params)) && query != (opened_url.as_str(), rows(&opened_params)) {
+        if query != (saved.url.as_str(), rows(&saved.params))
+            && query != (opened_url.as_str(), rows(&opened_params))
+        {
             return false;
         }
         if self.jwt_algo != saved.jwt_algo {
@@ -612,13 +698,26 @@ impl RequestTabState {
 
     /// Never saved, no URL, no edits, no response.
     pub fn is_pristine(&self) -> bool {
-        self.saved_as.is_none() && self.url.trim().is_empty() && !self.modified && self.response.is_none()
+        self.saved_as.is_none()
+            && self.url.trim().is_empty()
+            && !self.modified
+            && self.response.is_none()
     }
 
     /// Show `resp` and derive what the header and failure card say.
     pub fn set_response(&mut self, resp: HttpResponse, timeout_ms: u64) {
-        let elapsed = self.sent.as_ref().map_or_else(Default::default, |s| s.started.elapsed());
-        self.response_view = Some(ResponseView::of(&resp, self.sent.as_ref(), elapsed, timeout_ms));
+        self.clear_inspection();
+        self.inspector = Default::default();
+        let elapsed = self
+            .sent
+            .as_ref()
+            .map_or_else(Default::default, |s| s.started.elapsed());
+        self.response_view = Some(ResponseView::of(
+            &resp,
+            self.sent.as_ref(),
+            elapsed,
+            timeout_ms,
+        ));
         self.failure_details_open = false;
         self.response = Some(resp);
     }
@@ -668,18 +767,28 @@ impl RequestTabState {
             jwt_algo: "HS256".to_owned(),
             pre_request_editor: make_code_editor(text.pre_request_script, "txt"),
             test_editor: make_code_editor(text.test_script, "txt"),
+            timeout_ms: None,
+            timeout_input: String::new(),
+            timeout_valid: true,
+            follow_redirects: true,
             postman: None,
             active_request_tab: crate::message::RequestTab::Params,
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
             response: None,
+            sse: Default::default(),
+            sse_raw: false,
             response_view: None,
+            inspector: Default::default(),
             sent: None,
             failure_details_open: false,
             strip_label: StripLabel::default(),
             revealed: false,
             is_loading: false,
             download_progress: None,
+            uploads: UploadSelection::default(),
+            pending_upload: None,
+            upload_progress: None,
             download_saved: None,
             modified: false,
             body_indent_tabs: false,
@@ -729,6 +838,11 @@ impl RequestTabState {
             params: self.params.clone(),
             headers: self.headers.clone(),
             auth_type: self.auth_type.clone(),
+            postman_auth: self
+                .postman
+                .as_ref()
+                .and_then(|m| m.request.get("auth"))
+                .cloned(),
             oauth_profile_id: self.oauth_profile_id.clone(),
             oauth1: self.oauth1.clone(),
             aws_sigv4: self.aws_sigv4.clone(),
@@ -750,6 +864,7 @@ impl RequestTabState {
             body_type: self.body_type.clone(),
             force_multipart: self.force_multipart,
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
+            uploads: (keeps != Keeps::Fields).then(|| self.uploads.clone()),
             body: (keeps == Keeps::Body).then(|| {
                 Box::new(BodySnapshot {
                     text: self.body_editor.content(),
@@ -765,7 +880,13 @@ impl RequestTabState {
     pub fn restore_edit(&mut self, s: EditSnapshot) -> EditSnapshot {
         use std::mem::replace;
         let body_type = replace(&mut self.body_type, s.body_type);
-        let form_fields = s.form_fields.map(|form| replace(&mut self.form_fields, form));
+        self.pending_upload = None;
+        let uploads = s
+            .uploads
+            .map(|selection| replace(&mut self.uploads, selection));
+        let form_fields = s
+            .form_fields
+            .map(|form| replace(&mut self.form_fields, form));
         if form_fields.is_some() {
             self.resync_form_viewers();
         }
@@ -773,7 +894,12 @@ impl RequestTabState {
         if body.is_none() && body_type != self.body_type {
             self.body_editor.set_syntax(body_syntax(&self.body_type));
         }
+        let postman_auth = self.postman.as_mut().and_then(|m| match s.postman_auth {
+            Some(block) => m.request.insert("auth".to_owned(), block),
+            None => m.request.remove("auth"),
+        });
         let replaced = EditSnapshot {
+            postman_auth,
             url: replace(&mut self.url, s.url),
             method: replace(&mut self.method, s.method),
             params: replace(&mut self.params, s.params),
@@ -800,6 +926,7 @@ impl RequestTabState {
             body_type,
             force_multipart: replace(&mut self.force_multipart, s.force_multipart),
             form_fields,
+            uploads,
             body,
         };
         self.url_editor = text_editor::Content::with_text(&self.url);
@@ -821,13 +948,14 @@ impl RequestTabState {
     /// Shows restored form rows in the expanded editors still open on them.
     fn resync_form_viewers(&mut self) {
         let fields = &self.form_fields;
-        self.form_viewers.retain(|id, viewer| match fields.iter().find(|f| &f.id == id) {
-            Some(field) => {
-                viewer.show_page(&field.value, viewer.page());
-                true
-            }
-            None => false,
-        });
+        self.form_viewers
+            .retain(|id, viewer| match fields.iter().find(|f| &f.id == id) {
+                Some(field) => {
+                    viewer.show_page(&field.value, viewer.page());
+                    true
+                }
+                None => false,
+            });
     }
 
     /// Push the current state, with what `keeps` asks for, onto the undo
@@ -840,7 +968,10 @@ impl RequestTabState {
     /// then need steps of their own, or undoing an import would take them
     /// along.
     pub fn history_restores_body(&self) -> bool {
-        self.undo.iter().chain(&self.redo).any(EditSnapshot::keeps_body)
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .any(EditSnapshot::keeps_body)
     }
 
     /// Undoes (or, `forward`, redoes) the newest step that still changes
@@ -848,14 +979,22 @@ impl RequestTabState {
     /// holds. Returns whether one was taken.
     pub fn step_history(&mut self, forward: bool) -> bool {
         loop {
-            let Some(step) = (if forward { self.redo.pop() } else { self.undo.pop() }) else {
+            let Some(step) = (if forward {
+                self.redo.pop()
+            } else {
+                self.undo.pop()
+            }) else {
                 return false;
             };
             if self.edit_snapshot(step.keeps()) == step {
                 continue;
             }
             let replaced = self.restore_edit(step);
-            if forward { self.undo.push(replaced) } else { self.redo.push(replaced) }
+            if forward {
+                self.undo.push(replaced)
+            } else {
+                self.redo.push(replaced)
+            }
             self.last_edit = None;
             return true;
         }
@@ -867,7 +1006,9 @@ impl RequestTabState {
         self.undo.push(checkpoint);
         let mut held: usize = self.undo.iter().map(EditSnapshot::bytes).sum();
         let mut dropped = 0;
-        while self.undo.len() - dropped > 1 && (self.undo.len() - dropped > UNDO_ENTRIES || held > UNDO_BYTES) {
+        while self.undo.len() - dropped > 1
+            && (self.undo.len() - dropped > UNDO_ENTRIES || held > UNDO_BYTES)
+        {
             held -= self.undo[dropped].bytes();
             dropped += 1;
         }
@@ -889,7 +1030,8 @@ impl RequestTabState {
     }
 
     fn rebuild_console(&mut self) {
-        self.console_editor = text_editor::Content::with_text(&super::console::shown_text(&self.script_logs));
+        self.console_editor =
+            text_editor::Content::with_text(&super::console::shown_text(&self.script_logs));
     }
 
     pub fn set_viewer_content(&mut self, text: String, syntax: &'static str) {
@@ -1068,6 +1210,14 @@ impl RequestTabState {
         }
     }
 
+    fn saved_body(&self) -> String {
+        if self.body_type == BodyType::Binary {
+            self.uploads.binary_name.clone()
+        } else {
+            self.body_editor.content()
+        }
+    }
+
     pub fn is_websocket(&self) -> bool {
         let u = self.url.trim_start().to_ascii_lowercase();
         u.starts_with("ws://") || u.starts_with("wss://")
@@ -1075,45 +1225,61 @@ impl RequestTabState {
 
     pub fn from_saved(req: &SavedRequest) -> Self {
         let (url, params) = crate::domain::request::reconcile_url_params(&req.url, &req.params);
-        Self {
+        let mut tab = Self {
             title: req.name.clone(),
             method: req.method.clone(),
             headers: req.headers.clone(),
             params,
             body_type: req.body_type.clone(),
+            uploads: UploadSelection::restored(&req.body_type, &req.body),
             form_fields: req.form_data_fields.clone(),
             force_multipart: req.force_multipart,
-            auth_type: req.auth_type.clone(),
-            oauth_profile_id: req.oauth_profile_id.clone(),
-            oauth1: req.oauth1.clone(),
-            aws_sigv4: req.aws_sigv4.clone(),
-            bearer_token: req.bearer_token.clone(),
-            basic_user: req.basic_user.clone(),
-            basic_pass: req.basic_pass.clone(),
-            digest_user: req.digest_user.clone(),
-            digest_pass: req.digest_pass.clone(),
-            ntlm_user: req.ntlm_user.clone(),
-            ntlm_pass: req.ntlm_pass.clone(),
-            ntlm_domain: req.ntlm_domain.clone(),
-            api_key_name: req.api_key_name.clone(),
-            api_key_value: req.api_key_value.clone(),
-            api_key_location: req.api_key_location,
-            cookie_string: req.cookie_string.clone(),
             cookies: req.cookies.clone(),
-            jwt_secret: req.jwt_secret.clone(),
-            jwt_subject: req.jwt_subject.clone(),
-            jwt_algo: req.jwt_algo.clone(),
             postman: req.postman.clone(),
+            timeout_ms: req.timeout_ms,
+            timeout_input: req.timeout_ms.map_or_else(String::new, |ms| ms.to_string()),
+            timeout_valid: true,
+            follow_redirects: req.follow_redirects,
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
             ..Self::from_parts(EditorText {
                 url,
-                body: &req.body,
+                body: if req.body_type == BodyType::Binary {
+                    ""
+                } else {
+                    &req.body
+                },
                 body_syntax: body_syntax_for(&req.body_type, &req.body),
                 graphql_variables: &req.graphql_variables,
                 pre_request_script: &req.pre_request_script,
                 test_script: &req.test_script,
             })
-        }
+        };
+        tab.copy_postman_auth(req);
+        tab
+    }
+
+    /// Update just the auth fields. Reloading the tab would discard dirty
+    /// edits to unrelated fields and the live response.
+    pub(crate) fn copy_postman_auth(&mut self, req: &SavedRequest) {
+        self.auth_type.clone_from(&req.auth_type);
+        self.oauth_profile_id.clone_from(&req.oauth_profile_id);
+        self.oauth1.clone_from(&req.oauth1);
+        self.aws_sigv4.clone_from(&req.aws_sigv4);
+        self.bearer_token.clone_from(&req.bearer_token);
+        self.basic_user.clone_from(&req.basic_user);
+        self.basic_pass.clone_from(&req.basic_pass);
+        self.digest_user.clone_from(&req.digest_user);
+        self.digest_pass.clone_from(&req.digest_pass);
+        self.ntlm_user.clone_from(&req.ntlm_user);
+        self.ntlm_pass.clone_from(&req.ntlm_pass);
+        self.ntlm_domain.clone_from(&req.ntlm_domain);
+        self.api_key_name.clone_from(&req.api_key_name);
+        self.api_key_value.clone_from(&req.api_key_value);
+        self.api_key_location.clone_from(&req.api_key_location);
+        self.cookie_string.clone_from(&req.cookie_string);
+        self.jwt_secret.clone_from(&req.jwt_secret);
+        self.jwt_subject.clone_from(&req.jwt_subject);
+        self.jwt_algo.clone_from(&req.jwt_algo);
     }
 
     /// Shows `req` as saved in place of the request this tab edits. The tab
@@ -1126,12 +1292,16 @@ impl RequestTabState {
         self.active_request_tab = old.active_request_tab;
         self.active_response_tab = old.active_response_tab;
         self.response = old.response;
+        self.sse = old.sse;
+        self.sse_raw = old.sse_raw;
         self.response_view = old.response_view;
+        self.inspector = old.inspector;
         self.sent = old.sent;
         self.failure_details_open = old.failure_details_open;
         self.revealed = old.revealed;
         self.is_loading = old.is_loading;
         self.download_progress = old.download_progress;
+        self.upload_progress = old.upload_progress;
         self.download_saved = old.download_saved;
         self.body_indent_tabs = old.body_indent_tabs;
         self.response_editor = old.response_editor;
@@ -1167,7 +1337,8 @@ impl RequestTabState {
             method: snap.method,
             headers: snap.headers,
             params,
-            body_type: snap.body_type,
+            uploads: UploadSelection::restored(&snap.body_type, &snap.body),
+            body_type: snap.body_type.clone(),
             form_fields: snap.form_fields,
             force_multipart: snap.force_multipart,
             auth_type: snap.auth_type,
@@ -1191,13 +1362,23 @@ impl RequestTabState {
             jwt_subject: snap.jwt_subject,
             jwt_algo: snap.jwt_algo,
             postman: snap.postman,
+            timeout_ms: snap.timeout_ms,
+            timeout_input: snap
+                .timeout_ms
+                .map_or_else(String::new, |ms| ms.to_string()),
+            timeout_valid: true,
+            follow_redirects: snap.follow_redirects,
             saved_as: snap.saved_as,
             active_request_tab: snap.active_request_tab,
             active_response_tab: snap.active_response_tab,
             modified: snap.modified,
             ..Self::from_parts(EditorText {
                 url,
-                body: &snap.body,
+                body: if snap.body_type == BodyType::Binary {
+                    ""
+                } else {
+                    &snap.body
+                },
                 body_syntax,
                 graphql_variables: &snap.graphql_variables,
                 pre_request_script: &snap.pre_request_script,
@@ -1540,7 +1721,10 @@ pub fn make_code_editor(content: &str, syntax: &str) -> CodeEditor {
         number_size: crate::ui::theme::GUTTER_NUMBER_SIZE,
         number_right_padding: crate::ui::theme::GUTTER_NUMBER_PADDING,
     });
-    ed.set_content_padding(crate::ui::theme::EDITOR_PADDING, crate::ui::theme::EDITOR_PADDING);
+    ed.set_content_padding(
+        crate::ui::theme::EDITOR_PADDING,
+        crate::ui::theme::EDITOR_PADDING,
+    );
     ed
 }
 
@@ -1648,7 +1832,11 @@ impl TabManager {
         let active_id = self.tabs[self.active].id.clone();
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
-        self.active = self.tabs.iter().position(|t| t.id == active_id).unwrap_or(to);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .unwrap_or(to);
     }
 
     pub fn switch_to(&mut self, idx: usize) {
@@ -1737,6 +1925,13 @@ pub struct TabSnapshot {
     pub pre_request_script: String,
     pub test_script: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(
+        default = "rustman_core::domain::collection::default_follow_redirects",
+        skip_serializing_if = "rustman_core::domain::collection::follow_redirects_is_default"
+    )]
+    pub follow_redirects: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postman: Option<Box<PostmanRequestMetadata>>,
     pub saved_as: Option<(String, String)>,
     #[serde(default)]
@@ -1761,7 +1956,7 @@ impl From<&RequestTabState> for TabSnapshot {
             headers: t.headers.clone(),
             params: t.params.clone(),
             body_type: t.body_type.clone(),
-            body: t.body_editor.content(),
+            body: t.saved_body(),
             graphql_variables: t.graphql_variables_editor.content(),
             form_fields: t.form_fields.clone(),
             force_multipart: t.force_multipart,
@@ -1787,6 +1982,8 @@ impl From<&RequestTabState> for TabSnapshot {
             jwt_algo: t.jwt_algo.clone(),
             pre_request_script: t.pre_request_editor.content(),
             test_script: t.test_editor.content(),
+            timeout_ms: t.timeout_ms,
+            follow_redirects: t.follow_redirects,
             postman: t.postman.clone(),
             saved_as: t.saved_as.clone(),
             active_request_tab: t.active_request_tab.clone(),
@@ -1809,7 +2006,10 @@ mod body_syntax_tests {
     #[test]
     fn declared_xml_and_html_always_win() {
         assert_eq!(body_syntax_for(&BodyType::Xml, ""), "xml");
-        assert_eq!(body_syntax_for(&BodyType::Xml, "{\"still\": \"xml\"}"), "xml");
+        assert_eq!(
+            body_syntax_for(&BodyType::Xml, "{\"still\": \"xml\"}"),
+            "xml"
+        );
         assert_eq!(body_syntax_for(&BodyType::Html, ""), "html");
         assert_eq!(body_syntax_for(&BodyType::Html, "<p>Hello</p>"), "html");
     }
@@ -2144,7 +2344,11 @@ mod start_tests {
         }
         let held: usize = tab.undo.iter().map(EditSnapshot::bytes).sum();
         assert!(held <= UNDO_BYTES, "{held} bytes held");
-        assert_eq!(tab.undo.len(), UNDO_BYTES / tab.undo[0].bytes(), "as many as fit");
+        assert_eq!(
+            tab.undo.len(),
+            UNDO_BYTES / tab.undo[0].bytes(),
+            "as many as fit"
+        );
         for _ in 0..UNDO_ENTRIES + 10 {
             tab.checkpoint(Keeps::Fields);
         }
@@ -2272,7 +2476,10 @@ mod session_round_trip_tests {
         let saved = SavedRequest::from(tab.to_request());
         let mut reopened = RequestTabState::from_saved(&saved);
         assert_eq!(reopened.auth_type, AuthType::Digest);
-        assert_eq!((&*reopened.digest_user, &*reopened.digest_pass), ("{{user}}", "{{pass}}"));
+        assert_eq!(
+            (&*reopened.digest_user, &*reopened.digest_pass),
+            ("{{user}}", "{{pass}}")
+        );
         assert_eq!(reopened.basic_user, "basic");
         let encoded = serde_json::to_value(TabSnapshot::from(&reopened)).unwrap();
         let snapshot = serde_json::from_value(encoded).unwrap();
@@ -2297,13 +2504,24 @@ mod session_round_trip_tests {
         let env = AppEnvironment {
             id: "env".into(),
             name: "env".into(),
-            variables: [("user".into(), "alice".into()), ("pass".into(), "secret".into())].into_iter().collect(),
+            variables: [
+                ("user".into(), "alice".into()),
+                ("pass".into(), "secret".into()),
+            ]
+            .into_iter()
+            .collect(),
             secret_keys: Default::default(),
             is_active: true,
         };
         let request = tab.to_request();
         let resolved = request.resolve(Some(&env));
-        assert_eq!(resolved.auth, Auth::Digest { user: "alice".into(), pass: "secret".into() });
+        assert_eq!(
+            resolved.auth,
+            Auth::Digest {
+                user: "alice".into(),
+                pass: "secret".into()
+            }
+        );
         assert!(resolved.headers.get("authorization").is_none());
     }
 
@@ -2392,7 +2610,8 @@ mod session_round_trip_tests {
         let metadata: PostmanRequestMetadata = serde_json::from_value(serde_json::json!({
             "item": {"custom": [1, {"nested": true}]},
             "request": {"extension": {"value": "kept"}}
-        })).unwrap();
+        }))
+        .unwrap();
         let mut saved = SavedRequest::new_in("collection".into(), "request".into());
         saved.postman = Some(Box::new(metadata.clone()));
         let tab = RequestTabState::from_saved(&saved);
@@ -2404,18 +2623,28 @@ mod session_round_trip_tests {
         let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
         let restored = RequestTabState::from_snapshot(decoded);
         assert_eq!(restored.postman.as_deref(), Some(&metadata));
-        let mut manager = TabManager { tabs: vec![restored], active: 0 };
+        let mut manager = TabManager {
+            tabs: vec![restored],
+            active: 0,
+        };
         let id = manager.active_tab().id.clone();
         manager.duplicate(&id).unwrap();
         assert_eq!(manager.active_tab().postman.as_deref(), Some(&metadata));
         assert!(manager.active_tab().saved_as.is_none());
-        manager.active_tab_mut().reload_saved(&SavedRequest::new_in("c".into(), "blank".into()));
+        manager
+            .active_tab_mut()
+            .reload_saved(&SavedRequest::new_in("c".into(), "blank".into()));
         assert!(manager.active_tab().postman.is_none());
 
         let blank: TabSnapshot = (&RequestTabState::new()).into();
         let legacy = serde_json::to_value(blank).unwrap();
         assert!(legacy.get("postman").is_none());
-        assert!(serde_json::from_value::<TabSnapshot>(legacy).unwrap().postman.is_none());
+        assert!(
+            serde_json::from_value::<TabSnapshot>(legacy)
+                .unwrap()
+                .postman
+                .is_none()
+        );
     }
 
     fn restore(raw_body: &str) -> String {
@@ -2464,30 +2693,56 @@ mod auth_row_tests {
 
         tab.auth_type = AuthType::Bearer;
         tab.bearer_token = "t".to_owned();
-        assert_eq!(tab.auth_header_row(), Some(("Authorization".to_owned(), "Bearer t".to_owned())));
+        assert_eq!(
+            tab.auth_header_row(),
+            Some(("Authorization".to_owned(), "Bearer t".to_owned()))
+        );
 
         tab.auth_type = AuthType::Basic;
         tab.basic_user = "u".to_owned();
         tab.basic_pass = "p".to_owned();
-        assert_eq!(tab.auth_header_row(), Some(("Authorization".to_owned(), "Basic dTpw".to_owned())));
+        assert_eq!(
+            tab.auth_header_row(),
+            Some(("Authorization".to_owned(), "Basic dTpw".to_owned()))
+        );
         // Base64 of the raw credentials round-trips back into the fields.
         tab.set_auth_value("Basic dTpw");
-        assert_eq!((tab.auth_type.clone(), tab.basic_user.as_str(), tab.basic_pass.as_str()), (AuthType::Basic, "u", "p"));
+        assert_eq!(
+            (
+                tab.auth_type.clone(),
+                tab.basic_user.as_str(),
+                tab.basic_pass.as_str()
+            ),
+            (AuthType::Basic, "u", "p")
+        );
 
         tab.auth_type = AuthType::ApiKey;
         tab.api_key_name = "X-Key".to_owned();
         tab.api_key_value = "v".to_owned();
-        assert_eq!(tab.auth_header_row(), Some(("X-Key".to_owned(), "v".to_owned())));
+        assert_eq!(
+            tab.auth_header_row(),
+            Some(("X-Key".to_owned(), "v".to_owned()))
+        );
         tab.api_key_location = ApiKeyLocation::Query;
         tab.set_auth_value("v2");
-        assert_eq!(tab.api_key_location, ApiKeyLocation::Query, "the query location survives");
+        assert_eq!(
+            tab.api_key_location,
+            ApiKeyLocation::Query,
+            "the query location survives"
+        );
         assert_eq!(tab.api_key_value, "v2");
 
         tab.auth_type = AuthType::Cookie;
         tab.cookie_string = "a=1".to_owned();
-        assert_eq!(tab.auth_header_row(), Some(("Cookie".to_owned(), "a=1".to_owned())));
+        assert_eq!(
+            tab.auth_header_row(),
+            Some(("Cookie".to_owned(), "a=1".to_owned()))
+        );
         tab.set_auth_value("b=2");
-        assert_eq!((tab.auth_type.clone(), tab.cookie_string.as_str()), (AuthType::Cookie, "b=2"));
+        assert_eq!(
+            (tab.auth_type.clone(), tab.cookie_string.as_str()),
+            (AuthType::Cookie, "b=2")
+        );
 
         tab.auth_type = AuthType::JwtUser;
         assert_eq!(tab.auth_header_row().unwrap().0, "Authorization");
@@ -2502,7 +2757,10 @@ mod auth_row_tests {
         tab.bearer_token = "t".to_owned();
         tab.set_auth_value("Token abc");
         assert_eq!(tab.auth_type, AuthType::ApiKey);
-        assert_eq!((tab.api_key_name.as_str(), tab.api_key_value.as_str()), ("Authorization", "Token abc"));
+        assert_eq!(
+            (tab.api_key_name.as_str(), tab.api_key_value.as_str()),
+            ("Authorization", "Token abc")
+        );
         assert_eq!(tab.api_key_location, ApiKeyLocation::Header);
 
         // A new key keeps the whole pair as typed, so what the row shows is
@@ -2511,6 +2769,9 @@ mod auth_row_tests {
         tab.bearer_token = "t".to_owned();
         tab.set_auth_key("X-Token");
         assert_eq!(tab.auth_type, AuthType::ApiKey);
-        assert_eq!((tab.api_key_name.as_str(), tab.api_key_value.as_str()), ("X-Token", "Bearer t"));
+        assert_eq!(
+            (tab.api_key_name.as_str(), tab.api_key_value.as_str()),
+            ("X-Token", "Bearer t")
+        );
     }
 }

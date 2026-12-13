@@ -7,8 +7,13 @@ use serde::{Deserialize, Serialize};
 use crate::text::is_json_document;
 use crate::url::{decode_query_component, encode_query_component, split_fragment};
 
-/// The HTTP methods a request can use.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A validated extension token. Only the method parser can construct one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CustomMethod(String);
+
+/// Keep the original unit variants ("Get", "Post", ...) in saved requests.
+/// Extension methods are stored as their literal wire spelling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum HttpMethod {
     Get,
     Post,
@@ -17,11 +22,13 @@ pub enum HttpMethod {
     Delete,
     Head,
     Options,
+    #[serde(untagged)]
+    Custom(CustomMethod),
 }
 
 impl HttpMethod {
     /// The method as it appears on the wire.
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
@@ -30,10 +37,11 @@ impl HttpMethod {
             Self::Delete => "DELETE",
             Self::Head => "HEAD",
             Self::Options => "OPTIONS",
+            Self::Custom(method) => &method.0,
         }
     }
 
-    /// Every method, in menu order.
+    /// Built-in methods, in menu order.
     pub fn all() -> &'static [HttpMethod] {
         &[
             Self::Get,
@@ -57,11 +65,30 @@ impl FromStr for HttpMethod {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::all()
+        if let Some(method) = Self::all()
             .iter()
             .find(|m| m.as_str().eq_ignore_ascii_case(s))
-            .cloned()
-            .ok_or_else(|| format!("Unknown HTTP method: {}", s.to_ascii_uppercase()))
+        {
+            return Ok(method.clone());
+        }
+        // RFC 9110 token. Extension methods are case-sensitive, and trimming
+        // whitespace would hide malformed request lines.
+        if s.is_empty()
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+        {
+            return Err("Invalid HTTP method: expected a non-empty ASCII token".to_owned());
+        }
+        Ok(Self::Custom(CustomMethod(s.to_owned())))
+    }
+}
+
+impl<'de> Deserialize<'de> for HttpMethod {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -73,6 +100,7 @@ pub enum BodyType {
     Text,
     Xml,
     Html,
+    Binary,
     FormData,
     UrlEncoded,
     GraphQL,
@@ -371,7 +399,8 @@ pub fn reconcile_url_params(url: &str, stored: &[KeyValue]) -> (String, Vec<KeyV
     (new_url, params)
 }
 
-/// One field of a form-data body: text, or a file carried inline as base64.
+/// A file row carries a display name and optionally legacy inline base64.
+/// Only a separate, host-selected upload can supply local file contents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormField {
     pub id: String,

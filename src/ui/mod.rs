@@ -1,14 +1,14 @@
 pub mod command_palette;
 pub mod components;
 pub mod format;
-pub mod icons;
 pub mod i18n;
+pub mod icons;
 pub mod layout;
 pub mod request;
 pub mod response;
 pub mod settings;
-pub mod start;
 pub mod sidebar;
+pub mod start;
 pub mod styles;
 pub mod theme;
 pub mod tree_label;

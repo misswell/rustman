@@ -34,6 +34,8 @@ pub struct SendOptions {
     /// on the transport's thread and must be cheap; a policy that resolves
     /// DNS checks the first URL before calling the transport.
     pub guard: Option<UrlGuard>,
+    /// Follow 3xx responses when the request did not opt out.
+    pub follow_redirects: bool,
 }
 
 impl fmt::Debug for SendOptions {
@@ -42,6 +44,7 @@ impl fmt::Debug for SendOptions {
             .field("timeout", &self.timeout)
             .field("body_limit", &self.body_limit)
             .field("guard", &self.guard.is_some())
+            .field("follow_redirects", &self.follow_redirects)
             .finish()
     }
 }
@@ -54,6 +57,7 @@ impl PartialEq for SendOptions {
         self.timeout == other.timeout
             && self.body_limit == other.body_limit
             && self.guard.is_some() == other.guard.is_some()
+            && self.follow_redirects == other.follow_redirects
     }
 }
 
@@ -65,6 +69,7 @@ impl Default for SendOptions {
             timeout: Duration::from_secs(30),
             body_limit: 10_000_000,
             guard: None,
+            follow_redirects: true,
         }
     }
 }

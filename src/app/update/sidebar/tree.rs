@@ -576,6 +576,7 @@ fn drop_item(state: &mut AppState, dragged: &str, target: &DropTarget) {
             }
         }
     }
+    state.refresh_postman_auth();
     expand_to(state, &plan.parent_id, plan.parent_is_collection);
 }
 

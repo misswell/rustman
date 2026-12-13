@@ -57,13 +57,19 @@ mod tests {
 
     #[test]
     fn install_identity_differs_from_rustmans() {
-        assert!(!ID.contains("animeshchaudhri"), "own launch services entry: {ID}");
+        assert!(
+            !ID.contains("animeshchaudhri"),
+            "own launch services entry: {ID}"
+        );
         assert_ne!(LOG_FILE, "rustman.log");
     }
 
     #[test]
     fn the_links_point_at_this_fork_not_upstream() {
-        assert!(!REPOSITORY_URL.contains("rust-man-org"), "never upstream's releases: {REPOSITORY_URL}");
+        assert!(
+            !REPOSITORY_URL.contains("rust-man-org"),
+            "never upstream's releases: {REPOSITORY_URL}"
+        );
         assert!(ISSUES_URL.starts_with(REPOSITORY_URL));
     }
 }

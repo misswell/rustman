@@ -54,25 +54,217 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
 fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
     let body: Element<Message> = if tab.viewer_processing {
-        container(text(Palette::tokens().tr("Parsing…", "正在解析…")).size(TEXT_SM).color(Palette::text_subtle()))
-            .padding([8, 12])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        container(
+            text(Palette::tokens().tr("Parsing…", "正在解析…"))
+                .size(TEXT_SM)
+                .color(Palette::text_subtle()),
+        )
+        .padding([8, 12])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     } else {
         tab.response_editor
             .view()
             .map(|m| Message::Response(ResponseMsg::ViewerEdited(m)))
     };
     let mut panel = column![].height(Length::Fill);
+    if matches!(tab.viewer_full_syntax, "json" | "xml") {
+        panel = panel.push(inspect_bar(tab));
+    }
     if let Some(bar) = paging_bar(tab, resp) {
         panel = panel.push(bar);
     }
     if tab.viewer_search.open {
         panel = panel.push(find_bar(&tab.viewer_search));
     }
-    panel
-        .push(container(body).width(Length::Fill).height(Length::Fill))
+    let content: Element<Message> = if tab.inspector.panel.is_some() {
+        inspector_panel(tab)
+    } else {
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    };
+    panel.push(content).into()
+}
+
+fn inspect_bar(tab: &RequestTabState) -> Element<'_, Message> {
+    use crate::state::response_view::inspect::Action;
+
+    let t = Palette::tokens();
+    let json = tab.viewer_full_syntax == "json";
+    let raw = tab.inspector.raw;
+    let raw_button = button(
+        text(if raw {
+            t.tr("Formatted", "格式化")
+        } else {
+            t.tr("Raw", "原文")
+        })
+        .size(TEXT_CAPTION),
+    )
+    .style(crate::ui::styles::ghost_button)
+    .on_press(Message::Response(ResponseMsg::Inspect(Action::Raw(!raw))));
+    let mut bar = row![raw_button].spacing(2.0);
+    if json {
+        bar = bar
+            .push(
+                button(text(t.tr("Tree", "树形")).size(TEXT_CAPTION))
+                    .style(crate::ui::styles::ghost_button)
+                    .on_press(Message::Response(ResponseMsg::Inspect(Action::Tree))),
+            )
+            .push(
+                button(text(t.tr("Diff", "对比")).size(TEXT_CAPTION))
+                    .style(crate::ui::styles::ghost_button)
+                    .on_press(Message::Response(ResponseMsg::Inspect(Action::Diff))),
+            );
+    }
+    if tab.inspector.panel.is_some() {
+        bar = bar.push(
+            button(text(t.tr("Close inspector", "关闭检查器")).size(TEXT_CAPTION))
+                .style(crate::ui::styles::ghost_button)
+                .on_press(Message::Response(ResponseMsg::Inspect(Action::Raw(false)))),
+        );
+    }
+    container(bar)
+        .padding([2.0, SPACE_XS])
+        .width(Length::Fill)
+        .into()
+}
+
+fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
+    use crate::state::response_view::inspect::{Action, Kind, Problem};
+
+    let Some(panel) = &tab.inspector.panel else {
+        return Space::new().into();
+    };
+    let t = Palette::tokens();
+    let mut content = column![].spacing(2.0);
+    if let Some(choices) = &panel.choices
+        && choices.is_empty()
+    {
+        content = content.push(
+            text(t.tr(
+                "No earlier response is available to compare.",
+                "没有可用于对比的旧响应。",
+            ))
+            .size(TEXT_CAPTION),
+        );
+    }
+    if let Some(choices) = &panel.choices
+        && panel.result.is_none()
+    {
+        for choice in choices {
+            content = content.push(
+                button(text(choice.to_string()).size(TEXT_CAPTION))
+                    .style(crate::ui::styles::ghost_button)
+                    .on_press(Message::Response(ResponseMsg::Inspect(Action::Compare(
+                        choice.id.clone(),
+                    )))),
+            );
+        }
+    }
+    if let Some(result) = &panel.result {
+        match result {
+            Ok(report) => {
+                let page = panel.page;
+                let start = page * crate::state::response_view::inspect::PAGE_SIZE;
+                let end = (start + crate::state::response_view::inspect::PAGE_SIZE)
+                    .min(panel.visible.len());
+                for &index in panel.visible.get(start..end).unwrap_or_default() {
+                    let Some(line) = report.lines.get(index) else {
+                        continue;
+                    };
+                    if line.kind == Kind::Branch {
+                        content = content.push(
+                            button(
+                                text(format!("{}{}", "  ".repeat(line.depth), line.label))
+                                    .size(TEXT_CAPTION),
+                            )
+                            .style(crate::ui::styles::ghost_button)
+                            .on_press(Message::Response(
+                                ResponseMsg::Inspect(Action::Toggle(index)),
+                            )),
+                        );
+                    } else {
+                        let color = match line.kind {
+                            Kind::Added => t.on_raised.status.success,
+                            Kind::Removed => t.on_raised.status.error,
+                            Kind::Changed => t.on_raised.status.warning,
+                            _ => t.text_muted,
+                        };
+                        content = content.push(
+                            text(format!("{}{}", "  ".repeat(line.depth), line.label))
+                                .size(TEXT_CAPTION)
+                                .color(color),
+                        );
+                    }
+                }
+                if report.limited {
+                    content = content.push(
+                        text(t.tr(
+                            "Output is truncated at the safety limit.",
+                            "输出已达到安全上限并截断。",
+                        ))
+                        .size(TEXT_CAPTION)
+                        .color(t.on_raised.status.warning),
+                    );
+                }
+                let pages = panel.pages();
+                if pages > 1 {
+                    let prev = Action::Page(page.saturating_sub(1));
+                    let next = Action::Page((page + 1).min(pages.saturating_sub(1)));
+                    content = content.push(
+                        row![
+                            button(text(t.tr("Previous", "上一页")).size(TEXT_CAPTION))
+                                .on_press(Message::Response(ResponseMsg::Inspect(prev))),
+                            text(format!("{} / {pages}", page + 1)).size(TEXT_CAPTION),
+                            button(text(t.tr("Next", "下一页")).size(TEXT_CAPTION))
+                                .on_press(Message::Response(ResponseMsg::Inspect(next))),
+                        ]
+                        .spacing(SPACE_XS),
+                    );
+                }
+            }
+            Err(problem) => {
+                let message = match *problem {
+                    Problem::TooLarge => t.tr(
+                        "JSON is too large for the tree or diff.",
+                        "JSON 过大，无法生成树形视图或对比。",
+                    ),
+                    Problem::Unavailable => t.tr(
+                        "History or the response is unavailable.",
+                        "历史记录或响应不可用。",
+                    ),
+                    Problem::NoSnapshot => t.tr(
+                        "That history entry has no stored response.",
+                        "该历史记录没有保存响应。",
+                    ),
+                    Problem::InvalidHistory => t.tr(
+                        "The earlier response is not valid JSON.",
+                        "旧响应不是有效 JSON。",
+                    ),
+                    Problem::InvalidCurrent => t.tr(
+                        "The current response is not valid JSON.",
+                        "当前响应不是有效 JSON。",
+                    ),
+                    Problem::Worker => t.tr(
+                        "The structured viewer could not finish.",
+                        "结构化查看器未能完成。",
+                    ),
+                };
+                content = content.push(
+                    text(message)
+                        .size(TEXT_CAPTION)
+                        .color(t.on_raised.status.error),
+                );
+            }
+        }
+    }
+    container(crate::ui::components::scroll::vertical(t, content))
+        .padding([SPACE_XS, SPACE_LG])
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
 }
 
@@ -83,13 +275,30 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
     let page_count = tab.viewer_page_count();
     let (start, end) = tab.viewer_page_span();
     let mut note = if Palette::tokens().tr("en", "zh") == "zh" {
-        format!("第 {} 页，共 {} 页 · 显示 {} / {}", tab.viewer_page + 1, page_count, human_bytes(end - start), human_bytes(held))
+        format!(
+            "第 {} 页，共 {} 页 · 显示 {} / {}",
+            tab.viewer_page + 1,
+            page_count,
+            human_bytes(end - start),
+            human_bytes(held)
+        )
     } else {
-        format!("Page {} of {} · showing {} of {}", tab.viewer_page + 1, page_count, human_bytes(end - start), human_bytes(held))
+        format!(
+            "Page {} of {} · showing {} of {}",
+            tab.viewer_page + 1,
+            page_count,
+            human_bytes(end - start),
+            human_bytes(held)
+        )
     };
     let beyond = resp.body_size.saturating_sub(resp.body.len());
     if resp.body_stored && beyond > 0 {
-        let _ = write!(note, " (+{}{})", human_bytes(beyond), Palette::tokens().tr(" past the preview limit", " 超出预览限制"));
+        let _ = write!(
+            note,
+            " (+{}{})",
+            human_bytes(beyond),
+            Palette::tokens().tr(" past the preview limit", " 超出预览限制")
+        );
     }
     let page = tab.viewer_page;
     let step = |icon: text::Text<'a>, enabled: bool, msg: ResponseMsg| {
@@ -104,7 +313,11 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
                 text(note).size(TEXT_CAPTION).color(Palette::warning()),
                 Space::new().width(Length::Fill),
                 step(icons::arrow_left(), page > 0, ResponseMsg::ViewerPagePrev),
-                step(icons::arrow_right(), page + 1 < page_count, ResponseMsg::ViewerPageNext),
+                step(
+                    icons::arrow_right(),
+                    page + 1 < page_count,
+                    ResponseMsg::ViewerPageNext
+                ),
             ]
             .spacing(2)
             .align_y(Alignment::Center),
@@ -127,16 +340,19 @@ pub const SEARCH_INPUT_ID: &str = "response-body-search";
 fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message> {
     let has_matches = !search.matches.is_empty();
 
-    let input = text_input(Palette::tokens().tr("Find in body", "在正文中查找"), &search.query)
-        .id(SEARCH_INPUT_ID)
-        .on_input(|q| Message::Response(ResponseMsg::SearchQueryChanged(q)))
-        // Fallback only: `FindKeys` handles Enter itself so it can tell
-        // Shift+Enter apart.
-        .on_submit(Message::Response(ResponseMsg::SearchNext))
-        .size(TEXT_SM)
-        .padding([3, 8])
-        .width(Length::Fixed(240.0))
-        .style(crate::ui::styles::field_input);
+    let input = text_input(
+        Palette::tokens().tr("Find in body", "在正文中查找"),
+        &search.query,
+    )
+    .id(SEARCH_INPUT_ID)
+    .on_input(|q| Message::Response(ResponseMsg::SearchQueryChanged(q)))
+    // Fallback only: `FindKeys` handles Enter itself so it can tell
+    // Shift+Enter apart.
+    .on_submit(Message::Response(ResponseMsg::SearchNext))
+    .size(TEXT_SM)
+    .padding([3, 8])
+    .width(Length::Fixed(240.0))
+    .style(crate::ui::styles::field_input);
 
     let counter: Element<Message> = match search.counter() {
         Some(label) => text(label)
@@ -212,10 +428,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
     .spacing(6)
     .align_y(Alignment::Center);
 
-    container(bar)
-        .padding([4, 12])
-        .width(Length::Fill)
-        .into()
+    container(bar).padding([4, 12]).width(Length::Fill).into()
 }
 
 /// Keys the find field owns while it is focused: Enter / F3 step forward and
@@ -332,9 +545,13 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for FindKeys<'
         viewport: &iced::Rectangle,
         renderer: &iced::Renderer,
     ) -> iced::advanced::mouse::Interaction {
-        self.input
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.input.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -372,16 +589,22 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
     container(
         column![
             row![
-                text(Palette::tokens().tr("HTML shown as readable text. Open or save the response for the full source.", "HTML 以可读文本显示。打开或保存响应以查看完整源代码。"))
-                    .size(TEXT_CAPTION)
-                    .color(Palette::text_subtle()),
+                text(Palette::tokens().tr(
+                    "HTML shown as readable text. Open or save the response for the full source.",
+                    "HTML 以可读文本显示。打开或保存响应以查看完整源代码。"
+                ))
+                .size(TEXT_CAPTION)
+                .color(Palette::text_subtle()),
                 Space::new().width(Length::Fill),
                 open_action,
                 save_action,
             ]
             .align_y(Alignment::Center),
-            crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), text(rendered).size(TEXT_SM).color(Palette::text()))
-                .height(Length::Fill),
+            crate::ui::components::scroll::vertical(
+                crate::ui::theme::Palette::tokens(),
+                text(rendered).size(TEXT_SM).color(Palette::text())
+            )
+            .height(Length::Fill),
         ]
         .spacing(4)
         .height(Length::Fill),
@@ -395,7 +618,10 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
 /// Compact "Save" action matching the toolbar's Copy button. Writes the
 /// response body — HTML source, JSON, text — to a file chosen by the user.
 fn save_text_button() -> Element<'static, Message> {
-    text_action_button(Palette::tokens().tr("Save", "保存"), Message::Response(ResponseMsg::SaveBody))
+    text_action_button(
+        Palette::tokens().tr("Save", "保存"),
+        Message::Response(ResponseMsg::SaveBody),
+    )
 }
 
 /// Renders the HTML body in the system browser via a temp file, so a page
@@ -445,8 +671,7 @@ fn human_bytes(bytes: usize) -> String {
 
 fn binary_view(resp: &HttpResponse) -> Element<'static, Message> {
     let is_pdf = resp.headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("content-type")
-            && value.to_ascii_lowercase().contains("pdf")
+        name.eq_ignore_ascii_case("content-type") && value.to_ascii_lowercase().contains("pdf")
     });
     binary_view_with_note(
         resp,
@@ -496,26 +721,30 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     // note above says so.
     if resp.binary_data.is_some() {
         content = content.push(Space::new().height(14)).push(
-            button(text(Palette::tokens().tr("Save response…", "保存响应…")).size(TEXT_SM).color(Palette::text()))
-                .on_press(Message::Response(ResponseMsg::SaveBody))
-                .style(|_t, status| {
-                    let hovered = matches!(status, iced::widget::button::Status::Hovered);
-                    iced::widget::button::Style {
-                        background: Some(Background::Color(if hovered {
-                            Palette::hover()
-                        } else {
-                            Palette::surface_high()
-                        })),
-                        text_color: Palette::text(),
-                        border: Border {
-                            color: Palette::border(),
-                            width: 1.0,
-                            radius: 6.0.into(),
-                        },
-                        ..Default::default()
-                    }
-                })
-                .padding([6, 14]),
+            button(
+                text(Palette::tokens().tr("Save response…", "保存响应…"))
+                    .size(TEXT_SM)
+                    .color(Palette::text()),
+            )
+            .on_press(Message::Response(ResponseMsg::SaveBody))
+            .style(|_t, status| {
+                let hovered = matches!(status, iced::widget::button::Status::Hovered);
+                iced::widget::button::Style {
+                    background: Some(Background::Color(if hovered {
+                        Palette::hover()
+                    } else {
+                        Palette::surface_high()
+                    })),
+                    text_color: Palette::text(),
+                    border: Border {
+                        color: Palette::border(),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .padding([6, 14]),
         );
     }
 
@@ -533,12 +762,24 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
 /// every frame.
 fn spreadsheet_view(sheet: &ParsedSheet) -> Element<'_, Message> {
     fn cells(lines: &str, color: iced::Color) -> iced::widget::Text<'_> {
-        text(lines).font(MONO).size(TEXT_SM).color(color).wrapping(iced_core::text::Wrapping::None)
+        text(lines)
+            .font(MONO)
+            .size(TEXT_SM)
+            .color(color)
+            .wrapping(iced_core::text::Wrapping::None)
     }
     let t = Palette::tokens();
-    let toolbar = container(text(sheet.summary.as_str()).size(TEXT_CAPTION).color(t.text_subtle))
-        .padding([SPACE_XS, SPACE_LG]);
-    let table = column![cells(&sheet.header, t.text), cells(&sheet.body, t.text_muted)].padding([SPACE_XS, SPACE_LG]);
+    let toolbar = container(
+        text(sheet.summary.as_str())
+            .size(TEXT_CAPTION)
+            .color(t.text_subtle),
+    )
+    .padding([SPACE_XS, SPACE_LG]);
+    let table = column![
+        cells(&sheet.header, t.text),
+        cells(&sheet.body, t.text_muted)
+    ]
+    .padding([SPACE_XS, SPACE_LG]);
     column![
         toolbar,
         crate::ui::components::scroll::both(t, table)

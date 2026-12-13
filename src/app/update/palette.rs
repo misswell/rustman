@@ -44,12 +44,24 @@ fn refresh(state: &mut AppState) -> Task<Message> {
     state.palette_results.hits = hits;
     state.palette_results.scroll_y = 0.0;
     state.palette_selected = 0;
-    operation::scroll_to(LIST_ID, AbsoluteOffset { x: None, y: Some(0.0) })
+    operation::scroll_to(
+        LIST_ID,
+        AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
 }
 
 fn corpus(state: &AppState) -> Corpus<'_> {
     let folders: HashMap<&str, &Group> = state.groups.iter().map(|g| (g.id.as_str(), g)).collect();
-    let collection_name = |id: &str| state.collections.iter().find(|c| c.id == id).map(|c| c.name.as_str());
+    let collection_name = |id: &str| {
+        state
+            .collections
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name.as_str())
+    };
     let path = |collection_id: &str, folder: Option<&str>| {
         let mut parts: Vec<&str> = Vec::new();
         let mut current = folder;
@@ -86,7 +98,11 @@ fn corpus(state: &AppState) -> Corpus<'_> {
         .map(|(index, tab)| TabItem {
             id: &tab.id,
             index,
-            method: if tab.is_websocket() { "WS" } else { tab.method.as_str() },
+            method: if tab.is_websocket() {
+                "WS"
+            } else {
+                tab.method.as_str()
+            },
             title: &tab.title,
             url: &tab.url,
             path: tab
@@ -124,12 +140,22 @@ fn keep_in_view(state: &AppState) -> Task<Message> {
     } else {
         return Task::none();
     };
-    operation::scroll_to(LIST_ID, AbsoluteOffset { x: None, y: Some(to) })
+    operation::scroll_to(
+        LIST_ID,
+        AbsoluteOffset {
+            x: None,
+            y: Some(to),
+        },
+    )
 }
 
 /// Closes the palette and runs the hit at `index`.
 fn confirm(state: &mut AppState, index: usize) -> Task<Message> {
-    let target = state.palette_results.hits.get(index).map(|hit| hit.target.clone());
+    let target = state
+        .palette_results
+        .hits
+        .get(index)
+        .map(|hit| hit.target.clone());
     state.palette_open = false;
     match target.and_then(|target| message_for(state, target)) {
         Some(message) => Task::done(message),
@@ -140,7 +166,9 @@ fn confirm(state: &mut AppState, index: usize) -> Task<Message> {
 /// What confirming `target` does; `None` for a tab closed meanwhile.
 fn message_for(state: &AppState, target: Target) -> Option<Message> {
     Some(match target {
-        Target::Tab(id) => Message::Request(RequestMsg::SwitchTab(state.tabs.tabs.iter().position(|t| t.id == id)?)),
+        Target::Tab(id) => Message::Request(RequestMsg::SwitchTab(
+            state.tabs.tabs.iter().position(|t| t.id == id)?,
+        )),
         Target::Request(id) => Message::Sidebar(SidebarMsg::RequestOpened(id)),
         Target::History(id) => Message::Sidebar(SidebarMsg::HistoryEntryOpened(id)),
         Target::Command(index) => (COMMANDS[index].action)(),
@@ -183,7 +211,10 @@ mod tests {
         let (mut state, _dir) = state_with_requests(20);
         send(&mut state, PaletteMsg::Open);
         assert!(!state.palette_results.hits.is_empty());
-        send(&mut state, PaletteMsg::QueryChanged("request 1 of 3".into()));
+        send(
+            &mut state,
+            PaletteMsg::QueryChanged("request 1 of 3".into()),
+        );
         let first = state.palette_results.hits[0].clone();
         assert_eq!(first.label, "Request 1 of 3");
         assert_eq!(first.sub, "Collection 3");
@@ -203,7 +234,13 @@ mod tests {
         }
         send(&mut state, PaletteMsg::Open);
         send(&mut state, PaletteMsg::QueryChanged("two".into()));
-        let hit = state.palette_results.hits.iter().find(|h| h.label == "two").expect("the tab is listed").clone();
+        let hit = state
+            .palette_results
+            .hits
+            .iter()
+            .find(|h| h.label == "two")
+            .expect("the tab is listed")
+            .clone();
         state.tabs.tabs.retain(|t| t.title != "one");
         state.tabs.active = state.tabs.tabs.len() - 1;
         let switch = message_for(&state, hit.target.clone()).unwrap();
@@ -212,7 +249,10 @@ mod tests {
 
         state.tabs.tabs.retain(|t| t.title != "two");
         state.tabs.active = 0;
-        assert!(message_for(&state, hit.target).is_none(), "a closed tab switches nowhere");
+        assert!(
+            message_for(&state, hit.target).is_none(),
+            "a closed tab switches nowhere"
+        );
     }
 
     /// `cargo test --release bench_palette -- --ignored --nocapture`
@@ -228,12 +268,18 @@ mod tests {
             for _ in 0..1000 {
                 std::hint::black_box(crate::ui::command_palette::view(&state));
             }
-            eprintln!("BENCH palette view, {label}: {:?} per build", start.elapsed() / 1000);
+            eprintln!(
+                "BENCH palette view, {label}: {:?} per build",
+                start.elapsed() / 1000
+            );
             let start = std::time::Instant::now();
             for _ in 0..1000 {
                 std::hint::black_box(search::search(&corpus(&state), query));
             }
-            eprintln!("BENCH palette search on keystroke, {label}: {:?}", start.elapsed() / 1000);
+            eprintln!(
+                "BENCH palette search on keystroke, {label}: {:?}",
+                start.elapsed() / 1000
+            );
         }
     }
 }

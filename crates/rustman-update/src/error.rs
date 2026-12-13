@@ -2,13 +2,13 @@
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum UpdateError {
     #[error(transparent)]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[cfg(not(target_os = "macos"))]
     #[error("{0}")]
     Unsupported(String),
-    #[error("release {release} has no '{target}*{extension}' asset")]
+    #[error("release {release} has no 'RustmanX-{target}{extension}' asset")]
     NoAsset {
         release: String,
         target: &'static str,
@@ -18,10 +18,10 @@ pub(crate) enum UpdateError {
     NoRelease,
     #[error("the update download stalled")]
     Stalled,
-    #[error("the update download was too slow")]
-    TooSlow,
-    #[error("update download failed on GitHub and every mirror: {0}")]
-    AllRoutes(String),
+    #[error("invalid RUSTMANX_UPDATE_PROXY setting")]
+    InvalidProxy,
+    #[error("GitHub returned an unexpected update response (HTTP {0})")]
+    UnexpectedStatus(reqwest::StatusCode),
     #[error("'{0}' not found in archive")]
     NotInArchive(&'static str),
     #[error("extracted binary is too small")]
@@ -37,14 +37,23 @@ pub(crate) enum UpdateError {
     Join(#[from] tokio::task::JoinError),
     #[error("{version} is not newer than the running {current}; refusing to install it")]
     NotNewer { version: String, current: String },
-    #[error("refusing to download an update from {0}")]
-    Untrusted(String),
-    #[error("the download is larger than {} MB; refusing it", .0 / (1024 * 1024))]
+    #[error("refusing an update outside the official GitHub release")]
+    Untrusted,
+    #[error("the release has no SHA256SUMS file yet. Check again later.")]
+    MissingChecksums,
+    #[error("the update download exceeds the limit of {0} bytes")]
     TooLarge(usize),
-    #[error("the release's SHA256SUMS isn't text")]
+    #[error("the release's SHA256SUMS is invalid or ambiguous")]
     BadChecksums,
     #[error("the release's SHA256SUMS has no entry for {0}")]
     NoChecksum(String),
     #[error("{0} doesn't match the release's SHA256SUMS; the download is damaged or was altered")]
     ChecksumMismatch(String),
+}
+
+impl From<reqwest::Error> for UpdateError {
+    fn from(error: reqwest::Error) -> Self {
+        // GitHub's storage URLs include temporary credentials in the query.
+        Self::Http(error.without_url())
+    }
 }

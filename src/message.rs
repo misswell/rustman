@@ -109,6 +109,7 @@ pub enum SidebarMsg {
     HistoryRequestLoaded(Result<Option<Box<crate::domain::history::HistoryEntry>>, String>),
     ClearHistory,
     FolderDialog(FolderDialogMsg),
+    Postman(crate::state::postman::PostmanMsg),
     EnvironmentSelected(String),
     EnvironmentCreated,
     EnvironmentDeleted(String),
@@ -134,13 +135,6 @@ pub enum SidebarPanel {
 
 // ── Request ───────────────────────────────────────────────────────────────────
 
-/// A file read for a form upload.
-#[derive(Debug, Clone)]
-pub struct PickedFile {
-    pub name: String,
-    pub base64: String,
-}
-
 impl Message {
     /// This request field edit as a paste: an undo step of its own.
     pub fn pasted(self) -> Self {
@@ -148,14 +142,6 @@ impl Message {
             Self::Request(edit) => Self::Request(RequestMsg::Pasted(Box::new(edit))),
             other => other,
         }
-    }
-}
-
-impl PickedFile {
-    /// Size of the file itself, not of its base64 text.
-    pub fn size(&self) -> usize {
-        let padding = self.base64.bytes().rev().take_while(|&b| b == b'=').count();
-        self.base64.len() / 4 * 3 - padding
     }
 }
 
@@ -178,7 +164,12 @@ pub enum RequestMsg {
     /// the handler decides per action (see `handle`), which is what lets
     /// huge pastes route to import without ever entering the widget.
     UrlEdited(iced::widget::text_editor::Action),
+    TimeoutEdited(String),
+    FollowRedirectsToggled(bool),
     MethodChanged(crate::domain::request::HttpMethod),
+    CustomMethodOpened,
+    CustomMethodEdited(String),
+    CustomMethodDismissed,
     TabSelected(RequestTab),
     // Headers
     // Header and param rows go by id: an index from the last frame points
@@ -255,15 +246,13 @@ pub enum RequestMsg {
     // Form file upload
     FormFieldTypeToggled(String),
     FormFieldPickFile(String),
-    /// A file read for form field `field_id` of tab `tab_id`, or why it
-    /// couldn't be.
-    FormFieldFilePicked {
+    BinaryPickFile,
+    BinaryClear,
+    UploadPicked {
         tab_id: String,
-        field_id: String,
-        /// The path a pasted command named the file by; `None` when it was
-        /// picked in the file dialog.
-        pasted_path: Option<String>,
-        file: Result<PickedFile, String>,
+        selection: uuid::Uuid,
+        field_id: Option<String>,
+        paths: Vec<std::path::PathBuf>,
     },
     // Scripts
     PreRequestScriptEdited(iced_code_editor::Message),
@@ -370,6 +359,7 @@ pub enum RequestTab {
     Body,
     Auth,
     Scripts,
+    Network,
     Settings,
     WebSocket,
 }
@@ -378,6 +368,8 @@ pub enum RequestTab {
 
 #[derive(Debug, Clone)]
 pub enum ResponseMsg {
+    SseRaw(bool),
+    Inspect(crate::state::response_view::inspect::Action),
     TabSelected(ResponseTab),
     CopyBody,
     /// Save the raw bytes of the current binary response to a file.
@@ -726,6 +718,16 @@ pub enum WindowMsg {
 
 #[derive(Debug, Clone)]
 pub enum AppMsg {
+    SseUpdate {
+        tab_id: String,
+        generation: u64,
+        update: rustman_http::SseUpdate,
+    },
+    UploadProgress {
+        tab_id: String,
+        generation: u64,
+        progress: rustman_http::UploadProgress,
+    },
     DownloadProgress {
         tab_id: String,
         generation: u64,

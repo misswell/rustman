@@ -3,7 +3,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,10 @@ use rustman_core::domain::request::{
 use rustman_core::domain::response::{HttpResponse, Redirect};
 use rustman_core::run::{Runner, SendOptions};
 use rustman_core::url::percent_encode;
-use rustman_http::{ReqwestTransport, TlsOptions, build_client_with};
+use rustman_http::{
+    RequestUpload, ReqwestTransport, SseOptions, SseUpdate, TlsOptions, build_client_with,
+};
+use rustman_testkit::TempDir;
 use sha2::{Digest, Sha256};
 use sspi::{
     AuthIdentity, BufferType, CredentialUse, DataRepresentation, Ntlm, SecurityBuffer,
@@ -451,17 +454,24 @@ async fn digest_challenge_requires_a_401_and_supported_unambiguous_parameters() 
 
 #[tokio::test]
 async fn digest_does_not_replay_streamed_multipart() {
-    let (url, server) = serve_once(challenge("401 Unauthorized", &[DIGEST_MD5]));
-    let mut request = digest_request(url);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut request = digest_request(format!("http://{}/digest", listener.local_addr().unwrap()));
     request.method = HttpMethod::Post;
     request.body_type = BodyType::FormData;
     request.force_multipart = true;
     request.form_data_fields = vec![field("name", "streamed")];
-    let response = send_to_test_server(&request).await;
-    assert_eq!(response.status, 401);
-    let request = server.join().unwrap();
-    assert!(request.header("authorization").is_empty());
-    assert!(request.body_text().contains("streamed"));
+    let response = send(&request).await;
+    assert_eq!(
+        response.error.as_deref(),
+        Some(
+            "Digest authentication needs a replayable body. File streams and multipart cannot be retried after a challenge."
+        )
+    );
+    assert!(matches!(
+        listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
 }
 
 #[tokio::test]
@@ -999,6 +1009,154 @@ async fn multipart_carries_text_and_file_parts() {
 }
 
 #[tokio::test]
+async fn multiple_selected_files_stream_with_progress_and_original_names() {
+    let files = TempDir::new("stream-upload");
+    let first = files.path().join("first.bin");
+    let second = files.path().join("second.bin");
+    std::fs::write(&first, vec![b'1'; 96 * 1024]).unwrap();
+    std::fs::write(&second, vec![b'2'; 80 * 1024]).unwrap();
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/upload"), BodyType::FormData);
+    req.force_multipart = true;
+    req.form_data_fields = vec![
+        field("caption", "two files"),
+        FormField {
+            id: "first".into(),
+            key: "one".into(),
+            value: String::new(),
+            field_type: FormFieldType::File,
+            enabled: true,
+            file_name: Some("first.bin".into()),
+            file_data: None,
+            mime_type: Some("application/octet-stream".into()),
+        },
+        FormField {
+            id: "second".into(),
+            key: "two".into(),
+            value: String::new(),
+            field_type: FormFieldType::File,
+            enabled: true,
+            file_name: Some("second.bin".into()),
+            file_data: None,
+            mime_type: Some("application/octet-stream".into()),
+        },
+    ];
+    let progress = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&progress);
+    let upload = RequestUpload::new(move |update| observed.lock().unwrap().push(update))
+        .field("first".into(), first)
+        .field("second".into(), second);
+    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+        .with_upload(upload, tokio_util::sync::CancellationToken::new());
+    let response = HttpResponse::from(
+        Runner::new(
+            transport,
+            SendOptions {
+                timeout: Duration::from_secs(5),
+                ..SendOptions::default()
+            },
+        )
+        .execute(req.resolve(None))
+        .await,
+    );
+    assert_eq!(response.status, 200, "{:?}", response.error);
+    let wire = server.join().unwrap();
+    let body = wire.body_text();
+    assert!(body.contains("filename=\"first.bin\""), "{body}");
+    assert!(body.contains("filename=\"second.bin\""), "{body}");
+    let progress = progress.lock().unwrap();
+    let last = progress.last().unwrap();
+    assert_eq!(last.sent, last.total);
+    assert_eq!(last.total, (96 + 80) * 1024);
+    assert!(
+        progress
+            .iter()
+            .any(|step| step.sent > 0 && step.sent < step.total)
+    );
+}
+
+#[tokio::test]
+async fn raw_binary_streams_without_loading_the_file_in_memory() {
+    let files = TempDir::new("binary-upload");
+    let path = files.path().join("payload.bin");
+    std::fs::write(&path, vec![7; 128 * 1024]).unwrap();
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/binary"), BodyType::Binary);
+    req.body = "payload.bin".into();
+    let progress = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&progress);
+    let upload =
+        RequestUpload::new(move |update| observed.lock().unwrap().push(update)).binary(path);
+    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+        .with_upload(upload, tokio_util::sync::CancellationToken::new());
+    let response = HttpResponse::from(
+        Runner::new(
+            transport,
+            SendOptions {
+                timeout: Duration::from_secs(5),
+                ..SendOptions::default()
+            },
+        )
+        .execute(req.resolve(None))
+        .await,
+    );
+    assert_eq!(response.status, 200, "{:?}", response.error);
+    let wire = server.join().unwrap();
+    assert_eq!(wire.body, vec![7; 128 * 1024]);
+    let progress = progress.lock().unwrap();
+    assert_eq!(progress.last().unwrap().sent, 128 * 1024);
+}
+
+#[tokio::test]
+async fn an_active_upload_can_be_cancelled_after_bytes_start_streaming() {
+    let files = TempDir::new("cancel-upload");
+    let path = files.path().join("large.bin");
+    std::fs::write(&path, vec![9; 512 * 1024]).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut chunk = [0; 8192];
+        while stream.read(&mut chunk).unwrap_or(0) > 0 {}
+    });
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let callback_cancel = cancel.clone();
+    let upload = RequestUpload::new(move |progress| {
+        if progress.sent > 0 {
+            callback_cancel.cancel();
+        }
+    })
+    .binary(path);
+    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+        .with_upload(upload, cancel);
+    let mut req = post(url, BodyType::Binary);
+    req.body = "large.bin".into();
+    let response = HttpResponse::from(
+        Runner::new(
+            transport,
+            SendOptions {
+                timeout: Duration::from_secs(5),
+                ..SendOptions::default()
+            },
+        )
+        .execute(req.resolve(None))
+        .await,
+    );
+    assert!(
+        response
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Upload cancelled")),
+        "{:?}",
+        response.error
+    );
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn a_multipart_content_type_row_gives_way_to_the_form_s_own() {
     let (url, server) = serve_once(ok());
     let mut req = post(format!("{url}/upload"), BodyType::FormData);
@@ -1334,5 +1492,88 @@ async fn loopback_skips_the_environment_s_proxy_and_other_hosts_use_it() {
     assert_eq!(
         proxied.join().unwrap().target(),
         "http://proxied.invalid/remote"
+    );
+}
+
+#[tokio::test]
+async fn sse_events_arrive_before_the_stream_closes() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (event_tx, event_rx) = mpsc::channel();
+    let (ack_tx, ack_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let mut socket = accept_within(&listener, Duration::from_secs(5));
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 1024];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            let read = socket.read(&mut chunk).unwrap();
+            assert!(read > 0);
+            request.extend_from_slice(&chunk[..read]);
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+            )
+            .unwrap();
+        socket.flush().unwrap();
+        // This connection stays open until the first event was observed.
+        ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        socket
+            .write_all(
+                b"event: content_block_delta\ndata: {\"delta\":{\"text\":\" World\"}}\n\ndata: [DONE]\n\n",
+            )
+            .unwrap();
+    });
+
+    let options = SseOptions::new(move |update| {
+        let is_event = matches!(update, SseUpdate::Event(_));
+        let _ = event_tx.send(update);
+        if is_event {
+            let _ = ack_tx.send(());
+        }
+    });
+    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+        .with_sse(options, tokio_util::sync::CancellationToken::new());
+    let runner = Runner::new(
+        transport,
+        SendOptions {
+            timeout: Duration::from_secs(5),
+            ..SendOptions::default()
+        },
+    );
+    let mut request = post(url, BodyType::None);
+    request.method = HttpMethod::Get;
+    let response = HttpResponse::from(runner.execute(request.resolve(None)).await);
+    assert_eq!(response.status, 200, "{:?}", response.error);
+
+    assert!(matches!(
+        event_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        SseUpdate::Connected { status: 200, .. }
+    ));
+    let first = event_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let SseUpdate::Event(first) = first else {
+        panic!("expected the first event, got {first:?}");
+    };
+    assert!(first.data.contains("Hello"));
+    server.join().unwrap();
+    let rest: Vec<_> = event_rx.try_iter().collect();
+    assert!(rest.iter().any(|update| {
+        matches!(
+            update,
+            SseUpdate::Event(event)
+                if event.event.as_deref() == Some("content_block_delta")
+                    && event.data.contains("World")
+        )
+    }));
+    assert!(
+        rest.iter()
+            .any(|update| matches!(update, SseUpdate::Event(event) if event.data == "[DONE]"))
+    );
+    assert!(
+        rest.iter()
+            .any(|update| matches!(update, SseUpdate::Ended { events: 3, .. }))
     );
 }

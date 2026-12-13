@@ -5,8 +5,13 @@ use iced::{Background, Border, Element};
 
 use crate::ui::theme::{RADIUS_LG, SPACE_2XL, Tokens};
 
-pub fn card<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> container::Container<'a, M> {
-    container(content).padding(SPACE_2XL).style(move |_| style(t))
+pub fn card<'a, M: 'a>(
+    t: &'a Tokens,
+    content: impl Into<Element<'a, M>>,
+) -> container::Container<'a, M> {
+    container(content)
+        .padding(SPACE_2XL)
+        .style(move |_| style(t))
 }
 
 pub fn style(t: &Tokens) -> container::Style {

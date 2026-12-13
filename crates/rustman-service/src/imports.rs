@@ -9,6 +9,7 @@ use rustman_core::domain::model::{Auth, Request};
 use rustman_core::domain::request::{
     AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
+use rustman_core::domain::resolved::ResolvedRequest;
 use rustman_core::store::Change;
 use rustman_formats::import::{ExportOptions, FormatRegistry, ImportOutcome, PostmanReport};
 use serde::Serialize;
@@ -39,6 +40,47 @@ fn used_ids(snapshot: &WorkspaceSnapshot) -> HashSet<String> {
                 .map(|request| request.id.clone()),
         )
         .collect()
+}
+
+fn redact_resolved_request(request: &mut ResolvedRequest<'_>) {
+    match &mut request.auth {
+        Auth::None | Auth::OAuth2 { .. } => {}
+        Auth::Basic { pass, .. } | Auth::Digest { pass, .. } | Auth::Ntlm { pass, .. } => {
+            crate::redact::mask(pass);
+        }
+        Auth::OAuth1(credentials) => {
+            crate::redact::mask(&mut credentials.consumer_key);
+            crate::redact::mask(&mut credentials.consumer_secret);
+            crate::redact::mask(&mut credentials.token);
+            crate::redact::mask(&mut credentials.token_secret);
+        }
+        Auth::AwsSigV4(credentials) => {
+            for value in credentials.credentials_mut() {
+                crate::redact::mask(value);
+            }
+        }
+        Auth::Bearer { token } => crate::redact::mask(token),
+        Auth::ApiKey { value, .. } => crate::redact::mask(value),
+        Auth::Cookie { cookies } => crate::redact::mask(cookies),
+        Auth::Jwt { secret, .. } => crate::redact::mask(secret),
+    }
+    request.headers = request
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            let mut shown = value.to_owned();
+            if rustman_core::secrets::is_credential_name(name) {
+                crate::redact::mask(&mut shown);
+            }
+            (name.to_owned(), shown)
+        })
+        .collect();
+    for (name, value) in &mut request.query {
+        if rustman_core::secrets::is_credential_name(name) {
+            crate::redact::mask(value);
+        }
+    }
+    request.url = rustman_core::secrets::redact_url(&request.url);
 }
 
 fn imported_row(key: impl Into<String>, value: impl Into<String>) -> KeyValue {
@@ -191,7 +233,23 @@ impl Service {
         origin: Origin,
     ) -> Result<Value, ServiceError> {
         self.authorize(Action::Write, false)?;
-        let parsed = rustman_formats::curl::parse(command);
+        let parsed = if rustman_formats::import::httpie::is_httpie_command(command) {
+            rustman_formats::import::httpie::parse(command)
+        } else {
+            rustman_formats::curl::parse(command)
+        };
+        // Reject malformed methods before creating the destination collection.
+        let method = parsed
+            .method
+            .as_deref()
+            .map(HttpMethod::from_str)
+            .transpose()
+            .map_err(ServiceError::Invalid)?
+            .unwrap_or(if parsed.body.is_some() || !parsed.form.is_empty() {
+                HttpMethod::Post
+            } else {
+                HttpMethod::Get
+            });
         let url = parsed
             .url
             .clone()
@@ -222,15 +280,7 @@ impl Service {
             str::to_owned,
         );
         let mut request = SavedRequest::new_in(collection_id, name);
-        request.method = parsed
-            .method
-            .as_deref()
-            .and_then(|method| HttpMethod::from_str(method).ok())
-            .unwrap_or(if parsed.body.is_some() || !parsed.form.is_empty() {
-                HttpMethod::Post
-            } else {
-                HttpMethod::Get
-            });
+        request.method = method;
         request.url = url;
         if let Some((user, pass)) = parsed.digest {
             request.auth_type = AuthType::Digest;
@@ -248,33 +298,12 @@ impl Service {
             .iter()
             .map(|(key, value)| imported_row(key, value))
             .collect();
-        if !parsed.urlencoded_fields.is_empty() {
-            request.body_type = BodyType::UrlEncoded;
-            request.form_data_fields = parsed
-                .urlencoded_fields
-                .into_iter()
-                .map(|field| FormField {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    key: field.key,
-                    value: field.value,
-                    field_type: FormFieldType::Text,
-                    enabled: true,
-                    file_name: None,
-                    file_data: None,
-                    mime_type: None,
-                })
-                .collect();
-        } else if let Some(body) = parsed.body {
-            request.body = body;
-            let content_type = request
-                .headers
-                .iter()
-                .find(|header| header.enabled && header.key.eq_ignore_ascii_case("content-type"))
-                .map(|header| header.value.as_str());
-            request.body_type = BodyType::for_raw_text(content_type, &request.body);
-        } else if !parsed.form.is_empty() {
-            request.body_type = BodyType::FormData;
-        }
+        import_curl_body(
+            &mut request,
+            parsed.urlencoded_fields,
+            parsed.body,
+            !parsed.form.is_empty(),
+        );
         request.cookies = parsed
             .cookies
             .into_iter()
@@ -312,9 +341,8 @@ impl Service {
         .map(|env| crate::redact::environment_for_output(&env, include_secrets));
         let model = Request::from(saved);
         let mut resolved = model.resolve(environment.as_ref());
-        // Even a variable without a secret marker is a credential in this field.
-        if !include_secrets && let Auth::Digest { pass, .. } = &mut resolved.auth {
-            crate::redact::mask(pass);
+        if !include_secrets {
+            redact_resolved_request(&mut resolved);
         }
         rustman_formats::curl::export(&resolved).map_err(ServiceError::Invalid)
     }
@@ -365,7 +393,7 @@ impl Service {
             .await
     }
 
-    /// A deliberately small OpenAPI 3.0 view of a collection: one operation
+    /// A small OpenAPI view (3.2 for extension methods): one operation
     /// per request, parameter rows and a JSON body example.
     pub fn export_openapi(
         &self,
@@ -378,6 +406,7 @@ impl Service {
         }
         let tree = self.collection_tree(collection_id)?;
         let mut paths = serde_json::Map::new();
+        let mut version = "3.0.3";
         for request in tree.all_requests() {
             let request = if include_secrets {
                 request.clone()
@@ -385,7 +414,7 @@ impl Service {
                 crate::redact::request_for_output(request, false)
             };
             let path = url_path(&request.url);
-            let method = request.method.to_string().to_ascii_lowercase();
+            let method = request.method.as_str();
             let mut operation = serde_json::Map::new();
             operation.insert("summary".to_owned(), json!(request.name));
             operation.insert("operationId".to_owned(), json!(slug(&request.name)));
@@ -438,14 +467,60 @@ impl Service {
                 .entry(path)
                 .or_insert_with(|| Value::Object(serde_json::Map::new()));
             if let Value::Object(entry) = entry {
-                entry.insert(method, Value::Object(operation));
+                if matches!(request.method, HttpMethod::Custom(_)) && method != "TRACE" {
+                    version = "3.2.0";
+                    if method != "QUERY" {
+                        let extra = entry
+                            .entry("additionalOperations")
+                            .or_insert_with(|| json!({}));
+                        if let Value::Object(extra) = extra {
+                            extra.insert(method.to_owned(), Value::Object(operation));
+                        }
+                        continue;
+                    }
+                }
+                entry.insert(method.to_ascii_lowercase(), Value::Object(operation));
             }
         }
         Ok(json!({
-            "openapi": "3.0.3",
+            "openapi": version,
             "info": {"title": tree.collection.name, "version": "1.0.0"},
             "paths": Value::Object(paths),
         }))
+    }
+}
+
+fn import_curl_body(
+    request: &mut SavedRequest,
+    urlencoded_fields: Vec<rustman_formats::curl::CurlForm>,
+    body: Option<String>,
+    has_multipart_fields: bool,
+) {
+    if !urlencoded_fields.is_empty() {
+        request.body_type = BodyType::UrlEncoded;
+        request.form_data_fields = urlencoded_fields
+            .into_iter()
+            .map(|field| FormField {
+                id: uuid::Uuid::new_v4().to_string(),
+                key: field.key,
+                value: field.value,
+                field_type: FormFieldType::Text,
+                enabled: true,
+                file_name: None,
+                file_data: None,
+                mime_type: None,
+            })
+            .collect();
+    } else if let Some(body) = body {
+        request.body = body;
+        let content_type = request
+            .headers
+            .iter()
+            .find(|header| header.enabled && header.key.eq_ignore_ascii_case("content-type"))
+            .map(|header| header.value.as_str());
+        request.body_type = BodyType::for_raw_text(content_type, &request.body);
+    } else if has_multipart_fields {
+        request.body_type = BodyType::FormData;
     }
 }
 

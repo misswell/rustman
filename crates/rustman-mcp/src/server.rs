@@ -364,7 +364,7 @@ impl RustmanServer {
 
     #[tool(
         name = "set_environment_variable",
-        description = "Set or replace one variable in an environment."
+        description = "Set or replace one variable in an environment. Set secret=true so default reads keep the value masked."
     )]
     async fn set_environment_variable(
         &self,

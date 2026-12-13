@@ -16,6 +16,7 @@ use crate::{
 
 mod boot;
 pub(crate) mod ipc;
+mod postman;
 mod request_ops;
 mod scripting;
 mod session;
@@ -30,6 +31,8 @@ pub(crate) use boot::data_dir;
 #[derive(Debug, Default)]
 pub struct Chrome {
     pub open_menu: Option<crate::message::MenuId>,
+    /// Unconfirmed method text must never reach a saved or sent request.
+    pub custom_method: Option<String>,
     /// The tab strip's context menu, by tab id. One tab at a time.
     pub tab_menu: Option<String>,
     pub maximized: bool,
@@ -102,6 +105,7 @@ pub struct AppState {
     pub chrome: Chrome,
     pub window_prefs: WindowPrefs,
     pub sidebar: SidebarState,
+    pub(crate) postman_editor: Option<crate::state::postman::Editor>,
     pub collections: Vec<Collection>,
     /// Folder nodes under collections — `Collection → Backend → Resource`
     /// (issue #53). Flat list; tree shape comes from each group's parent.
@@ -307,6 +311,7 @@ impl AppState {
         self.collections = collections;
         self.groups = groups;
         self.requests = buckets;
+        self.refresh_postman_auth();
         self.environments = environments;
     }
 
@@ -323,6 +328,8 @@ impl AppState {
             || self.git_restore_confirm.is_some()
             || self.export_dialog_collection.is_some()
             || self.save_dialog.is_some()
+            || self.chrome.custom_method.is_some()
+            || self.postman_editor.is_some()
             || self.sidebar.folder_dialog.is_some()
             || self.sidebar.confirm_delete.is_some()
             || self.sidebar.import_clash.is_some()
@@ -422,11 +429,14 @@ impl AppState {
             RequestTab::Body => {
                 tab.body_editor.has_keyboard_focus()
                     || tab.graphql_variables_editor.has_keyboard_focus()
-                    || (matches!(tab.body_type, crate::domain::request::BodyType::FormData | crate::domain::request::BodyType::UrlEncoded)
-                        && tab
-                            .form_viewers
-                            .values()
-                            .any(|v| v.editor().has_keyboard_focus()))
+                    || (matches!(
+                        tab.body_type,
+                        crate::domain::request::BodyType::FormData
+                            | crate::domain::request::BodyType::UrlEncoded
+                    ) && tab
+                        .form_viewers
+                        .values()
+                        .any(|v| v.editor().has_keyboard_focus()))
             }
             RequestTab::Scripts => {
                 tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()

@@ -28,5 +28,6 @@ pub fn focus_next_in<Message: Send + 'static>(scope: &'static str) -> iced::Task
 
 pub fn focus_previous_in<Message: Send + 'static>(scope: &'static str) -> iced::Task<Message> {
     use iced::advanced::widget::operation::{focusable, scope as within};
-    iced::advanced::widget::operate(within(scope.into(), focusable::focus_previous::<()>())).discard()
+    iced::advanced::widget::operate(within(scope.into(), focusable::focus_previous::<()>()))
+        .discard()
 }

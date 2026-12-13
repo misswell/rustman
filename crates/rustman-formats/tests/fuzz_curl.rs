@@ -843,6 +843,7 @@ fn export_never_panics_and_its_output_parses() {
                         name: field_text(&mut rng, true),
                         value: if rng.chance(30) {
                             FieldValue::File {
+                                id: "file",
                                 file_name: rng.chance(50).then_some("a;type=x\"b.png"),
                                 data: None,
                                 mime_type: None,

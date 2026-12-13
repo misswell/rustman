@@ -1,6 +1,8 @@
 //! What the response header and the failure card show, derived once when a
 //! response arrives so the views format nothing per frame.
 
+pub(crate) mod inspect;
+
 use std::time::{Duration, Instant};
 
 use crate::domain::request::HttpMethod;
@@ -58,7 +60,11 @@ impl Redirects {
         let s = if hops.len() == 1 { "" } else { "s" };
         (!hops.is_empty()).then(|| Redirects {
             label: format!("↪ {} redirect{s}", hops.len()),
-            hops: hops.iter().map(|h| format!("{} → {}", h.status, h.to)).collect::<Vec<_>>().join("\n"),
+            hops: hops
+                .iter()
+                .map(|h| format!("{} → {}", h.status, h.to))
+                .collect::<Vec<_>>()
+                .join("\n"),
         })
     }
 }
@@ -66,7 +72,12 @@ impl Redirects {
 impl ResponseView {
     /// `elapsed` is how long the request was out, used when the transport
     /// failed before it could time the exchange.
-    pub fn of(resp: &HttpResponse, sent: Option<&Sent>, elapsed: Duration, timeout_ms: u64) -> Self {
+    pub fn of(
+        resp: &HttpResponse,
+        sent: Option<&Sent>,
+        elapsed: Duration,
+        timeout_ms: u64,
+    ) -> Self {
         match resp.error.as_deref() {
             Some(raw) => {
                 let failure = Failure::new(raw, sent, elapsed, timeout_ms);
@@ -223,11 +234,28 @@ pub fn classify(raw: &str) -> FailureKind {
         FailureKind::Script
     } else if has(&["timed out", "timeout"]) {
         FailureKind::Timeout
-    } else if has(&["dns error", "failed to lookup address", "name or service not known", "no such host", "nodename nor servname"]) {
+    } else if has(&[
+        "dns error",
+        "failed to lookup address",
+        "name or service not known",
+        "no such host",
+        "nodename nor servname",
+    ]) {
         FailureKind::Dns
-    } else if has(&["certificate", "tls", "handshake", "unknownissuer", "invalid peer"]) {
+    } else if has(&[
+        "certificate",
+        "tls",
+        "handshake",
+        "unknownissuer",
+        "invalid peer",
+    ]) {
         FailureKind::Tls
-    } else if has(&["connection refused", "os error 111", "os error 10061", "actively refused"]) {
+    } else if has(&[
+        "connection refused",
+        "os error 111",
+        "os error 10061",
+        "actively refused",
+    ]) {
         FailureKind::Refused
     } else if lower.starts_with("connection failed") {
         FailureKind::Connect
@@ -276,7 +304,9 @@ fn host_name(authority: &str) -> &str {
 
 fn port_phrase(authority: &str) -> String {
     match authority.rsplit_once(':') {
-        Some((_, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => format!("port {port}"),
+        Some((_, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            format!("port {port}")
+        }
         _ => authority.to_owned(),
     }
 }
@@ -296,13 +326,34 @@ mod tests {
     #[test]
     fn errors_classify_by_their_cause() {
         for (raw, kind) in [
-            ("Connection failed: Connection refused (os error 111)", FailureKind::Refused),
-            ("Connection failed: No connection could be made (os error 10061)", FailureKind::Refused),
-            ("Connection failed: dns error: failed to lookup address information: Name or service not known", FailureKind::Dns),
-            ("Connection failed: invalid peer certificate: UnknownIssuer", FailureKind::Tls),
-            ("Request timed out: operation timed out", FailureKind::Timeout),
-            ("Connection failed: connection reset by peer", FailureKind::Connect),
-            ("Pre-request script error: x is not defined", FailureKind::Script),
+            (
+                "Connection failed: Connection refused (os error 111)",
+                FailureKind::Refused,
+            ),
+            (
+                "Connection failed: No connection could be made (os error 10061)",
+                FailureKind::Refused,
+            ),
+            (
+                "Connection failed: dns error: failed to lookup address information: Name or service not known",
+                FailureKind::Dns,
+            ),
+            (
+                "Connection failed: invalid peer certificate: UnknownIssuer",
+                FailureKind::Tls,
+            ),
+            (
+                "Request timed out: operation timed out",
+                FailureKind::Timeout,
+            ),
+            (
+                "Connection failed: connection reset by peer",
+                FailureKind::Connect,
+            ),
+            (
+                "Pre-request script error: x is not defined",
+                FailureKind::Script,
+            ),
             ("Global pre-request script error: boom", FailureKind::Script),
             ("Request failed: builder error", FailureKind::Other),
         ] {
@@ -313,22 +364,45 @@ mod tests {
     #[test]
     fn a_refused_connection_names_the_host_and_port() {
         let s = sent("http://127.0.0.1:18999/closed-port");
-        let f = Failure::new("Connection failed: Connection refused (os error 111)", Some(&s), Duration::from_millis(3), 30_000);
+        let f = Failure::new(
+            "Connection failed: Connection refused (os error 111)",
+            Some(&s),
+            Duration::from_millis(3),
+            30_000,
+        );
         assert_eq!(f.title, "Couldn't connect to 127.0.0.1:18999");
         assert!(f.hint.contains("port 18999"));
         assert_eq!(f.detail, "Connection refused (os error 111)");
-        assert_eq!(f.request.as_deref(), Some("GET http://127.0.0.1:18999/closed-port"));
+        assert_eq!(
+            f.request.as_deref(),
+            Some("GET http://127.0.0.1:18999/closed-port")
+        );
         assert_eq!(f.elapsed, "3 ms");
     }
 
     #[test]
     fn titles_follow_the_kind() {
         let s = sent("https://api.exmaple.com/v1");
-        let dns = Failure::new("Connection failed: dns error: failed to lookup address", Some(&s), Duration::ZERO, 30_000);
+        let dns = Failure::new(
+            "Connection failed: dns error: failed to lookup address",
+            Some(&s),
+            Duration::ZERO,
+            30_000,
+        );
         assert_eq!(dns.title, "DNS lookup failed for api.exmaple.com");
-        let slow = Failure::new("Request timed out: operation timed out", Some(&s), Duration::ZERO, 30_000);
+        let slow = Failure::new(
+            "Request timed out: operation timed out",
+            Some(&s),
+            Duration::ZERO,
+            30_000,
+        );
         assert_eq!(slow.title, "Timed out after 30 s");
-        let tls = Failure::new("Connection failed: invalid peer certificate: UnknownIssuer", Some(&s), Duration::ZERO, 30_000);
+        let tls = Failure::new(
+            "Connection failed: invalid peer certificate: UnknownIssuer",
+            Some(&s),
+            Duration::ZERO,
+            30_000,
+        );
         assert_eq!(tls.title, "TLS handshake failed");
     }
 
@@ -356,24 +430,47 @@ mod tests {
         };
         let view = ResponseView::of(&resp, None, Duration::ZERO, 30_000);
         assert_eq!(view.status, "200 OK");
-        assert_eq!((view.elapsed.as_str(), view.size.as_deref()), ("2 ms", Some("1.4 KB")));
+        assert_eq!(
+            (view.elapsed.as_str(), view.size.as_deref()),
+            ("2 ms", Some("1.4 KB"))
+        );
         assert_eq!(view.redirects, None, "none followed, none shown");
         assert_eq!(duration_label(1240), "1.24 s");
     }
 
     #[test]
     fn followed_redirects_are_counted_and_listed_hop_by_hop() {
-        let hop = |status, to: &str| Redirect { status, to: to.to_owned() };
+        let hop = |status, to: &str| Redirect {
+            status,
+            to: to.to_owned(),
+        };
         let resp = HttpResponse {
             status: 200,
-            redirects: vec![hop(301, "https://a.example/"), hop(302, "https://b.example/login")],
+            redirects: vec![
+                hop(301, "https://a.example/"),
+                hop(302, "https://b.example/login"),
+            ],
             ..Default::default()
         };
-        let redirects = ResponseView::of(&resp, None, Duration::ZERO, 30_000).redirects.unwrap();
+        let redirects = ResponseView::of(&resp, None, Duration::ZERO, 30_000)
+            .redirects
+            .unwrap();
         assert_eq!(redirects.label, "↪ 2 redirects");
-        assert_eq!(redirects.hops, "301 → https://a.example/\n302 → https://b.example/login");
-        let one = HttpResponse { redirects: vec![hop(308, "https://c.example/")], ..Default::default() };
-        assert_eq!(ResponseView::of(&one, None, Duration::ZERO, 30_000).redirects.unwrap().label, "↪ 1 redirect");
+        assert_eq!(
+            redirects.hops,
+            "301 → https://a.example/\n302 → https://b.example/login"
+        );
+        let one = HttpResponse {
+            redirects: vec![hop(308, "https://c.example/")],
+            ..Default::default()
+        };
+        assert_eq!(
+            ResponseView::of(&one, None, Duration::ZERO, 30_000)
+                .redirects
+                .unwrap()
+                .label,
+            "↪ 1 redirect"
+        );
     }
 
     #[test]
@@ -386,17 +483,35 @@ mod tests {
         };
         let view = ResponseView::of(&resp, None, Duration::ZERO, 30_000);
         assert_eq!(view.size_tip.as_deref(), Some("1.4 KB · 380 B on the wire"));
-        assert_eq!(view.size.as_deref(), Some("1.4 KB"), "the header text is unchanged");
+        assert_eq!(
+            view.size.as_deref(),
+            Some("1.4 KB"),
+            "the header text is unchanged"
+        );
         resp.wire_size = Some(1434);
-        assert!(ResponseView::of(&resp, None, Duration::ZERO, 30_000).size_tip.is_none());
+        assert!(
+            ResponseView::of(&resp, None, Duration::ZERO, 30_000)
+                .size_tip
+                .is_none()
+        );
         resp.wire_size = None;
-        assert!(ResponseView::of(&resp, None, Duration::ZERO, 30_000).size_tip.is_none());
+        assert!(
+            ResponseView::of(&resp, None, Duration::ZERO, 30_000)
+                .size_tip
+                .is_none()
+        );
     }
 
     #[test]
     fn authority_strips_everything_but_host_and_port() {
-        assert_eq!(authority("http://127.0.0.1:18931/users?page=1"), "127.0.0.1:18931");
-        assert_eq!(authority("https://user:pw@api.example.com#x"), "api.example.com");
+        assert_eq!(
+            authority("http://127.0.0.1:18931/users?page=1"),
+            "127.0.0.1:18931"
+        );
+        assert_eq!(
+            authority("https://user:pw@api.example.com#x"),
+            "api.example.com"
+        );
         assert_eq!(authority("localhost:3000"), "localhost:3000");
         assert_eq!(host_name("api.example.com:443"), "api.example.com");
         assert_eq!(host_name("api.example.com"), "api.example.com");

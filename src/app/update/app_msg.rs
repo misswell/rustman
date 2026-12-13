@@ -49,9 +49,7 @@ fn prepare_viewer_body(body: String, is_xml: bool, use_tabs: bool) -> (String, &
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
         return (rustman_core::text::pretty_value(&json, use_tabs), "json");
     }
-    if is_xml
-        && let Some(formatted) = crate::services::format::pretty_xml(&body, use_tabs)
-    {
+    if is_xml && let Some(formatted) = crate::services::format::pretty_xml(&body, use_tabs) {
         return (formatted, "xml");
     }
     (body, "txt")
@@ -86,6 +84,18 @@ fn nothing_left_to_write(state: &AppState) -> bool {
 
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
+        AppMsg::UploadProgress {
+            tab_id,
+            generation,
+            progress,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Request, generation)
+                && tab.is_loading
+            {
+                tab.upload_progress = Some(progress);
+            }
+        }
         AppMsg::DownloadProgress {
             tab_id,
             generation,
@@ -118,6 +128,17 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         } => {
             return crate::app::request_ops::start_chosen_download(state, tab_id, generation, path);
         }
+        AppMsg::SseUpdate {
+            tab_id,
+            generation,
+            update,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Request, generation)
+            {
+                tab.sse.update(update);
+            }
+        }
         AppMsg::HttpResponse { generation, result } => {
             let HttpResult { tab_id, outcome } = *result;
             let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
@@ -129,9 +150,14 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             }
             tab.is_loading = false;
             tab.download_progress = None;
+            tab.upload_progress = None;
             tab.viewer_processing = true;
+            if let Some(error) = outcome.response.error.clone() {
+                tab.sse.fail(error);
+            }
             let preview = Preview::of(&outcome.response);
             tab.set_response(outcome.response, timeout_ms);
+            tab.inspector.history_id = outcome.history_id.clone();
 
             if let Some(environment) = outcome.environment {
                 match state
@@ -441,10 +467,7 @@ mod format_tests {
         run(&mut state, RequestMsg::FormatBody);
         let tab = state.tabs.active_tab();
         assert!(tab.modified);
-        assert_eq!(
-            tab.body_editor.content(),
-            "<root>\n  <a>1</a>\n</root>"
-        );
+        assert_eq!(tab.body_editor.content(), "<root>\n  <a>1</a>\n</root>");
         assert_eq!(tab.body_editor.syntax(), "xml");
     }
 

@@ -161,7 +161,11 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         "read_write".to_owned()
     };
     state.mcp_http_enabled = sess.mcp_http_enabled;
-    state.mcp_http_port = if sess.mcp_http_port == 0 { 7799 } else { sess.mcp_http_port };
+    state.mcp_http_port = if sess.mcp_http_port == 0 {
+        7799
+    } else {
+        sess.mcp_http_port
+    };
     state.mcp_http_port_text = state.mcp_http_port.to_string();
     state.mcp_allow_private = sess.mcp_allow_private;
     state.mcp_allow_public = sess.mcp_allow_public;
@@ -231,7 +235,9 @@ mod round_trip_tests {
         };
 
         send(&mut state, Message::Settings(SettingsMsg::ThemeChanged(2)));
-        let language_change = Message::Settings(SettingsMsg::LanguageChanged(crate::ui::i18n::Language::SimplifiedChinese));
+        let language_change = Message::Settings(SettingsMsg::LanguageChanged(
+            crate::ui::i18n::Language::SimplifiedChinese,
+        ));
         assert!(crate::app::update::marks_session_dirty(&language_change));
         send(&mut state, language_change);
         send(
@@ -330,7 +336,10 @@ mod round_trip_tests {
         crate::ui::theme::Palette::set_theme_idx(0);
 
         assert_eq!(restored.theme_idx, 2);
-        assert_eq!(restored.language, crate::ui::i18n::Language::SimplifiedChinese);
+        assert_eq!(
+            restored.language,
+            crate::ui::i18n::Language::SimplifiedChinese
+        );
         assert_eq!(restored.tokens().tr("Settings", "设置"), "设置");
         let fresh_layout =
             crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH;

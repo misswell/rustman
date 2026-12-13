@@ -34,15 +34,22 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             } else {
                 RenameTarget::Group { id: id.clone() }
             };
+            entries.push(metadata(t, target.clone()));
             entries.push(rename(t, target));
-            if let RowKind::Collection { refreshable: true, .. } = row.kind {
+            if let RowKind::Collection {
+                refreshable: true, ..
+            } = row.kind
+            {
                 entries.push(refresh(t, id.clone()));
             }
             if parent_is_collection {
                 entries.push(
-                    Item::new(t.tr("Export…", "导出…"), Message::Import(ImportMsg::OpenExportDialog(id.clone())))
-                        .icon(icons::export())
-                        .into(),
+                    Item::new(
+                        t.tr("Export…", "导出…"),
+                        Message::Import(ImportMsg::OpenExportDialog(id.clone())),
+                    )
+                    .icon(icons::export())
+                    .into(),
                 );
             }
             entries.push(Entry::Separator);
@@ -64,10 +71,12 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 .icon(icons::copy())
                 .into(),
             );
-            entries.push(rename(t, RenameTarget::Request {
+            let target = RenameTarget::Request {
                 id: id.clone(),
                 collection_id: collection_id.clone(),
-            }));
+            };
+            entries.push(metadata(t, target.clone()));
+            entries.push(rename(t, target));
             entries.push(Entry::Separator);
             entries.push(delete(SidebarMsg::DeleteRequest {
                 id,
@@ -82,32 +91,51 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
 pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
     let entries = vec![
-        Item::new(t.tr("New request", "新建请求"), Message::Request(RequestMsg::NewTab))
-            .icon(icons::file_plus())
-            .shortcut(shortcut("T"))
-            .into(),
-        Item::new(t.tr("New collection", "新建集合"), Message::Sidebar(SidebarMsg::NewCollection))
-            .icon(icons::folder_plus())
-            .into(),
-        Item::new(t.tr("New folder", "新建文件夹"), Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
-            .icon(icons::folder())
-            .into(),
+        Item::new(
+            t.tr("New request", "新建请求"),
+            Message::Request(RequestMsg::NewTab),
+        )
+        .icon(icons::file_plus())
+        .shortcut(shortcut("T"))
+        .into(),
+        Item::new(
+            t.tr("New collection", "新建集合"),
+            Message::Sidebar(SidebarMsg::NewCollection),
+        )
+        .icon(icons::folder_plus())
+        .into(),
+        Item::new(
+            t.tr("New folder", "新建文件夹"),
+            Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)),
+        )
+        .icon(icons::folder())
+        .into(),
         Entry::Separator,
         Item::new(
-            t.tr("Import cURL / Postman / OpenAPI…", "导入 cURL / Postman / OpenAPI…"),
+            t.tr(
+                "Import cURL / Postman / OpenAPI…",
+                "导入 cURL / Postman / OpenAPI…",
+            ),
             Message::Request(RequestMsg::OpenImportDialog),
         )
         .icon(icons::import())
         .shortcut(shortcut("I"))
         .into(),
-        Item::new(t.tr("Export…", "导出…"), Message::Import(ImportMsg::ExportAllCollections))
-            .icon(icons::export())
-            .into(),
+        Item::new(
+            t.tr("Export…", "导出…"),
+            Message::Import(ImportMsg::ExportAllCollections),
+        )
+        .icon(icons::export())
+        .into(),
     ];
     menu::panel(t, entries, NEW_MENU_WIDTH)
 }
 
-fn new_request(t: &'static Tokens, parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
+fn new_request(
+    t: &'static Tokens,
+    parent_id: String,
+    parent_is_collection: bool,
+) -> Entry<'static, Message> {
     Item::new(
         t.tr("New request", "新建请求"),
         Message::Sidebar(SidebarMsg::NewRequestIn {
@@ -119,7 +147,11 @@ fn new_request(t: &'static Tokens, parent_id: String, parent_is_collection: bool
     .into()
 }
 
-fn new_folder(t: &'static Tokens, parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
+fn new_folder(
+    t: &'static Tokens,
+    parent_id: String,
+    parent_is_collection: bool,
+) -> Entry<'static, Message> {
     Item::new(
         t.tr("New folder", "新建文件夹"),
         Message::Sidebar(SidebarMsg::NewGroupIn {
@@ -138,13 +170,29 @@ pub fn refresh_message(collection_id: String) -> Message {
 }
 
 fn refresh(t: &'static Tokens, collection_id: String) -> Entry<'static, Message> {
-    Item::new(t.tr("Refresh from source", "从来源刷新"), refresh_message(collection_id))
-        .icon(icons::refresh())
-        .into()
+    Item::new(
+        t.tr("Refresh from source", "从来源刷新"),
+        refresh_message(collection_id),
+    )
+    .icon(icons::refresh())
+    .into()
+}
+
+fn metadata(t: &'static Tokens, target: RenameTarget) -> Entry<'static, Message> {
+    use crate::state::postman::PostmanMsg;
+    Item::new(
+        t.tr("Postman metadata…", "Postman 元数据…"),
+        Message::Sidebar(SidebarMsg::Postman(PostmanMsg::Open(target))),
+    )
+    .icon(icons::edit())
+    .into()
 }
 
 fn rename(t: &'static Tokens, target: RenameTarget) -> Entry<'static, Message> {
-    Item::new(t.tr("Rename", "重命名"), Message::Sidebar(SidebarMsg::RenameStarted(target)))
-        .icon(icons::edit())
-        .into()
+    Item::new(
+        t.tr("Rename", "重命名"),
+        Message::Sidebar(SidebarMsg::RenameStarted(target)),
+    )
+    .icon(icons::edit())
+    .into()
 }

@@ -13,19 +13,29 @@ const SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16
 /// sideways, a trackpad's horizontal step passes through.
 pub fn horizontal_delta(delta: mouse::ScrollDelta) -> mouse::ScrollDelta {
     match delta {
-        mouse::ScrollDelta::Lines { x, y } if y.abs() > x.abs() => mouse::ScrollDelta::Lines { x: y, y: 0.0 },
-        mouse::ScrollDelta::Pixels { x, y } if y.abs() > x.abs() => mouse::ScrollDelta::Pixels { x: y, y: 0.0 },
+        mouse::ScrollDelta::Lines { x, y } if y.abs() > x.abs() => {
+            mouse::ScrollDelta::Lines { x: y, y: 0.0 }
+        }
+        mouse::ScrollDelta::Pixels { x, y } if y.abs() > x.abs() => {
+            mouse::ScrollDelta::Pixels { x: y, y: 0.0 }
+        }
         other => other,
     }
 }
 
 pub fn wheel_horizontal<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    Element::new(WheelHorizontal { content: content.into(), editor_scroll_id: None })
+    Element::new(WheelHorizontal {
+        content: content.into(),
+        editor_scroll_id: None,
+    })
 }
 
 /// Scrolls the viewport before a nested single-line editor can capture the wheel.
 pub fn editor_scroller<'a, M: 'a>(content: impl Into<Element<'a, M>>, id: Id) -> Element<'a, M> {
-    Element::new(WheelHorizontal { content: content.into(), editor_scroll_id: Some(id) })
+    Element::new(WheelHorizontal {
+        content: content.into(),
+        editor_scroll_id: Some(id),
+    })
 }
 
 struct WheelHorizontal<'a, M> {
@@ -44,7 +54,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(ScrollState { editor_id: self.editor_scroll_id.clone(), dragging: false })
+        tree::State::new(ScrollState {
+            editor_id: self.editor_scroll_id.clone(),
+            dragging: false,
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -64,11 +77,24 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         self.content.as_widget().size()
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -95,7 +121,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
                     &mut tree.children[0],
                     layout,
                     renderer,
-                    &mut operation::scrollable::scroll_by::<()>(id.clone(), operation::scrollable::AbsoluteOffset { x, y: 0.0 }),
+                    &mut operation::scrollable::scroll_by::<()>(
+                        id.clone(),
+                        operation::scrollable::AbsoluteOffset { x, y: 0.0 },
+                    ),
                 );
             };
             match event {
@@ -111,20 +140,29 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
                 }
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                     // The bottom of the viewport belongs to the scrollbar, not text selection.
-                    state.dragging = cursor.is_over(Rectangle { height: (bounds.height - EDGE_DISTANCE).max(0.0), ..bounds });
+                    state.dragging = cursor.is_over(Rectangle {
+                        height: (bounds.height - EDGE_DISTANCE).max(0.0),
+                        ..bounds
+                    });
                     event
                 }
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Window(window::Event::Unfocused) => {
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                | Event::Window(window::Event::Unfocused) => {
                     state.dragging = false;
                     event
                 }
-                Event::Mouse(mouse::Event::CursorMoved { .. }) | Event::Window(window::Event::RedrawRequested(_))
-                    if state.dragging && let Some(position) = cursor.position()
-                    && let Some(step) = edge_scroll_step(position, bounds) =>
+                Event::Mouse(mouse::Event::CursorMoved { .. })
+                | Event::Window(window::Event::RedrawRequested(_))
+                    if state.dragging
+                        && let Some(position) = cursor.position()
+                        && let Some(step) = edge_scroll_step(position, bounds) =>
                 {
                     scroll(step);
                     // The editor accepts a selection drag only within its visible bounds.
-                    let position = Point::new(position.x.clamp(bounds.x, bounds.x + bounds.width - 1.0), position.y);
+                    let position = Point::new(
+                        position.x.clamp(bounds.x, bounds.x + bounds.width - 1.0),
+                        position.y,
+                    );
                     cursor = mouse::Cursor::Available(position);
                     mapped = Event::Mouse(mouse::Event::CursorMoved { position });
                     shell.request_redraw_at(std::time::Instant::now() + SCROLL_INTERVAL);
@@ -132,13 +170,19 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
                 }
                 _ => event,
             }
-        } else { match event {
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(layout.bounds()) => {
-                mapped = Event::Mouse(mouse::Event::WheelScrolled { delta: horizontal_delta(*delta) });
-                &mapped
+        } else {
+            match event {
+                Event::Mouse(mouse::Event::WheelScrolled { delta })
+                    if cursor.is_over(layout.bounds()) =>
+                {
+                    mapped = Event::Mouse(mouse::Event::WheelScrolled {
+                        delta: horizontal_delta(*delta),
+                    });
+                    &mapped
+                }
+                other => other,
             }
-            other => other,
-        } };
+        };
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -159,9 +203,13 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        self.content
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -174,9 +222,15 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content
-            .as_widget()
-            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 
     fn overlay<'b>(
@@ -187,14 +241,20 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        self.content
-            .as_widget_mut()
-            .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 
 fn edge_scroll_step(position: Point, bounds: Rectangle) -> Option<f32> {
-    if bounds.width <= 2.0 * EDGE_DISTANCE || !(bounds.y..bounds.y + bounds.height - EDGE_DISTANCE).contains(&position.y) {
+    if bounds.width <= 2.0 * EDGE_DISTANCE
+        || !(bounds.y..bounds.y + bounds.height - EDGE_DISTANCE).contains(&position.y)
+    {
         return None;
     }
     if position.x < bounds.x + EDGE_DISTANCE {
@@ -213,8 +273,14 @@ mod tests {
 
     #[test]
     fn a_vertical_wheel_scrolls_sideways_and_trackpads_pass_through() {
-        assert_eq!(horizontal_delta(ScrollDelta::Lines { x: 0.0, y: -1.0 }), ScrollDelta::Lines { x: -1.0, y: 0.0 });
-        assert_eq!(horizontal_delta(ScrollDelta::Pixels { x: 0.0, y: 12.0 }), ScrollDelta::Pixels { x: 12.0, y: 0.0 });
+        assert_eq!(
+            horizontal_delta(ScrollDelta::Lines { x: 0.0, y: -1.0 }),
+            ScrollDelta::Lines { x: -1.0, y: 0.0 }
+        );
+        assert_eq!(
+            horizontal_delta(ScrollDelta::Pixels { x: 0.0, y: 12.0 }),
+            ScrollDelta::Pixels { x: 12.0, y: 0.0 }
+        );
         let sideways = ScrollDelta::Pixels { x: 30.0, y: 2.0 };
         assert_eq!(horizontal_delta(sideways), sideways);
     }

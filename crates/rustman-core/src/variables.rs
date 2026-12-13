@@ -1,9 +1,11 @@
-//! Request-scoped variable expansion. The input maps are borrowed and the
-//! returned environment owns only the resolved values.
+//! One variable context per send, shared by native scripts and request fields.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -151,15 +153,26 @@ impl Variables {
     }
 }
 
-/// A resolver with optional clock and entropy for reproducible tests.
-pub struct Resolver<'a> {
+#[derive(Clone, Default)]
+struct Expansion {
+    text: String,
+    sensitive: bool,
+    depth: usize,
+}
+
+/// A send owns all six scopes. Only references reached from an enabled
+/// request field can block transport. Script snapshots are read-only views.
+pub struct VariableContext<'a> {
     scopes: BTreeMap<Scope, Variables>,
-    cache: HashMap<(Scope, String), String>,
+    cache: HashMap<String, Expansion>,
+    secrets: BTreeSet<String>,
     now: Box<dyn Fn() -> i64 + Send + 'a>,
     random: Box<dyn FnMut() -> u64 + Send + 'a>,
 }
 
-impl<'a> Resolver<'a> {
+pub type Resolver<'a> = VariableContext<'a>;
+
+impl<'a> VariableContext<'a> {
     pub fn new(
         environment: Option<&AppEnvironment>,
         collection: Option<&crate::domain::collection::Collection>,
@@ -168,6 +181,7 @@ impl<'a> Resolver<'a> {
         let mut resolver = Self {
             scopes: BTreeMap::new(),
             cache: HashMap::new(),
+            secrets: BTreeSet::new(),
             now: Box::new(crate::time::now_millis),
             random: Box::new(random_u64),
         };
@@ -178,17 +192,7 @@ impl<'a> Resolver<'a> {
                 Variables::from_postman(collection.postman.as_deref()),
             );
         }
-        if let Some(environment) = environment {
-            let mut variables = Variables::default();
-            for (name, value) in &environment.variables {
-                variables.insert(
-                    name.clone(),
-                    value.clone(),
-                    environment.secret_keys.contains(name),
-                );
-            }
-            resolver.scopes.insert(Scope::Environment, variables);
-        }
+        resolver.set_environment(environment);
         resolver
     }
 
@@ -201,13 +205,57 @@ impl<'a> Resolver<'a> {
 
     pub fn with_overrides(mut self, scope: Scope, variables: Variables) -> Self {
         self.scopes.insert(scope, variables);
+        self.cache.clear();
         self
+    }
+
+    pub fn set_environment(&mut self, environment: Option<&AppEnvironment>) {
+        let mut variables = Variables::default();
+        if let Some(environment) = environment {
+            for (name, value) in &environment.variables {
+                variables.insert(
+                    name.clone(),
+                    value.clone(),
+                    environment.secret_keys.contains(name),
+                );
+            }
+        }
+        if self.scopes.get(&Scope::Environment) != Some(&variables) {
+            self.scopes.insert(Scope::Environment, variables);
+            self.cache.clear();
+        }
     }
 
     pub fn resolve(&mut self, text: &str) -> (String, Vec<VariableIssue>) {
         let mut issues = Vec::new();
-        let text = self.expand(text, &mut Vec::new(), &mut issues);
-        (text, issues)
+        let expanded = self.expand(text, &mut Vec::new(), &mut issues);
+        (expanded.text, issues)
+    }
+
+    /// Include both spellings because query parameters are encoded after expansion.
+    pub fn redact(&self, text: &mut String) {
+        for secret in ordered_redactions(&self.secrets) {
+            if text.contains(secret) {
+                *text = text.replace(secret, "***");
+            }
+        }
+    }
+
+    pub fn contains_secret(&self, text: &str) -> bool {
+        self.secrets.iter().any(|secret| text.contains(secret))
+    }
+
+    pub fn redaction_values(&self) -> Vec<String> {
+        ordered_redactions(&self.secrets)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn remember_secret(&mut self, value: &str) {
+        if !value.is_empty() {
+            self.secrets.extend(redaction_variants(value));
+        }
     }
 
     pub fn snapshot(&mut self) -> (AppEnvironment, Vec<VariableIssue>) {
@@ -219,19 +267,17 @@ impl<'a> Resolver<'a> {
             is_active: true,
         };
         let mut issues = Vec::new();
-        let scopes: Vec<(Scope, Variables)> = self
+        let names: BTreeSet<_> = self
             .scopes
-            .iter()
-            .map(|(scope, variables)| (*scope, variables.clone()))
+            .values()
+            .flat_map(|scope| scope.values.keys().cloned())
             .collect();
-        for (_, variables) in scopes {
-            for (name, raw, secret) in variables.iter() {
-                let mut chain = Vec::new();
-                let value = self.expand(raw, &mut chain, &mut issues);
-                environment.variables.insert(name.to_owned(), value);
-                if secret {
-                    environment.secret_keys.insert(name.to_owned());
+        for name in names {
+            if let Some(value) = self.value(&name, &mut Vec::new(), &mut issues) {
+                if value.sensitive {
+                    environment.secret_keys.insert(name.clone());
                 }
+                environment.variables.insert(name, value.text);
             }
         }
         (environment, issues)
@@ -240,76 +286,109 @@ impl<'a> Resolver<'a> {
     fn expand(
         &mut self,
         text: &str,
-        chain: &mut Vec<(Scope, String)>,
+        chain: &mut Vec<String>,
         issues: &mut Vec<VariableIssue>,
-    ) -> String {
-        let mut output = String::with_capacity(text.len());
+    ) -> Expansion {
+        let mut out = Expansion::default();
         let mut rest = text;
+        // Limit generated data, not literal request bodies.
+        let limit = if chain.is_empty() {
+            MAX_EXPANSION.saturating_add(text.len())
+        } else {
+            MAX_EXPANSION
+        };
         while let Some((span, name)) = next_placeholder(rest) {
-            output.push_str(&rest[..span.start]);
-            if output.len() > MAX_EXPANSION {
-                issues.push(VariableIssue::ExpansionTooLarge);
-                return output;
+            out.text.push_str(&rest[..span.start]);
+            if let Some(value) = self.value(name, chain, issues) {
+                out.sensitive |= value.sensitive;
+                out.depth = out.depth.max(value.depth);
+                out.text.push_str(&value.text);
+            } else {
+                out.text.push_str(&rest[span.clone()]);
             }
-            match self.value(name, chain, issues) {
-                Some(value) => output.push_str(&value),
-                None => output.push_str(&rest[span.clone()]),
+            if out.text.len() > limit || issues.len() >= 32 {
+                if out.text.len() > limit {
+                    issues.push(VariableIssue::ExpansionTooLarge);
+                }
+                return Expansion::default();
             }
             rest = &rest[span.end..];
         }
-        output.push_str(rest);
-        output
+        if out.text.len().saturating_add(rest.len()) > limit {
+            issues.push(VariableIssue::ExpansionTooLarge);
+            return Expansion::default();
+        }
+        out.text.push_str(rest);
+        out
     }
 
     fn value(
         &mut self,
         name: &str,
-        chain: &mut Vec<(Scope, String)>,
+        chain: &mut Vec<String>,
         issues: &mut Vec<VariableIssue>,
-    ) -> Option<String> {
+    ) -> Option<Expansion> {
         if let Some(dynamic) = name.strip_prefix('$') {
-            return self.dynamic(dynamic).or_else(|| {
+            let Some(text) = self.dynamic(dynamic) else {
                 issues.push(VariableIssue::Undefined {
                     name: name.to_owned(),
                 });
-                None
+                return None;
+            };
+            let sensitive = dynamic == "randomPassword";
+            if sensitive {
+                self.remember_secret(&text);
+            }
+            return Some(Expansion {
+                text,
+                sensitive,
+                depth: 0,
             });
         }
-        let Some((scope, raw, secret)) = self.scopes.iter().rev().find_map(|(scope, variables)| {
+        if chain.len() >= MAX_DEPTH
+            || self
+                .cache
+                .get(name)
+                .is_some_and(|v| v.depth + chain.len() > MAX_DEPTH)
+        {
+            issues.push(VariableIssue::TooDeep {
+                name: name.to_owned(),
+            });
+            return None;
+        }
+        if let Some(value) = self.cache.get(name) {
+            return Some(value.clone());
+        }
+        if chain.iter().any(|existing| existing == name) {
+            let mut names = chain.clone();
+            names.push(name.to_owned());
+            issues.push(VariableIssue::Cycle { chain: names });
+            return None;
+        }
+        let Some((raw, secret)) = self.scopes.values().rev().find_map(|variables| {
             variables
                 .values
                 .get(name)
-                .map(|value| (*scope, value.clone(), variables.secrets.contains(name)))
+                .map(|value| (value.clone(), variables.secrets.contains(name)))
         }) else {
             issues.push(VariableIssue::Undefined {
                 name: name.to_owned(),
             });
             return None;
         };
-        if chain.len() >= MAX_DEPTH {
-            issues.push(VariableIssue::TooDeep {
-                name: name.to_owned(),
-            });
-            return None;
-        }
-        if chain.iter().any(|(_, existing)| existing == name) {
-            let mut names = chain
-                .iter()
-                .map(|(_, name)| name.clone())
-                .collect::<Vec<_>>();
-            names.push(name.to_owned());
-            issues.push(VariableIssue::Cycle { chain: names });
-            return None;
-        }
-        let key = (scope, name.to_owned());
-        if let Some(value) = self.cache.get(&key) {
-            return Some(value.clone());
-        }
-        chain.push(key.clone());
-        let value = self.expand(&raw, chain, issues);
+        let before = issues.len();
+        chain.push(name.to_owned());
+        let mut value = self.expand(&raw, chain, issues);
         chain.pop();
-        let _sensitive = secret;
-        self.cache.insert(key, value.clone());
+        value.depth += 1;
+        value.sensitive |= secret || crate::secrets::is_credential_name(name);
+        if value.sensitive {
+            self.remember_secret(&value.text);
+        }
+        // Never let a script snapshot consume a diagnostic that must block sending.
+        if issues.len() == before {
+            self.cache.insert(name.to_owned(), value.clone());
+        }
         Some(value)
     }
 
@@ -327,6 +406,33 @@ impl<'a> Resolver<'a> {
             _ => None,
         }
     }
+}
+
+fn ordered_redactions(secrets: &BTreeSet<String>) -> Vec<&str> {
+    let mut values: Vec<_> = secrets.iter().map(String::as_str).collect();
+    values.sort_by_key(|value| Reverse(value.len()));
+    values
+}
+
+fn redaction_variants(value: &str) -> impl Iterator<Item = String> {
+    [
+        value.to_owned(),
+        crate::url::encode_query_component(value),
+        escaped_json(value),
+        STANDARD.encode(value.as_bytes()),
+        URL_SAFE.encode(value.as_bytes()),
+    ]
+    .into_iter()
+    .filter(|variant| !variant.is_empty())
+}
+
+fn escaped_json(value: &str) -> String {
+    let encoded = serde_json::to_string(value).unwrap_or_else(|_| format!("{value:?}"));
+    encoded
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(&encoded)
+        .to_owned()
 }
 
 fn random_u64() -> u64 {
@@ -475,6 +581,24 @@ mod tests {
         assert_eq!(text, "0 1970-01-01T00:00:00.000Z 42 false");
         assert_eq!(iso_timestamp(1_704_067_200_000), "2024-01-01T00:00:00.000Z");
         assert_eq!(iso_timestamp(-1), "1969-12-31T23:59:59.999Z");
+    }
+
+    #[test]
+    fn sensitive_values_are_masked_in_common_serialized_forms() {
+        let token = "p\"a\\b";
+        let mut variables = Variables::default();
+        variables.insert("token".to_owned(), token.to_owned(), true);
+        let mut resolver = Resolver::new(None, None, &variables);
+        assert_eq!(resolver.resolve("{{token}}").0, token);
+        let escaped = escaped_json(token);
+        let encoded = crate::url::encode_query_component(token);
+        let base64 = STANDARD.encode(token.as_bytes());
+        let mut text = format!("raw={token} json=\"{escaped}\" url={encoded} base64={base64}");
+        resolver.redact(&mut text);
+        for value in [token, escaped.as_str(), encoded.as_str(), base64.as_str()] {
+            assert!(!text.contains(value), "redaction missed {value:?}: {text}");
+        }
+        assert!(text.contains("***"));
     }
 
     #[test]

@@ -131,6 +131,46 @@ async fn curl_round_trips_through_a_saved_request() {
 }
 
 #[tokio::test]
+async fn default_curl_export_masks_credentials_resolved_from_unmarked_variables() {
+    let service = Service::in_memory(rustman_service::ServiceSettings::default()).unwrap();
+    let collection = service
+        .create_collection("Private auth", Origin::Mcp)
+        .await
+        .unwrap();
+    let environment = service
+        .create_environment(
+            "Private env",
+            [("login".to_owned(), "opaque-token-value".to_owned())].into(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let request = rustman_service::rpc::dispatch(
+        &service,
+        "requests.create",
+        json!({
+            "collection_id": collection.id,
+            "name": "Private request",
+            "url": "https://api.test/private",
+            "auth_type": "bearer",
+            "bearer_token": "{{login}}"
+        }),
+    )
+    .await
+    .unwrap();
+
+    let command = service
+        .export_curl(
+            request["id"].as_str().unwrap(),
+            Some(&environment.id),
+            false,
+        )
+        .unwrap();
+    assert!(!command.contains("opaque-token-value"), "{command}");
+    assert!(command.contains("***"), "{command}");
+}
+
+#[tokio::test]
 async fn curl_import_preserves_xml_and_html_body_modes() {
     let dir = TempDir::new("service-curl-structured-text");
     let service = Service::open_owned(dir.path()).await.unwrap();

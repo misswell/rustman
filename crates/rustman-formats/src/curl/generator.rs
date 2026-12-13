@@ -24,7 +24,7 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         // `--request HEAD` makes curl wait for a body that never comes.
         (HttpMethod::Head, true) => parts.push("--head".to_owned()),
         // Without `--request`, curl sends any body as a POST.
-        (method, _) => parts.push(format!("--request {method}")),
+        (method, _) => parts.push(format!("--request {}", shell_escape(method.as_str()))),
     }
     parts.push(format!("--url {}", shell_escape(&req.full_url())));
     if let Auth::Digest { user, pass } = &req.auth {
@@ -117,6 +117,13 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
     };
     Ok(match body {
         ResolvedBody::None => Vec::new(),
+        ResolvedBody::Binary(name) => {
+            let name = display_file_name(name);
+            vec![format!(
+                "--data-binary {}",
+                shell_escape(&format!("@{name}"))
+            )]
+        }
         ResolvedBody::Json(text) | ResolvedBody::Text(text) => raw(text),
         ResolvedBody::GraphQl { query, variables } => {
             if query.trim().is_empty() && variables.trim().is_empty() {
@@ -162,12 +169,23 @@ fn form_args(fields: &[ResolvedField<'_>], multipart: bool) -> Vec<String> {
                 // in, as Postman and Insomnia do.
                 (FieldValue::File { file_name, .. }, _) => (
                     "--form",
-                    format!("{}=@{}", field.name, file_name.unwrap_or("file")),
+                    format!(
+                        "{}=@{}",
+                        field.name,
+                        display_file_name(file_name.unwrap_or("file"))
+                    ),
                 ),
             };
             format!("{option} {}", shell_escape(&spec))
         })
         .collect()
+}
+
+fn display_file_name(name: &str) -> &str {
+    name.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("file")
 }
 
 fn shell_escape(s: &str) -> String {
@@ -207,6 +225,7 @@ mod tests {
         ResolvedField {
             name: name.to_owned(),
             value: FieldValue::File {
+                id: "file",
                 file_name: Some(file_name),
                 data: None,
                 mime_type: None,
@@ -225,6 +244,18 @@ mod tests {
         assert!(cmd.contains("--form-string name=rustman"), "cmd was: {cmd}");
         assert!(cmd.contains("--form avatar=@avatar.png"), "cmd was: {cmd}");
         assert!(!cmd.contains("--data-raw"));
+    }
+
+    #[test]
+    fn file_paths_are_rendered_as_names_only() {
+        for path in [
+            "/Users/alice/private/avatar.png",
+            r"C:\Users\alice\avatar.png",
+        ] {
+            let cmd = form(vec![file("avatar", path)]);
+            assert!(cmd.contains("--form avatar=@avatar.png"), "cmd was: {cmd}");
+            assert!(!cmd.contains(path), "cmd exposed the source path: {cmd}");
+        }
     }
 
     #[test]
@@ -360,6 +391,18 @@ mod tests {
             Some(("user name".into(), "p'ass:word".into()))
         );
         assert!(parsed.header.get("authorization").is_none());
+    }
+
+    #[test]
+    fn custom_method_is_one_literal_shell_argument() {
+        let mut req = resolved(Auth::None, ResolvedBody::None);
+        req.method = "X-Fetch$USER|foo'bar".parse().unwrap();
+        let cmd = export(&req).unwrap();
+        assert!(cmd.contains("--request 'X-Fetch$USER|foo'\\''bar'"));
+        assert_eq!(
+            crate::curl::parse(&cmd).method.as_deref(),
+            Some(req.method.as_str())
+        );
     }
 
     #[test]

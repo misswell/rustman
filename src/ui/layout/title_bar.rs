@@ -7,8 +7,8 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{Message, PaletteMsg, SettingsMsg, SidebarMsg, WindowMsg};
-use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::Surface;
+use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{hairline, tooltip};
 use crate::ui::icons;
@@ -34,7 +34,9 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let bar = row![
         container(brand(t)).width(Length::Fill),
         search(t),
-        container(controls(state, t)).width(Length::Fill).align_x(Alignment::End),
+        container(controls(state, t))
+            .width(Length::Fill)
+            .align_x(Alignment::End),
     ]
     .align_y(Alignment::Center)
     .height(HEIGHT);
@@ -45,7 +47,9 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 }
 
 fn brand(t: &Tokens) -> Element<'_, Message> {
-    let logo = svg(svg::Handle::from_memory(LOGO_SVG)).width(LOGO).height(LOGO);
+    let logo = svg(svg::Handle::from_memory(LOGO_SVG))
+        .width(LOGO)
+        .height(LOGO);
     #[cfg(target_os = "macos")]
     let lead: Element<'_, Message> = row![Space::new().width(TRAFFIC_LIGHTS), logo].into();
     #[cfg(not(target_os = "macos"))]
@@ -53,7 +57,10 @@ fn brand(t: &Tokens) -> Element<'_, Message> {
     row![
         lead,
         Space::new().width(SPACE_LG),
-        text(crate::brand::NAME).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
+        text(crate::brand::NAME)
+            .size(TEXT_MD)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
     ]
     .align_y(Alignment::Center)
     .into()
@@ -88,7 +95,10 @@ const PALETTE_KEYS: &str = "Cmd K";
 #[cfg(not(target_os = "macos"))]
 const PALETTE_KEYS: &str = "Ctrl K";
 
-pub fn search_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {
+pub fn search_style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     iced::widget::button::Style {
         background: Some(Background::Color(t.surface)),
@@ -107,7 +117,11 @@ pub fn search_style(t: &Tokens, status: iced::widget::button::Status) -> iced::w
 }
 
 fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let layout_icon = if state.horizontal_layout { icons::columns() } else { icons::rows() };
+    let layout_icon = if state.horizontal_layout {
+        icons::columns()
+    } else {
+        icons::rows()
+    };
     let toggles = row![
         tooltip(
             t,
@@ -129,9 +143,13 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     #[cfg(target_os = "macos")]
     return container(toggles).padding([0.0, SPACE_MD]).into();
     #[cfg(not(target_os = "macos"))]
-    row![toggles, Space::new().width(SPACE_MD), window_controls(state, t)]
-        .align_y(Alignment::Center)
-        .into()
+    row![
+        toggles,
+        Space::new().width(SPACE_MD),
+        window_controls(state, t)
+    ]
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// Minimize, maximize/restore and close, each a full-height square.
@@ -145,7 +163,11 @@ fn window_controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
             .padding(0)
             .style(move |_, status| window_control_style(t, status, danger))
     };
-    let maximize = if state.chrome.maximized { icons::restore() } else { icons::maximize() };
+    let maximize = if state.chrome.maximized {
+        icons::restore()
+    } else {
+        icons::maximize()
+    };
     row![
         control(icons::minimize(), WindowMsg::Minimize, false),
         control(maximize, WindowMsg::ToggleMaximize, false),
@@ -154,7 +176,11 @@ fn window_controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     .into()
 }
 
-fn window_control_style(t: &Tokens, status: iced::widget::button::Status, danger: bool) -> iced::widget::button::Style {
+fn window_control_style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+    danger: bool,
+) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let hovered = matches!(status, Status::Hovered | Status::Pressed);
     let (background, text_color) = match (hovered, danger) {

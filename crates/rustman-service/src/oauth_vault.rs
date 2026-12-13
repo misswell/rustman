@@ -137,3 +137,23 @@ async fn task<T: Send + 'static>(
         .await
         .map_err(|_| VaultError::Unavailable)?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an unlocked native OS credential store"]
+    async fn native_vault_round_trip() -> Result<(), VaultError> {
+        let profile = format!("rustman-test-{}", uuid::Uuid::new_v4());
+        for kind in [Credential::ClientSecret, Credential::RefreshToken] {
+            let secret = uuid::Uuid::new_v4().to_string();
+            Vault::default().set(&profile, kind, secret.clone()).await?;
+            let read = Vault::default().get(&profile, kind).await;
+            Vault::default().remove(&profile, kind).await?;
+            assert!(read?.as_deref() == Some(secret.as_str()));
+            assert!(Vault::default().get(&profile, kind).await?.is_none());
+        }
+        Ok(())
+    }
+}

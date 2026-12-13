@@ -1014,15 +1014,36 @@ fn an_empty_native_export_imports_back() {
 
 /// What a request sends, as a comparable value.
 fn sent(req: &SavedRequest) -> String {
+    use rustman_core::domain::resolved::{FieldValue, ResolvedBody};
+
     let resolved = req.resolve(None);
+    let body = match &resolved.body {
+        ResolvedBody::Form(fields) | ResolvedBody::Multipart(fields) => {
+            let fields = fields
+                .iter()
+                .map(|field| match &field.value {
+                    FieldValue::Text(text) => format!("{}={text:?}", field.name),
+                    FieldValue::File {
+                        file_name,
+                        data,
+                        mime_type,
+                        ..
+                    } => format!(
+                        "{} file({file_name:?}, {data:?}, {mime_type:?})",
+                        field.name
+                    ),
+                })
+                .collect::<Vec<_>>();
+            format!("{} {fields:?}", resolved.body.is_multipart())
+        }
+        _ => format!("{:?}", resolved.body),
+    };
     format!(
-        "{} {}\nheaders: {:?}\nauth: {:?}\nmultipart: {}\nbody: {:?}",
+        "{} {}\nheaders: {:?}\nauth: {:?}\nbody: {body}",
         resolved.method,
         resolved.full_url(),
         resolved.headers,
         resolved.auth,
-        resolved.body.is_multipart(),
-        resolved.body
     )
 }
 

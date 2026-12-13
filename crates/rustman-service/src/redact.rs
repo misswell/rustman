@@ -4,7 +4,9 @@ use rustman_core::domain::collection::SavedRequest;
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::request::BodyType;
 use rustman_core::domain::response::HttpResponse;
-use rustman_core::secrets::{is_credential_name, is_secret_value, redact_url};
+use rustman_core::secrets::{
+    is_credential_name, is_secret_value, redact_url, strip_local_file_paths,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -214,6 +216,7 @@ pub fn request_for_output(request: &SavedRequest, include_secrets: bool) -> Save
     let (script, _) = redact_script(&out.test_script);
     out.test_script = script;
     out.url = redact_url(&out.url);
+    strip_local_file_paths(&mut out);
     out
 }
 
@@ -304,7 +307,9 @@ pub fn environment_for_output(env: &AppEnvironment, include_secrets: bool) -> Ap
 mod tests {
     use std::collections::HashMap;
 
-    use rustman_core::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue};
+    use rustman_core::domain::request::{
+        ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+    };
 
     use super::*;
 
@@ -371,6 +376,29 @@ mod tests {
         assert_eq!(
             request_for_output(&request, true).bearer_token,
             "real-token"
+        );
+    }
+
+    #[test]
+    fn file_capabilities_are_shown_as_names_only_by_default() {
+        let mut request = request();
+        request.body_type = BodyType::Binary;
+        request.body = "/Users/alice/private/raw.bin".into();
+        request.form_data_fields = vec![FormField {
+            id: "f".into(),
+            key: "avatar".into(),
+            value: String::new(),
+            field_type: FormFieldType::File,
+            enabled: true,
+            file_name: Some(r"C:\Users\alice\private\avatar.png".into()),
+            file_data: None,
+            mime_type: None,
+        }];
+        let shown = request_for_output(&request, false);
+        assert_eq!(shown.body, "raw.bin");
+        assert_eq!(
+            shown.form_data_fields[0].file_name.as_deref(),
+            Some("avatar.png")
         );
     }
 

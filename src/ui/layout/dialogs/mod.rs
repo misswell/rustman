@@ -20,6 +20,7 @@ use crate::ui::theme::{
 };
 
 mod locations;
+pub(super) mod postman;
 mod source;
 
 pub(super) use locations::{folder_dialog, save_dialog};
@@ -80,7 +81,11 @@ impl<'a> Dialog<'a> {
         crate::ui::widgets::overlay::modal_layer(card, self.dismiss, move |card| {
             container(column![
                 Space::new().height(Length::FillPortion(ABOVE)),
-                row![Space::new().width(Length::Fill), card, Space::new().width(Length::Fill)],
+                row![
+                    Space::new().width(Length::Fill),
+                    card,
+                    Space::new().width(Length::Fill)
+                ],
                 Space::new().height(Length::FillPortion(BELOW)),
             ])
             .width(Length::Fill)
@@ -95,30 +100,49 @@ impl<'a> Dialog<'a> {
 }
 
 fn title<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(s).size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text).into()
+    text(s)
+        .size(TEXT_XL)
+        .line_height(line(LINE_LG))
+        .font(UI_FONT_MEDIUM)
+        .color(t.text)
+        .into()
 }
 
 fn paragraph<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(s).size(TEXT_MD).line_height(line(LINE_MD)).color(t.on_raised.text_muted).into()
+    text(s)
+        .size(TEXT_MD)
+        .line_height(line(LINE_MD))
+        .color(t.on_raised.text_muted)
+        .into()
 }
 
 fn label<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
-    container(text(s).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted))
-        .padding(Padding {
-            bottom: SPACE_XS + 2.0,
-            ..Padding::ZERO
-        })
-        .into()
+    container(
+        text(s)
+            .size(TEXT_SM)
+            .font(UI_FONT_MEDIUM)
+            .color(t.on_raised.text_muted),
+    )
+    .padding(Padding {
+        bottom: SPACE_XS + 2.0,
+        ..Padding::ZERO
+    })
+    .into()
 }
 
 /// A line of small text under a field: a hint, or what went wrong.
 fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
-    container(text(s).size(TEXT_SM).line_height(line(LINE_SM)).color(color))
-        .padding(Padding {
-            top: SPACE_XS + 2.0,
-            ..Padding::ZERO
-        })
-        .into()
+    container(
+        text(s)
+            .size(TEXT_SM)
+            .line_height(line(LINE_SM))
+            .color(color),
+    )
+    .padding(Padding {
+        top: SPACE_XS + 2.0,
+        ..Padding::ZERO
+    })
+    .into()
 }
 
 fn cancel<'a>(t: &'a Tokens, label: &'static str, message: Message) -> Element<'a, Message> {
@@ -128,7 +152,11 @@ fn cancel<'a>(t: &'a Tokens, label: &'static str, message: Message) -> Element<'
 }
 
 /// The primary action; disabled while `message` is `None`.
-fn confirm<'a>(t: &'a Tokens, label: &'static str, message: impl Into<Option<Message>>) -> Element<'a, Message> {
+fn confirm<'a>(
+    t: &'a Tokens,
+    label: &'static str,
+    message: impl Into<Option<Message>>,
+) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Primary, Size::Large)
         .on_press_maybe(message.into())
         .into()
@@ -136,25 +164,80 @@ fn confirm<'a>(t: &'a Tokens, label: &'static str, message: impl Into<Option<Mes
 
 /// The confirming action of a destructive dialog.
 fn danger<'a>(t: &'a Tokens, label: &'static str, message: Message) -> Element<'a, Message> {
-    button_on(t, Surface::Raised, label, Variant::Danger, Size::Large).on_press(message).into()
+    button_on(t, Surface::Raised, label, Variant::Danger, Size::Large)
+        .on_press(message)
+        .into()
 }
 
-fn panel<'a>(t: &'a Tokens, content: impl Into<Element<'a, Message>>) -> container::Container<'a, Message> {
-    container(content).width(Length::Fill).style(move |_| container::Style {
-        background: Some(Background::Color(t.surface)),
-        border: Border {
-            color: t.on_raised.border,
-            width: HAIRLINE,
-            radius: RADIUS_SM.into(),
-        },
-        ..Default::default()
-    })
+fn panel<'a>(
+    t: &'a Tokens,
+    content: impl Into<Element<'a, Message>>,
+) -> container::Container<'a, Message> {
+    container(content)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: t.on_raised.border,
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        })
+}
+
+pub(super) fn custom_method<'a>(t: &'a Tokens, draft: &'a str) -> Element<'a, Message> {
+    let dismiss = Message::Request(RequestMsg::CustomMethodDismissed);
+    let apply = draft
+        .parse()
+        .ok()
+        .map(|m| Message::Request(RequestMsg::MethodChanged(m)));
+    let mut field = locations::name_field(t, "PROPFIND", draft)
+        .id("custom-http-method")
+        .font(MONO)
+        .on_input(|s| Message::Request(RequestMsg::CustomMethodEdited(s)));
+    if let Some(message) = &apply {
+        field = field.on_submit(message.clone());
+    }
+    let hint = if apply.is_none() && !draft.is_empty() {
+        note(
+            t.tr(
+                "Invalid HTTP method. Use one ASCII token without spaces.",
+                "方法名无效，请使用不含空格的 ASCII 标记。",
+            ),
+            t.on_raised.status.error,
+        )
+    } else {
+        note(
+            t.tr(
+                "Custom methods are case-sensitive.",
+                "自定义方法区分大小写。",
+            ),
+            t.on_raised.text_muted,
+        )
+    };
+    Dialog {
+        width: NARROW,
+        title: title(t, t.tr("Custom HTTP method", "自定义 HTTP 方法")),
+        subtitle: None,
+        body: column![field, hint].into(),
+        footer: vec![
+            cancel(t, t.tr("Cancel", "取消"), dismiss.clone()),
+            confirm(t, t.tr("Apply", "应用"), apply),
+        ],
+        dismiss,
+    }
+    .view(t)
 }
 
 pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let id = state.export_dialog_collection.clone().unwrap_or_default();
-    let name = state.collections.iter().find(|c| c.id == id).map_or("", |c| c.name.as_str());
+    let name = state
+        .collections
+        .iter()
+        .find(|c| c.id == id)
+        .map_or("", |c| c.name.as_str());
     let body = column![
         option(
             t,
@@ -186,10 +269,18 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     ];
     Dialog {
         width: MEDIUM,
-        title: title(t, t.tr("Export “{name}”", "导出“{name}”").replace("{name}", name)),
+        title: title(
+            t,
+            t.tr("Export “{name}”", "导出“{name}”")
+                .replace("{name}", name),
+        ),
         subtitle: Some(paragraph(t, t.tr("Choose a format.", "选择格式。"))),
         body: body.into(),
-        footer: vec![cancel(t, t.tr("Cancel", "取消"), Message::Import(ImportMsg::CloseExportDialog))],
+        footer: vec![cancel(
+            t,
+            t.tr("Cancel", "取消"),
+            Message::Import(ImportMsg::CloseExportDialog),
+        )],
         dismiss: Message::Import(ImportMsg::CloseExportDialog),
     }
     .view(t)
@@ -200,15 +291,23 @@ pub(super) fn postman_import_report<'a>(
     (summary, warnings): &'a (String, Vec<String>),
 ) -> Element<'a, Message> {
     let dismiss = Message::Import(ImportMsg::ClosePostmanReport);
-    let warnings = column(warnings.iter().map(|warning| paragraph(t, warning.as_str()))).spacing(SPACE_MD);
+    let warnings = column(
+        warnings
+            .iter()
+            .map(|warning| paragraph(t, warning.as_str())),
+    )
+    .spacing(SPACE_MD);
     Dialog {
         width: WIDE,
         title: title(t, t.tr("Postman import report", "Postman 导入报告")),
         subtitle: Some(paragraph(t, summary.as_str())),
-        body: container(iced::widget::scrollable(warnings).height(Length::Shrink)).max_height(240).into(),
+        body: container(iced::widget::scrollable(warnings).height(Length::Shrink))
+            .max_height(240)
+            .into(),
         footer: vec![cancel(t, t.tr("Close", "关闭"), dismiss.clone())],
         dismiss,
-    }.view(t)
+    }
+    .view(t)
 }
 
 /// One choice in a dialog: an icon tile, a title and a line of detail.
@@ -272,11 +371,29 @@ pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         width: NARROW,
         title: title(t, t.tr("Discard unsaved changes?", "丢弃未保存的更改？")),
         subtitle: None,
-        body: paragraph(t, t.tr("This tab has edits that haven't been saved. Save them, or close it and lose them.", "此标签页有未保存的更改。可以保存后再关闭，或直接关闭并丢弃这些更改。")),
+        body: paragraph(
+            t,
+            t.tr(
+                "This tab has edits that haven't been saved. Save them, or close it and lose them.",
+                "此标签页有未保存的更改。可以保存后再关闭，或直接关闭并丢弃这些更改。",
+            ),
+        ),
         footer: vec![
-            cancel(t, t.tr("Cancel", "取消"), Message::Request(RequestMsg::CancelCloseTab)),
-            cancel(t, t.tr("Save changes", "保存更改"), Message::Request(RequestMsg::SaveAndCloseTab)),
-            danger(t, t.tr("Discard changes", "丢弃更改"), Message::Request(RequestMsg::ConfirmCloseTab)),
+            cancel(
+                t,
+                t.tr("Cancel", "取消"),
+                Message::Request(RequestMsg::CancelCloseTab),
+            ),
+            cancel(
+                t,
+                t.tr("Save changes", "保存更改"),
+                Message::Request(RequestMsg::SaveAndCloseTab),
+            ),
+            danger(
+                t,
+                t.tr("Discard changes", "丢弃更改"),
+                Message::Request(RequestMsg::ConfirmCloseTab),
+            ),
         ],
         dismiss: Message::Request(RequestMsg::CancelCloseTab),
     }
@@ -310,7 +427,14 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
     };
     let answer = |choice| Message::Import(ImportMsg::ClashResolved(choice));
     let incoming = &pending.collection.collection.name;
-    let copy = button_on(t, Surface::Raised, t.tr("Import as a copy", "作为副本导入"), Variant::Secondary, Size::Large).on_press(answer(ClashChoice::Copy));
+    let copy = button_on(
+        t,
+        Surface::Raised,
+        t.tr("Import as a copy", "作为副本导入"),
+        Variant::Secondary,
+        Size::Large,
+    )
+    .on_press(answer(ClashChoice::Copy));
     let (heading, body, mut footer): (String, String, Vec<Element<'_, Message>>) = match &pending.clash {
         Clash::Replaces { name, requests } => (
             t.tr("Replace '{name}'?", "替换“{name}”？").replace("{name}", name),
@@ -323,12 +447,26 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
             Vec::new(),
         ),
     };
-    footer.insert(0, cancel(t, t.tr("Skip", "跳过"), answer(ClashChoice::Skip)));
+    footer.insert(
+        0,
+        cancel(t, t.tr("Skip", "跳过"), answer(ClashChoice::Skip)),
+    );
     footer.push(match &pending.clash {
-        Clash::Replaces { name, .. } => button_on(t, Surface::Raised, t.tr("Replace '{name}'", "替换“{name}”").replace("{name}", name), Variant::Primary, Size::Large)
-            .on_press(answer(ClashChoice::Replace))
-            .into(),
-        Clash::SharesIds => confirm(t, t.tr("Import as a copy", "作为副本导入"), answer(ClashChoice::Copy)),
+        Clash::Replaces { name, .. } => button_on(
+            t,
+            Surface::Raised,
+            t.tr("Replace '{name}'", "替换“{name}”")
+                .replace("{name}", name),
+            Variant::Primary,
+            Size::Large,
+        )
+        .on_press(answer(ClashChoice::Replace))
+        .into(),
+        Clash::SharesIds => confirm(
+            t,
+            t.tr("Import as a copy", "作为副本导入"),
+            answer(ClashChoice::Copy),
+        ),
     });
     Dialog {
         width: WIDE,
@@ -388,28 +526,51 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         );
         body = body.push(Space::new().height(SPACE_MD));
     }
-    let shown = scroll::both(t, container(text(head).font(MONO).size(TEXT_SM).color(t.text)).padding([SPACE_MD + 2.0, SPACE_LG]))
-        .width(Length::Fill)
-        .height(COMMAND_HEIGHT);
+    let shown = scroll::both(
+        t,
+        container(text(head).font(MONO).size(TEXT_SM).color(t.text))
+            .padding([SPACE_MD + 2.0, SPACE_LG]),
+    )
+    .width(Length::Fill)
+    .height(COMMAND_HEIGHT);
     let keep = crate::ui::settings::setting_row(
         t,
         t.tr("Keep {{variables}}", "保留 {{variables}}"),
-        t.tr("Share the template without your environment's values.", "分享模板时不包含环境变量的值。"),
+        t.tr(
+            "Share the template without your environment's values.",
+            "分享模板时不包含环境变量的值。",
+        ),
         crate::ui::settings::switch(
             t,
             state.chrome.curl_keep_variables,
             Message::Request(RequestMsg::CurlKeepVariablesToggled),
         ),
     );
-    body = body.push(panel(t, shown)).push(Space::new().height(SPACE_XL)).push(keep);
-    let copy = button_with_icon(t, icons::copy(), t.tr("Copy", "复制"), Variant::Primary, Size::Large)
-        .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
+    body = body
+        .push(panel(t, shown))
+        .push(Space::new().height(SPACE_XL))
+        .push(keep);
+    let copy = button_with_icon(
+        t,
+        icons::copy(),
+        t.tr("Copy", "复制"),
+        Variant::Primary,
+        Size::Large,
+    )
+    .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
     Dialog {
         width: WIDE,
         title: title(t, t.tr("Copy as cURL", "复制为 cURL")),
         subtitle: None,
         body: body.into(),
-        footer: vec![cancel(t, t.tr("Close", "关闭"), Message::Request(RequestMsg::CloseCurlModal)), copy.into()],
+        footer: vec![
+            cancel(
+                t,
+                t.tr("Close", "关闭"),
+                Message::Request(RequestMsg::CloseCurlModal),
+            ),
+            copy.into(),
+        ],
         dismiss: Message::Request(RequestMsg::CloseCurlModal),
     }
     .view(t)
@@ -420,10 +581,14 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     let close = Message::Request(RequestMsg::CloseImportDialog);
     let mut footer = vec![cancel(t, t.tr("Cancel", "取消"), close.clone())];
     let body: Element<'_, Message> = if state.importing {
-        container(paragraph(t, t.tr("Reading the command…", "正在读取命令…"))).height(OPTION_ROW).center_y(OPTION_ROW).into()
+        container(paragraph(t, t.tr("Reading the command…", "正在读取命令…")))
+            .height(OPTION_ROW)
+            .center_y(OPTION_ROW)
+            .into()
     } else {
         let form = &state.url_import;
-        let fetch = (!form.url.trim().is_empty() && !form.fetching).then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
+        let fetch = (!form.url.trim().is_empty() && !form.fetching)
+            .then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
         footer.push(confirm(t, t.tr("Import URL", "导入 URL"), fetch));
         column![
             option(
@@ -438,7 +603,10 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 t,
                 icons::curl(),
                 t.tr("Choose a command file…", "选择命令文件…"),
-                t.tr("A file holding one cURL or HTTPie command", "包含一条 cURL 或 HTTPie 命令的文件"),
+                t.tr(
+                    "A file holding one cURL or HTTPie command",
+                    "包含一条 cURL 或 HTTPie 命令的文件"
+                ),
                 None,
                 Message::Request(RequestMsg::ImportFromFile),
             ),
@@ -446,7 +614,10 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 t,
                 icons::file_input(),
                 t.tr("Import a collection…", "导入集合…"),
-                t.tr("Postman, OpenAPI, HTTPie or a Rustman export", "Postman、OpenAPI、HTTPie 或 Rustman 导出文件"),
+                t.tr(
+                    "Postman, OpenAPI, HTTPie or a Rustman export",
+                    "Postman、OpenAPI、HTTPie 或 Rustman 导出文件"
+                ),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
             ),

@@ -622,6 +622,40 @@ fn bench_shutdown() {
 
 // ── Everyday actions ──────────────────────────────────────────────────────────
 
+/// A deliberately generous upper bound for shared CI. It catches an order-of-
+/// magnitude regression without pretending that one runner's milliseconds
+/// are comparable to the recorded local baseline.
+#[test]
+#[ignore = "bench: CPU-only performance regression gate"]
+fn regression_gate() {
+    let postman = postman_collection();
+    let start = Instant::now();
+    let _ = crate::services::import::import_collection(&postman).unwrap();
+    let parse = start.elapsed();
+    assert!(
+        parse < Duration::from_secs(5),
+        "Postman parse took {} ms",
+        ms(parse)
+    );
+
+    let body = json_array(LARGE_RESPONSE, false);
+    let start = Instant::now();
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let pretty = rustman_core::text::pretty_value(&value, false);
+    let response_view = start.elapsed();
+    assert!(!pretty.is_empty());
+    assert!(
+        response_view < Duration::from_secs(15),
+        "10 MiB JSON preparation took {} ms",
+        ms(response_view)
+    );
+    eprintln!(
+        "PERF GATE | Postman 2,000 requests {} ms | 10 MiB JSON {} ms",
+        ms(parse),
+        ms(response_view)
+    );
+}
+
 /// Update plus the frame iced draws after it, on a 50-tab, 2,000-request profile.
 #[test]
 #[ignore = "bench: everyday actions on a copy of RM_BENCH_DATA"]

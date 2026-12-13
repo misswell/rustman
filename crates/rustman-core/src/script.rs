@@ -14,6 +14,7 @@ use crate::domain::environment::AppEnvironment;
 use crate::domain::model::{BodyKind, Request};
 use crate::domain::request::KeyValue;
 use crate::domain::response::HttpResponse;
+use crate::variables::VariableContext;
 
 /// What a script can read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -136,6 +137,7 @@ impl ScriptsOutcome {
                 | BodyKind::Text
                 | BodyKind::Xml
                 | BodyKind::Html
+                | BodyKind::Binary
                 | BodyKind::Form
                 | BodyKind::UrlEncoded => BodyKind::Text,
             };
@@ -189,7 +191,7 @@ impl ScriptInput {
 }
 
 /// The URL and body text a request went out with.
-struct Sent {
+pub struct Sent {
     url: String,
     body: String,
 }
@@ -197,6 +199,10 @@ struct Sent {
 impl Sent {
     fn of(request: &Request, env: Option<&AppEnvironment>) -> Self {
         let resolved = request.resolve(env);
+        Self::from_resolved(&resolved)
+    }
+
+    pub fn from_resolved(resolved: &crate::domain::resolved::ResolvedRequest<'_>) -> Self {
         Self {
             url: resolved.full_url(),
             body: resolved.body.sent_text(),
@@ -236,7 +242,17 @@ pub fn prepare(
     request: &mut Request,
     env: Option<&mut AppEnvironment>,
 ) -> ScriptsOutcome {
-    let outcome = run_pre_request(host, global, request, env);
+    prepare_with_context(host, global, request, env, None)
+}
+
+pub fn prepare_with_context(
+    host: &impl ScriptHost,
+    global: &str,
+    request: &mut Request,
+    env: Option<&mut AppEnvironment>,
+    context: Option<&mut VariableContext<'_>>,
+) -> ScriptsOutcome {
+    let outcome = run_pre_request(host, global, request, env, context);
     if outcome.error.is_none() {
         outcome.apply_to(request);
     }
@@ -250,6 +266,7 @@ fn run_pre_request(
     global: &str,
     request: &Request,
     env: Option<&mut AppEnvironment>,
+    context: Option<&mut VariableContext<'_>>,
 ) -> ScriptsOutcome {
     let scripts = [
         (ScriptSource::GlobalPreRequest, global),
@@ -258,7 +275,7 @@ fn run_pre_request(
             request.scripts.pre_request.as_str(),
         ),
     ];
-    run_scripts(host, &scripts, env, |done, env| {
+    run_scripts(host, &scripts, env, context, |done, env| {
         if done.headers.is_empty() && done.body.is_none() {
             return ScriptInput::pre_request(request, env);
         }
@@ -277,13 +294,26 @@ pub fn run_tests(
     response: &HttpResponse,
     env: Option<&mut AppEnvironment>,
 ) -> ScriptsOutcome {
+    let sent = Sent::of(request, env.as_deref());
+    run_tests_for_sent(host, global, request, response, env, None, &sent)
+}
+
+/// Preserve the actual URL and body, including one-off dynamic values, even
+/// when a test changes the environment before the next script.
+pub fn run_tests_for_sent(
+    host: &impl ScriptHost,
+    global: &str,
+    request: &Request,
+    response: &HttpResponse,
+    env: Option<&mut AppEnvironment>,
+    context: Option<&mut VariableContext<'_>>,
+    sent: &Sent,
+) -> ScriptsOutcome {
     let scripts = [
         (ScriptSource::GlobalTest, global),
         (ScriptSource::Test, request.scripts.test.as_str()),
     ];
-    // As sent, before a test script changes a variable it was sent with.
-    let sent = Sent::of(request, env.as_deref());
-    run_scripts(host, &scripts, env, |_, env| {
+    run_scripts(host, &scripts, env, context, |_, env| {
         sent.input(request, env, response)
     })
 }
@@ -295,11 +325,19 @@ fn run_scripts(
     host: &impl ScriptHost,
     scripts: &[(ScriptSource, &str)],
     mut env: Option<&mut AppEnvironment>,
+    mut context: Option<&mut VariableContext<'_>>,
     mut input: impl FnMut(&ScriptsOutcome, Option<&AppEnvironment>) -> ScriptInput,
 ) -> ScriptsOutcome {
     let mut outcome = ScriptsOutcome::default();
     for &(script, source) in scripts.iter().filter(|(_, s)| !s.trim().is_empty()) {
-        let effects = match host.run(source, input(&outcome, env.as_deref())) {
+        let snapshot = context.as_deref_mut().map(|variables| {
+            variables.set_environment(env.as_deref());
+            variables.snapshot().0
+        });
+        let effects = match host.run(
+            source,
+            input(&outcome, snapshot.as_ref().or(env.as_deref())),
+        ) {
             Ok(effects) => effects,
             Err(e) => {
                 outcome.error = Some(format!("{} error: {e}", script.label()));
@@ -310,6 +348,12 @@ fn run_scripts(
             match effect {
                 Effect::SetEnv { name, value } => {
                     if let Some(env) = env.as_deref_mut() {
+                        if context
+                            .as_deref()
+                            .is_some_and(|ctx| ctx.contains_secret(&value))
+                        {
+                            env.secret_keys.insert(name.clone());
+                        }
                         env.variables.insert(name, value);
                         outcome.env_changed = true;
                     }
@@ -567,7 +611,7 @@ pub(crate) mod tests {
         };
         let mut env = env();
 
-        let outcome = run_pre_request(&host, "global", &request("own", ""), Some(&mut env));
+        let outcome = run_pre_request(&host, "global", &request("own", ""), Some(&mut env), None);
 
         let inputs = host.inputs.borrow();
         let (_, own) = &inputs[1];
@@ -597,7 +641,7 @@ pub(crate) mod tests {
         };
         let mut env = env();
 
-        let outcome = run_pre_request(&host, "global", &request("fail", ""), Some(&mut env));
+        let outcome = run_pre_request(&host, "global", &request("fail", ""), Some(&mut env), None);
         assert_eq!(
             outcome.error.as_deref(),
             Some("Pre-request script error: line 1: boom")
@@ -654,7 +698,7 @@ pub(crate) mod tests {
             effects: vec![("own", vec![set_env("token", "new")])],
             ..FakeHost::default()
         };
-        let outcome = run_pre_request(&host, "  \n", &request("own", ""), None);
+        let outcome = run_pre_request(&host, "  \n", &request("own", ""), None, None);
         assert_eq!(host.inputs.borrow().len(), 1);
         assert!(!outcome.env_changed);
     }

@@ -19,7 +19,11 @@ pub(super) fn add(state: &mut AppState, mut outcome: ImportOutcome) {
         let added = environments.len();
         if added != 0 {
             state.write(
-                environments.iter().cloned().map(Change::PutEnvironment).collect(),
+                environments
+                    .iter()
+                    .cloned()
+                    .map(Change::PutEnvironment)
+                    .collect(),
             );
             state.environments.extend(environments);
         }
@@ -82,7 +86,11 @@ pub(super) fn resolve(state: &mut AppState, choice: ClashChoice) {
     );
 }
 
-fn insert(state: &mut AppState, collection: ImportedCollection, outcome: &mut ImportOutcome) -> usize {
+fn insert(
+    state: &mut AppState,
+    collection: ImportedCollection,
+    outcome: &mut ImportOutcome,
+) -> usize {
     let environments = take_environments(state, outcome);
     let added = environments.len();
     insert_collection_with_environments(state, collection, environments);
@@ -116,12 +124,15 @@ fn take_environments(state: &AppState, outcome: &mut ImportOutcome) -> Vec<AppEn
 
 fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {
     let own = imported.collection.id.as_str();
-    let foreign_request = imported
-        .all_requests()
-        .iter()
-        .any(|r| state.requests.iter().any(|(collection, reqs)| collection != own && reqs.iter().any(|x| x.id == r.id)));
+    let foreign_request = imported.all_requests().iter().any(|r| {
+        state
+            .requests
+            .iter()
+            .any(|(collection, reqs)| collection != own && reqs.iter().any(|x| x.id == r.id))
+    });
     let foreign_group = imported.all_groups().iter().any(|g| {
-        state.groups.iter().any(|x| x.id == g.id) && root_collection_of(&state.groups, &g.id).as_deref() != Some(own)
+        state.groups.iter().any(|x| x.id == g.id)
+            && root_collection_of(&state.groups, &g.id).as_deref() != Some(own)
     });
     if foreign_request || foreign_group {
         return Some(Clash::SharesIds);
@@ -137,7 +148,11 @@ fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {
 /// " copy" after its name when that name is taken.
 fn as_copy(state: &AppState, mut imported: ImportedCollection) -> ImportedCollection {
     let id = fresh();
-    if state.collections.iter().any(|c| c.name == imported.collection.name) {
+    if state
+        .collections
+        .iter()
+        .any(|c| c.name == imported.collection.name)
+    {
         imported.collection.name.push_str(" copy");
     }
     let old_ids = request_ids(&imported);
@@ -158,10 +173,19 @@ fn as_copy(state: &AppState, mut imported: ImportedCollection) -> ImportedCollec
 }
 
 fn request_ids(collection: &ImportedCollection) -> Vec<String> {
-    collection.all_requests().iter().map(|r| r.id.clone()).collect()
+    collection
+        .all_requests()
+        .iter()
+        .map(|r| r.id.clone())
+        .collect()
 }
 
-fn remint(group: &mut ImportedGroup, parent_id: &str, parent_is_collection: bool, collection_id: &str) {
+fn remint(
+    group: &mut ImportedGroup,
+    parent_id: &str,
+    parent_is_collection: bool,
+    collection_id: &str,
+) {
     group.id = fresh();
     parent_id.clone_into(&mut group.parent_id);
     group.parent_is_collection = parent_is_collection;
@@ -192,15 +216,22 @@ mod tests {
     }
 
     fn import(state: &mut AppState, collections: Vec<ImportedCollection>) {
-        let _ = crate::app::update::update(state, Message::Import(ImportMsg::CollectionsImported(collections.into())));
+        let _ = crate::app::update::update(
+            state,
+            Message::Import(ImportMsg::CollectionsImported(collections.into())),
+        );
     }
 
     fn answer(state: &mut AppState, choice: ClashChoice) {
-        let _ = crate::app::update::update(state, Message::Import(ImportMsg::ClashResolved(choice)));
+        let _ =
+            crate::app::update::update(state, Message::Import(ImportMsg::ClashResolved(choice)));
     }
 
     fn ids(state: &AppState, collection: &str) -> Vec<String> {
-        let mut ids: Vec<String> = state.requests[collection].iter().map(|r| r.id.clone()).collect();
+        let mut ids: Vec<String> = state.requests[collection]
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
         ids.sort();
         ids
     }
@@ -216,8 +247,18 @@ mod tests {
         changed.groups.clear();
         import(&mut state, vec![changed]);
         let pending = state.sidebar.import_clash.as_ref().expect("asks first");
-        assert_eq!(pending.clash, Clash::Replaces { name: "Storefront API".into(), requests: original.all_requests().len() });
-        assert_eq!(state.requests[&id].len(), original.all_requests().len(), "nothing replaced yet");
+        assert_eq!(
+            pending.clash,
+            Clash::Replaces {
+                name: "Storefront API".into(),
+                requests: original.all_requests().len()
+            }
+        );
+        assert_eq!(
+            state.requests[&id].len(),
+            original.all_requests().len(),
+            "nothing replaced yet"
+        );
         answer(&mut state, ClashChoice::Replace);
         assert_eq!(state.requests[&id].len(), 1);
         assert!(state.sidebar.import_clash.is_none());
@@ -233,14 +274,22 @@ mod tests {
         import(&mut state, vec![original.clone()]);
         answer(&mut state, ClashChoice::Copy);
         assert_eq!(ids(&state, &id), before, "the collection here is untouched");
-        let copy = state.collections.iter().find(|c| c.id != id).expect("a second collection");
+        let copy = state
+            .collections
+            .iter()
+            .find(|c| c.id != id)
+            .expect("a second collection");
         assert_eq!(copy.name, "Storefront API copy");
         let copied = &state.requests[&copy.id];
         assert_eq!(copied.len(), before.len());
         assert!(copied.iter().all(|r| !before.contains(&r.id)));
         for request in copied {
             if let Some(group) = &request.group_id {
-                assert_eq!(root_collection_of(&state.groups, group).as_deref(), Some(copy.id.as_str()), "folder links follow the copy");
+                assert_eq!(
+                    root_collection_of(&state.groups, group).as_deref(),
+                    Some(copy.id.as_str()),
+                    "folder links follow the copy"
+                );
             }
         }
     }
@@ -255,9 +304,15 @@ mod tests {
         other.collection.id = "other".into();
         other.collection.name = "Other".into();
         import(&mut state, vec![other]);
-        assert_eq!(state.sidebar.import_clash.as_ref().unwrap().clash, Clash::SharesIds);
+        assert_eq!(
+            state.sidebar.import_clash.as_ref().unwrap().clash,
+            Clash::SharesIds
+        );
         answer(&mut state, ClashChoice::Replace);
-        assert!(!state.requests.contains_key("other"), "replace isn't offered, so it skips");
+        assert!(
+            !state.requests.contains_key("other"),
+            "replace isn't offered, so it skips"
+        );
         assert_eq!(ids(&state, &id).len(), original.all_requests().len());
     }
 
@@ -274,6 +329,10 @@ mod tests {
         answer(&mut state, ClashChoice::Skip);
         assert!(state.collections.iter().any(|c| c.id == fresh_id));
         let fresh_requests = state.requests[&fresh_id].len();
-        assert_eq!(state.status_message, Some(format!("Imported {fresh_requests} requests")), "the skipped one isn't counted");
+        assert_eq!(
+            state.status_message,
+            Some(format!("Imported {fresh_requests} requests")),
+            "the skipped one isn't counted"
+        );
     }
 }

@@ -1,0 +1,498 @@
+//! Incremental `text/event-stream` parsing. The parser emits complete
+//! events while bytes are still arriving; it never waits for the response
+//! to close.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rustman_core::text::head_capped;
+
+use crate::error::SendError;
+
+pub const DEFAULT_MAX_EVENTS: usize = 4_096;
+pub const DEFAULT_MAX_EVENT_BYTES: usize = 1024 * 1024;
+pub const DEFAULT_MAX_LINE_BYTES: usize = 256 * 1024;
+pub const DEFAULT_MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
+
+/// A complete SSE event. `raw` includes comments and field lines exactly as
+/// they arrived, which is what the raw view displays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SseEvent {
+    pub event: Option<String>,
+    pub data: String,
+    pub id: Option<String>,
+    pub retry: Option<u64>,
+    pub comments: Vec<String>,
+    pub raw: String,
+    pub received_at_ms: u64,
+    pub truncated: bool,
+}
+
+/// Connection and event progress delivered while the stream is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SseUpdate {
+    Connected { status: u16, content_type: String },
+    Event(SseEvent),
+    Ended { events: usize, truncated: bool },
+    Unsupported { content_type: String },
+}
+
+#[derive(Clone)]
+pub struct SseOptions {
+    pub max_events: usize,
+    pub max_event_bytes: usize,
+    pub max_line_bytes: usize,
+    pub max_stream_bytes: usize,
+    redactions: Vec<String>,
+    observe: Arc<dyn Fn(SseUpdate) + Send + Sync>,
+}
+
+impl fmt::Debug for SseOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SseOptions")
+            .field("max_events", &self.max_events)
+            .field("max_event_bytes", &self.max_event_bytes)
+            .field("max_line_bytes", &self.max_line_bytes)
+            .field("max_stream_bytes", &self.max_stream_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SseOptions {
+    pub fn new(observe: impl Fn(SseUpdate) + Send + Sync + 'static) -> Self {
+        Self {
+            max_events: DEFAULT_MAX_EVENTS,
+            max_event_bytes: DEFAULT_MAX_EVENT_BYTES,
+            max_line_bytes: DEFAULT_MAX_LINE_BYTES,
+            max_stream_bytes: DEFAULT_MAX_STREAM_BYTES,
+            redactions: Vec::new(),
+            observe: Arc::new(observe),
+        }
+    }
+
+    pub fn with_limits(mut self, max_events: usize, max_event_bytes: usize) -> Self {
+        self.max_events = max_events.clamp(1, 100_000);
+        self.max_event_bytes = max_event_bytes.clamp(1, 16 * 1024 * 1024);
+        self
+    }
+
+    pub fn with_stream_limit(mut self, max_stream_bytes: usize) -> Self {
+        self.max_stream_bytes = max_stream_bytes.clamp(1, 256 * 1024 * 1024);
+        self
+    }
+
+    pub fn with_redactions(mut self, redactions: Vec<String>) -> Self {
+        self.redactions = redactions;
+        self
+    }
+
+    fn emit(&self, mut update: SseUpdate) {
+        redact_update(&mut update, &self.redactions);
+        (self.observe)(update);
+    }
+
+    pub(crate) fn unsupported(&self, content_type: String) {
+        self.emit(SseUpdate::Unsupported { content_type });
+    }
+}
+
+pub(crate) struct SseReader {
+    options: SseOptions,
+    pending: Vec<u8>,
+    raw: String,
+    data: Vec<String>,
+    event: Option<String>,
+    id: Option<String>,
+    retry: Option<u64>,
+    comments: Vec<String>,
+    has_fields: bool,
+    truncated: bool,
+    events: usize,
+    emitted_bytes: usize,
+    overflowed: bool,
+}
+
+impl SseReader {
+    pub(crate) fn new(options: SseOptions, status: u16, content_type: String) -> Self {
+        options.emit(SseUpdate::Connected {
+            status,
+            content_type,
+        });
+        Self {
+            options,
+            pending: Vec::new(),
+            raw: String::new(),
+            data: Vec::new(),
+            event: None,
+            id: None,
+            retry: None,
+            comments: Vec::new(),
+            has_fields: false,
+            truncated: false,
+            events: 0,
+            emitted_bytes: 0,
+            overflowed: false,
+        }
+    }
+
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<(), SendError> {
+        self.pending.extend_from_slice(bytes);
+        while let Some((line_end, next_start)) = self.next_line() {
+            let line = self.pending[..line_end].to_vec();
+            self.pending.drain(..next_start);
+            let line = String::from_utf8_lossy(&line);
+            self.line(&line)?;
+        }
+        if self.pending.len() > self.options.max_line_bytes {
+            let dropped = self.pending.len() - self.options.max_line_bytes;
+            self.pending.drain(..dropped);
+            self.truncated = true;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(&mut self) -> Result<(), SendError> {
+        if !self.pending.is_empty() {
+            let ends_with_cr = self.pending.last() == Some(&b'\r');
+            if ends_with_cr {
+                self.pending.pop();
+            }
+            let line = self.pending.split_off(0);
+            let line = String::from_utf8_lossy(&line);
+            self.line(&line)?;
+            if ends_with_cr {
+                self.line("")?;
+            }
+        }
+        if self.has_fields {
+            self.dispatch();
+        }
+        self.options.emit(SseUpdate::Ended {
+            events: self.events,
+            truncated: self.truncated || self.overflowed,
+        });
+        Ok(())
+    }
+
+    /// Find a LF, or a CR that is not the last buffered byte. Waiting on a
+    /// trailing CR lets `push` combine CRLF split across network chunks.
+    fn next_line(&self) -> Option<(usize, usize)> {
+        for (index, byte) in self.pending.iter().copied().enumerate() {
+            match byte {
+                b'\n' => return Some((index, index + 1)),
+                b'\r' if index + 1 < self.pending.len() => {
+                    let next = index + 1 + usize::from(self.pending[index + 1] == b'\n');
+                    return Some((index, next));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn line(&mut self, line: &str) -> Result<(), SendError> {
+        if self.raw.len().saturating_add(line.len() + 1) > self.options.max_event_bytes {
+            self.truncated = true;
+        } else {
+            self.raw.push_str(line);
+            self.raw.push('\n');
+        }
+        if line.is_empty() {
+            if self.has_fields {
+                self.dispatch();
+            }
+            self.raw.clear();
+            return Ok(());
+        }
+        self.has_fields = true;
+        if let Some(comment) = line.strip_prefix(':') {
+            let comment = comment.strip_prefix(' ').unwrap_or(comment).to_owned();
+            if self.comments.len() < 64 {
+                self.comments.push(comment);
+            } else {
+                self.truncated = true;
+            }
+            return Ok(());
+        }
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match field {
+            "data" => {
+                if self.data.len() < 256 {
+                    self.data.push(value.to_owned());
+                } else {
+                    self.truncated = true;
+                }
+            }
+            "event" if !value.contains('\0') => self.event = Some(value.to_owned()),
+            "id" if !value.contains('\0') => self.id = Some(value.to_owned()),
+            "retry" => {
+                self.retry = value.parse().ok();
+            }
+            // Unknown fields are part of the raw event and otherwise ignored.
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn dispatch(&mut self) {
+        self.events = self.events.saturating_add(1);
+        let mut event = SseEvent {
+            event: self.event.take(),
+            data: self.data.join("\n"),
+            id: self.id.clone(),
+            retry: self.retry,
+            comments: self.comments.split_off(0),
+            raw: self.raw.clone(),
+            received_at_ms: now_ms(),
+            truncated: self.truncated,
+        };
+        if event.data.len() > self.options.max_event_bytes {
+            let end = head_capped(&event.data, self.options.max_event_bytes).len();
+            event.data.truncate(end);
+            event.truncated = true;
+        }
+        self.data.clear();
+        self.has_fields = false;
+        self.truncated = false;
+        let event_bytes = event.stored_bytes();
+        if self.events <= self.options.max_events
+            && self
+                .emitted_bytes
+                .checked_add(event_bytes)
+                .is_some_and(|bytes| bytes <= self.options.max_stream_bytes)
+        {
+            self.emitted_bytes = self.emitted_bytes.saturating_add(event_bytes);
+            self.options.emit(SseUpdate::Event(event));
+        } else {
+            self.overflowed = true;
+        }
+    }
+}
+
+impl SseEvent {
+    fn stored_bytes(&self) -> usize {
+        self.raw
+            .len()
+            .saturating_add(self.data.len())
+            .saturating_add(self.event.as_ref().map_or(0, String::len))
+            .saturating_add(self.id.as_ref().map_or(0, String::len))
+            .saturating_add(self.comments.iter().map(String::len).sum::<usize>())
+    }
+}
+
+fn redact_update(update: &mut SseUpdate, redactions: &[String]) {
+    let mut values: Vec<_> = redactions.iter().map(String::as_str).collect();
+    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    match update {
+        SseUpdate::Connected { content_type, .. } | SseUpdate::Unsupported { content_type } => {
+            redact_text(content_type, &values);
+        }
+        SseUpdate::Event(event) => {
+            if let Some(value) = &mut event.event {
+                redact_text(value, &values);
+            }
+            if let Some(value) = &mut event.id {
+                redact_text(value, &values);
+            }
+            redact_text(&mut event.data, &values);
+            redact_text(&mut event.raw, &values);
+            for comment in &mut event.comments {
+                redact_text(comment, &values);
+            }
+        }
+        SseUpdate::Ended { .. } => {}
+    }
+}
+
+fn redact_text(text: &mut String, redactions: &[&str]) {
+    for value in redactions {
+        if text.contains(value) {
+            *text = text.replace(value, "***");
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[test]
+    fn events_are_emitted_across_split_chunks() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let options = SseOptions::new(move |update| sink.lock().unwrap().push(update));
+        let mut reader = SseReader::new(options, 200, "text/event-stream".into());
+        reader.push(b"id: 7\r\nevent: mess").unwrap();
+        reader.push(b"age\r\ndata: hel").unwrap();
+        assert!(updates.lock().unwrap().len() == 1);
+        reader.push(b"lo\r\ndata: world\r\n\r\n").unwrap();
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(event) = &updates[1] else {
+            panic!("expected one event");
+        };
+        assert_eq!(event.id.as_deref(), Some("7"));
+        assert_eq!(event.event.as_deref(), Some("message"));
+        assert_eq!(event.data, "hello\nworld");
+        assert!(event.raw.contains("event: message"));
+        assert!(matches!(
+            updates.last(),
+            Some(SseUpdate::Ended { events: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn comments_retry_and_final_event_without_blank_line_are_kept() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update)),
+            200,
+            "text/event-stream".into(),
+        );
+        reader
+            .push(b": keepalive\nretry: 1500\ndata: done")
+            .unwrap();
+        reader.finish().unwrap();
+        let SseUpdate::Event(event) = &updates.lock().unwrap()[1] else {
+            panic!("expected one event");
+        };
+        assert_eq!(event.comments, ["keepalive"]);
+        assert_eq!(event.retry, Some(1500));
+        assert_eq!(event.data, "done");
+    }
+
+    #[test]
+    fn event_cache_and_large_fields_are_bounded() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update)).with_limits(1, 16),
+            200,
+            "text/event-stream".into(),
+        );
+        reader.push(b"data: 012345678901234567890\n\n").unwrap();
+        reader.push(b"data: second\n\n").unwrap();
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(event) = &updates[1] else {
+            panic!("expected first event");
+        };
+        assert_eq!(event.data.len(), 16);
+        assert!(event.truncated);
+        assert!(matches!(
+            updates.last(),
+            Some(SseUpdate::Ended {
+                events: 2,
+                truncated: true
+            })
+        ));
+    }
+
+    #[test]
+    fn event_data_truncation_stays_on_a_utf8_boundary() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update)).with_limits(1, 3),
+            200,
+            "text/event-stream".into(),
+        );
+        reader.push("data: éé\n\n".as_bytes()).unwrap();
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(event) = &updates[1] else {
+            panic!("expected one event");
+        };
+        assert_eq!(event.data, "é");
+        assert!(event.truncated);
+    }
+
+    #[test]
+    fn bare_carriage_returns_end_lines_and_events() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update)),
+            200,
+            "text/event-stream".into(),
+        );
+        reader.push(b"data: one\r\rdata: two\r\r").unwrap();
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(first) = &updates[1] else {
+            panic!("expected the first event");
+        };
+        let SseUpdate::Event(second) = &updates[2] else {
+            panic!("expected the second event");
+        };
+        assert_eq!(first.data, "one");
+        assert_eq!(second.data, "two");
+    }
+
+    #[test]
+    fn live_updates_use_the_same_secret_replacements_as_responses() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update))
+                .with_redactions(vec!["opaque-secret".into()]),
+            200,
+            "text/event-stream".into(),
+        );
+        reader
+            .push(b"event: opaque-secret\ndata: opaque-secret\n\n")
+            .unwrap();
+        reader.finish().unwrap();
+        let SseUpdate::Event(event) = &updates.lock().unwrap()[1] else {
+            panic!("expected one event");
+        };
+        assert_eq!(event.event.as_deref(), Some("***"));
+        assert_eq!(event.data, "***");
+        assert!(!event.raw.contains("opaque-secret"));
+    }
+
+    #[test]
+    fn total_delivered_stream_bytes_are_bounded() {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut reader = SseReader::new(
+            SseOptions::new(move |update| sink.lock().unwrap().push(update))
+                .with_limits(100, 64)
+                .with_stream_limit(32),
+            200,
+            "text/event-stream".into(),
+        );
+        for _ in 0..4 {
+            reader.push(b"data: 0123456789\n\n").unwrap();
+        }
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        assert!(matches!(
+            updates.last(),
+            Some(SseUpdate::Ended {
+                events: 4,
+                truncated: true
+            })
+        ));
+        assert!(
+            updates
+                .iter()
+                .filter(|update| matches!(update, SseUpdate::Event(_)))
+                .count()
+                < 4
+        );
+    }
+}

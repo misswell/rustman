@@ -54,10 +54,18 @@ impl Surface {
 
 /// Drawn as a filled box rather than a rule: rule snapping lands 1 px low.
 pub fn hairline<'a, M: 'a>(t: &'a crate::ui::theme::Tokens) -> iced::Element<'a, M> {
-    line(t.border, iced::Length::Fill, iced::Length::Fixed(crate::ui::theme::HAIRLINE))
+    line(
+        t.border,
+        iced::Length::Fill,
+        iced::Length::Fixed(crate::ui::theme::HAIRLINE),
+    )
 }
 
-fn line<'a, M: 'a>(color: iced::Color, width: iced::Length, height: iced::Length) -> iced::Element<'a, M> {
+fn line<'a, M: 'a>(
+    color: iced::Color,
+    width: iced::Length,
+    height: iced::Length,
+) -> iced::Element<'a, M> {
     iced::widget::container(iced::widget::Space::new().width(width).height(height))
         .style(move |_| iced::widget::container::Style {
             background: Some(color.into()),
@@ -68,15 +76,23 @@ fn line<'a, M: 'a>(color: iced::Color, width: iced::Length, height: iced::Length
 
 /// A 1 px vertical hairline filling the available height.
 pub fn vhairline<'a, M: 'a>(t: &'a crate::ui::theme::Tokens) -> iced::Element<'a, M> {
-    line(t.border, iced::Length::Fixed(crate::ui::theme::HAIRLINE), iced::Length::Fill)
+    line(
+        t.border,
+        iced::Length::Fixed(crate::ui::theme::HAIRLINE),
+        iced::Length::Fill,
+    )
 }
 
 /// A 1 px vertical separator, `height` tall.
 pub fn vsep<'a, M: 'a>(t: &'a crate::ui::theme::Tokens, height: f32) -> iced::Element<'a, M> {
-    iced::widget::container(iced::widget::Space::new().width(crate::ui::theme::HAIRLINE).height(height))
-        .style(move |_| iced::widget::container::Style {
-            background: Some(t.border.into()),
-            ..Default::default()
-        })
-        .into()
+    iced::widget::container(
+        iced::widget::Space::new()
+            .width(crate::ui::theme::HAIRLINE)
+            .height(height),
+    )
+    .style(move |_| iced::widget::container::Style {
+        background: Some(t.border.into()),
+        ..Default::default()
+    })
+    .into()
 }

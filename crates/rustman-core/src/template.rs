@@ -77,7 +77,11 @@ pub(crate) fn next_placeholder(text: &str) -> Option<(Range<usize>, &str)> {
 /// Expansion has to come first because a variable may carry the scheme
 /// itself (`{{base}}/x` with `base = https://api.example.com`).
 pub fn resolve_url(raw_url: &str, env: Option<&AppEnvironment>) -> String {
-    let url = substitute(raw_url, env);
+    with_default_scheme(&substitute(raw_url, env))
+}
+
+/// Apply the scheme after expansion, without reinterpreting generated braces.
+pub fn with_default_scheme(url: &str) -> String {
     let url = url.trim();
     if url.is_empty() {
         return String::new();

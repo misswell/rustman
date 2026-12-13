@@ -16,6 +16,9 @@ use error::UpdateError;
 
 pub use restart::restart;
 
+/// The only GitHub repository this build checks and installs from.
+pub const UPDATE_REPO: &str = "misswell/rustman";
+
 /// How far a release download has got: bytes received, and the size the
 /// server announced when it announced one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -39,8 +42,7 @@ pub struct UpdateInfo {
 struct Asset {
     name: String,
     url: String,
-    /// The release's `SHA256SUMS`, when it has one.
-    checksums: Option<String>,
+    checksums: String,
 }
 
 /// The latest release, when it is newer than `current` (the running build's

@@ -64,12 +64,24 @@ impl HistoryCache {
     pub fn sync(&mut self, state: &AppState) -> &[Line] {
         let today = Local::now().date_naive();
         let width = state.sidebar_width;
-        if !self.key.as_ref().is_some_and(|k| k.matches(&state.history, today, width)) {
+        if !self
+            .key
+            .as_ref()
+            .is_some_and(|k| k.matches(&state.history, today, width))
+        {
             self.lines = lines(&state.history, today, width);
             self.key = Some(Key {
                 len: state.history.len(),
-                newest: state.history.first().map(|e| e.id.clone()).unwrap_or_default(),
-                oldest: state.history.last().map(|e| e.id.clone()).unwrap_or_default(),
+                newest: state
+                    .history
+                    .first()
+                    .map(|e| e.id.clone())
+                    .unwrap_or_default(),
+                oldest: state
+                    .history
+                    .last()
+                    .map(|e| e.id.clone())
+                    .unwrap_or_default(),
                 today,
                 width_bits: width.to_bits(),
             });
@@ -90,8 +102,13 @@ fn lines(history: &[HistorySummary], today: NaiveDate, width: f32) -> Vec<Line> 
 
 fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
     let code = u16::try_from(entry.status).unwrap_or(0);
-    let status = if code == 0 { "Error".to_owned() } else { code.to_string() };
-    let (host, path) = split_url(&entry.url);
+    let status = if code == 0 {
+        "Error".to_owned()
+    } else {
+        code.to_string()
+    };
+    let shown_url = rustman_core::secrets::redact_url(&entry.url);
+    let (host, path) = split_url(&shown_url);
     let status_width = Measured::new(status.as_str(), TEXT_SM, Face::Medium).width();
     let budget = width - 3.0 * SPACE_MD - *METHOD_COLUMN - status_width;
     let (host, path) = fit_url(host, path, budget);
@@ -103,7 +120,12 @@ fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
         method: entry.method.clone(),
         host,
         path,
-        summary: format!("{} {}\n{status} · {} · {time}", entry.method, entry.url, duration(entry.duration_ms)),
+        summary: format!(
+            "{} {}\n{status} · {} · {time}",
+            entry.method,
+            shown_url,
+            duration(entry.duration_ms)
+        ),
         status,
         code,
     }
@@ -163,7 +185,8 @@ pub fn duration(ms: i64) -> String {
 }
 
 pub fn local_day(timestamp_ms: i64) -> Option<NaiveDate> {
-    chrono::DateTime::from_timestamp_millis(timestamp_ms).map(|t| t.with_timezone(&Local).date_naive())
+    chrono::DateTime::from_timestamp_millis(timestamp_ms)
+        .map(|t| t.with_timezone(&Local).date_naive())
 }
 
 /// One entry, or the header that starts a day.
@@ -201,8 +224,14 @@ mod tests {
 
     #[test]
     fn urls_split_into_host_and_path() {
-        assert_eq!(split_url("http://127.0.0.1:18931/auth/me"), ("127.0.0.1:18931", "/auth/me"));
-        assert_eq!(split_url("https://api.acme.com/users?page=1"), ("api.acme.com", "/users?page=1"));
+        assert_eq!(
+            split_url("http://127.0.0.1:18931/auth/me"),
+            ("127.0.0.1:18931", "/auth/me")
+        );
+        assert_eq!(
+            split_url("https://api.acme.com/users?page=1"),
+            ("api.acme.com", "/users?page=1")
+        );
         assert_eq!(split_url("https://api.acme.com"), ("api.acme.com", "/"));
         assert_eq!(split_url("api.acme.com?x=1"), ("api.acme.com", "?x=1"));
         assert_eq!(split_url("{{base_url}}/users"), ("{{base_url}}", "/users"));
@@ -222,12 +251,23 @@ mod tests {
     #[test]
     fn the_path_leads_and_the_host_takes_what_room_is_left() {
         let char_px = Measured::new("x", TEXT_SM, Face::Mono).width();
-        let both = fit_url("api.acme.com", "/users", 6.0 * char_px + SPACE_MD + 12.0 * char_px + 1.0);
+        let both = fit_url(
+            "api.acme.com",
+            "/users",
+            6.0 * char_px + SPACE_MD + 12.0 * char_px + 1.0,
+        );
         assert_eq!(both, (Some("api.acme.com".into()), "/users".into()));
-        let (host, path) = fit_url("api.acme.com", "/users", 6.0 * char_px + SPACE_MD + 7.0 * char_px);
+        let (host, path) = fit_url(
+            "api.acme.com",
+            "/users",
+            6.0 * char_px + SPACE_MD + 7.0 * char_px,
+        );
         assert_eq!(path, "/users");
         assert!(host.is_some_and(|h| h.starts_with("api.") && h.ends_with('…')));
-        assert_eq!(fit_url("api.acme.com", "/users", 6.0 * char_px + 1.0), (None, "/users".into()));
+        assert_eq!(
+            fit_url("api.acme.com", "/users", 6.0 * char_px + 1.0),
+            (None, "/users".into())
+        );
         let (host, cut) = fit_url("api.acme.com", "/users/42/orders", 8.0 * char_px);
         assert!(host.is_none() && cut.starts_with("/users") && cut.ends_with('…'));
     }
@@ -239,6 +279,21 @@ mod tests {
         assert_eq!(duration(1240), "1.24 s");
         assert_eq!(duration(125_000), "2m 05s");
         assert_eq!(duration(-5), "0 ms");
+    }
+
+    #[test]
+    fn history_rows_hide_url_credentials_even_in_old_entries() {
+        let entry = HistorySummary {
+            id: "h".into(),
+            timestamp: 0,
+            method: "GET".into(),
+            url: "https://user:hunter2@example.test/x?api_key=opaque".into(),
+            status: 200,
+            duration_ms: 1,
+        };
+        let line = entry_line(&entry, 1_000.0);
+        assert!(!line.summary.contains("hunter2"));
+        assert!(!line.summary.contains("opaque"));
     }
 
     #[test]
@@ -256,7 +311,12 @@ mod tests {
             status: 200,
             duration_ms: 1,
         };
-        let entries = [entry(at(12, 15)), entry(at(12, 9)), entry(i64::MAX), entry(at(10, 9))];
+        let entries = [
+            entry(at(12, 15)),
+            entry(at(12, 9)),
+            entry(i64::MAX),
+            entry(at(10, 9)),
+        ];
         assert_eq!(
             sections(&entries, date(2026, 11, 12)),
             vec![

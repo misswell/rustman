@@ -6,7 +6,10 @@ use iced::{
 use crate::{
     message::Message,
     state::tabs::RequestTabState,
-    ui::{theme::{Palette, Tokens}, widgets::kv_table},
+    ui::{
+        theme::{Palette, Tokens},
+        widgets::kv_table,
+    },
 };
 
 /// Tallest the console grows in this tab.
@@ -55,14 +58,17 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
 
     col = col.push(
         container(
-            text(format!("{passed_count} / {total}{}", t.tr(" passed", " 通过")))
-                .size(11)
-                .color(if passed_count == total {
-                    Palette::success()
-                } else {
-                    Palette::error()
-                })
-                .font(crate::ui::theme::UI_FONT_MEDIUM),
+            text(format!(
+                "{passed_count} / {total}{}",
+                t.tr(" passed", " 通过")
+            ))
+            .size(11)
+            .color(if passed_count == total {
+                Palette::success()
+            } else {
+                Palette::error()
+            })
+            .font(crate::ui::theme::UI_FONT_MEDIUM),
         )
         .padding([8, 12]),
     );

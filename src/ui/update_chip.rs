@@ -14,6 +14,15 @@ use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XS, TEXT_CAPTION, 
 /// Chip height: a step below the compact control height.
 const HEIGHT: f32 = CONTROL_SM - SPACE_XS;
 
+/// Keep both install entry points tied to the updater's actual repository.
+pub(crate) fn source_hint(t: &Tokens) -> String {
+    format!(
+        "GitHub · {} · {}",
+        crate::services::update::UPDATE_REPO,
+        t.tr("SHA-256 checked before install", "安装前校验 SHA-256"),
+    )
+}
+
 /// What the chip says and does in each update state.
 #[derive(Debug, Clone)]
 pub struct Chip<'a> {
@@ -26,12 +35,20 @@ pub struct Chip<'a> {
 
 /// `None` while there is nothing worth showing.
 pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
-    let chip = |label, detail, hint, action, failed| Some(Chip { label, detail, hint, action, failed });
+    let chip = |label, detail, hint, action, failed| {
+        Some(Chip {
+            label,
+            detail,
+            hint,
+            action,
+            failed,
+        })
+    };
     match update {
         UpdateState::Available(info) => chip(
             "Update available",
             Some(info.version.as_str()),
-            Some("Download and install it"),
+            None,
             Some(UpdateMsg::Install),
             false,
         ),
@@ -43,7 +60,13 @@ pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
             Some(UpdateMsg::Restart),
             false,
         ),
-        UpdateState::Failed(err) => chip("Update failed", None, Some(err.as_str()), Some(UpdateMsg::Dismiss), true),
+        UpdateState::Failed(err) => chip(
+            "Update failed",
+            None,
+            Some(err.as_str()),
+            Some(UpdateMsg::Dismiss),
+            true,
+        ),
         UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate => None,
     }
 }
@@ -54,7 +77,11 @@ pub fn chip<'a>(
     t: &'a Tokens,
 ) -> Option<Element<'a, Message>> {
     let c = describe(update)?;
-    let accent = if c.failed { t.status.error } else { t.accent_text };
+    let accent = if c.failed {
+        t.status.error
+    } else {
+        t.accent_text
+    };
     let mut content = row![
         icons::update().size(TEXT_SM).color(accent),
         text(c.label).size(TEXT_CAPTION).color(t.text),
@@ -75,7 +102,11 @@ pub fn chip<'a>(
                 .color(t.text_muted),
         );
     }
-    let tint = if c.failed { t.error_soft } else { t.accent_soft };
+    let tint = if c.failed {
+        t.error_soft
+    } else {
+        t.accent_soft
+    };
     let pill = button(content)
         .height(HEIGHT)
         .padding(Padding::from([0.0, SPACE_MD]))
@@ -90,9 +121,19 @@ pub fn chip<'a>(
             },
             ..Default::default()
         });
-    Some(match c.hint {
-        Some(hint) => tooltip(t, pill, hint, None),
-        None => pill.into(),
+    Some(match (update, c.hint) {
+        (UpdateState::Available(_), _) => tooltip(
+            t,
+            pill,
+            format!(
+                "{}\n{}",
+                t.tr("Download and install", "下载并安装"),
+                source_hint(t)
+            ),
+            None,
+        ),
+        (_, Some(hint)) => tooltip(t, pill, hint, None),
+        (_, None) => pill.into(),
     })
 }
 
@@ -102,7 +143,11 @@ mod tests {
 
     #[test]
     fn quiet_states_show_no_chip() {
-        for state in [UpdateState::Idle, UpdateState::Checking, UpdateState::UpToDate] {
+        for state in [
+            UpdateState::Idle,
+            UpdateState::Checking,
+            UpdateState::UpToDate,
+        ] {
             assert!(describe(&state).is_none(), "{state:?}");
         }
     }

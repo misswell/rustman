@@ -4,14 +4,16 @@
 
 use std::hash::{Hash, Hasher};
 
-use iced::widget::{Space, button, column, container, hover, mouse_area, row, scrollable, stack, text};
+use iced::widget::{
+    Space, button, column, container, hover, mouse_area, row, scrollable, stack, text,
+};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, gradient};
 
 use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, PaletteMsg, RequestMsg};
 use crate::state::tabs::{RequestTabState, StripLabel, TabManager};
-use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::Surface;
+use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
@@ -54,7 +56,11 @@ pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
     for scheme in ["https://", "http://", "wss://", "ws://"] {
         // `get` rather than slicing: the URL is user text, and a byte index
         // can land inside a multi-byte character.
-        if url.len() > scheme.len() && url.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)) {
+        if url.len() > scheme.len()
+            && url
+                .get(..scheme.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+        {
             return &url[scheme.len()..];
         }
     }
@@ -76,8 +82,12 @@ fn method_text(tab: &RequestTabState) -> String {
 
 /// The method as written, for the colour that belongs to it: `DEL` still
 /// means `DELETE`.
-fn method_name(tab: &RequestTabState) -> &'static str {
-    if tab.is_websocket() { "WS" } else { tab.method.as_str() }
+fn method_name(tab: &RequestTabState) -> &str {
+    if tab.is_websocket() {
+        "WS"
+    } else {
+        tab.method.as_str()
+    }
 }
 
 /// A dot instead of the close button: edits not yet saved, or a request
@@ -88,7 +98,8 @@ pub(crate) fn has_unsaved_changes(tab: &RequestTabState) -> bool {
 
 /// The tab width for a title `title_width` wide, and the title's budget.
 fn tab_geometry(method_width: f32, title_width: f32) -> (f32, f32) {
-    let chrome = PAD_LEFT + method_width + SPACE_MD + SPACE_MD + END_SLOT + PAD_RIGHT + 2.0 * HAIRLINE;
+    let chrome =
+        PAD_LEFT + method_width + SPACE_MD + SPACE_MD + END_SLOT + PAD_RIGHT + 2.0 * HAIRLINE;
     let width = (chrome + title_width).clamp(TAB_MIN, TAB_MAX);
     (width, width - chrome)
 }
@@ -119,10 +130,19 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
     }
 }
 
-pub(super) fn multi_tab_bar<'a>(state: &'a AppState, show_search: bool, t: &'a Tokens) -> Element<'a, Message> {
+pub(super) fn multi_tab_bar<'a>(
+    state: &'a AppState,
+    show_search: bool,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let window_width = state.chrome.window.map_or(f32::MAX, |w| w.width);
-    let base = column![Space::new().height(TAB_STRIP_HEIGHT - HAIRLINE), hairline(t)];
-    let mut strip = row![strip_tabs(state, t)].align_y(Alignment::Center).height(TAB_STRIP_HEIGHT);
+    let base = column![
+        Space::new().height(TAB_STRIP_HEIGHT - HAIRLINE),
+        hairline(t)
+    ];
+    let mut strip = row![strip_tabs(state, t)]
+        .align_y(Alignment::Center)
+        .height(TAB_STRIP_HEIGHT);
     if !state.tabs.shows_start() {
         // Outside the scroller, so overflowing tabs can never carry the
         // new-request button off-screen. It sits left of the open-tabs menu,
@@ -135,9 +155,15 @@ pub(super) fn multi_tab_bar<'a>(state: &'a AppState, show_search: bool, t: &'a T
     if show_search {
         strip = strip.push(compact_search(t, window_width < SEARCH_COLLAPSE_BELOW));
     }
-    stack![base, strip.padding(Padding { right: SPACE_MD, ..Padding::ZERO })]
-        .width(Length::Fill)
-        .into()
+    stack![
+        base,
+        strip.padding(Padding {
+            right: SPACE_MD,
+            ..Padding::ZERO
+        })
+    ]
+    .width(Length::Fill)
+    .into()
 }
 
 /// The scrolling row of tabs, with a fade over the right edge while it
@@ -145,7 +171,12 @@ pub(super) fn multi_tab_bar<'a>(state: &'a AppState, show_search: bool, t: &'a T
 /// `multi_tab_bar`) except on the start screen, where a single pristine tab
 /// can never overflow it.
 fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let content_width: f32 = state.tabs.tabs.iter().map(|tab| tab.strip_label.width).sum::<f32>();
+    let content_width: f32 = state
+        .tabs
+        .tabs
+        .iter()
+        .map(|tab| tab.strip_label.width)
+        .sum::<f32>();
     iced::widget::responsive(move |size| {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
@@ -154,7 +185,9 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                 tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, menu_tab_id, t));
             }
         } else {
-            tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(t));
+            tabs = tabs
+                .push(Space::new().width(SPACE_XS))
+                .push(new_tab_button(t));
         }
         let scroller = scrollable(tabs)
             .id(TAB_STRIP_ID)
@@ -191,10 +224,18 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         }
         let mut layers = stack![scroller];
         if left {
-            layers = layers.push(container(fade(t, false)).width(Length::Fill).align_x(Alignment::Start));
+            layers = layers.push(
+                container(fade(t, false))
+                    .width(Length::Fill)
+                    .align_x(Alignment::Start),
+            );
         }
         if right {
-            layers = layers.push(container(fade(t, true)).width(Length::Fill).align_x(Alignment::End));
+            layers = layers.push(
+                container(fade(t, true))
+                    .width(Length::Fill)
+                    .align_x(Alignment::End),
+            );
         }
         layers.into()
     })
@@ -234,13 +275,25 @@ pub fn reveal_offset(widths: &[f32], index: usize, viewport: f32, offset: f32) -
 
 /// Scrolls the strip so the active tab is in view.
 pub(crate) fn reveal_active_tab(state: &AppState) -> iced::Task<Message> {
-    let widths: Vec<f32> = state.tabs.tabs.iter().map(|tab| tab.strip_label.width).collect();
+    let widths: Vec<f32> = state
+        .tabs
+        .tabs
+        .iter()
+        .map(|tab| tab.strip_label.width)
+        .collect();
     let strip = state.chrome.strip;
-    let viewport = if strip.viewport > 0.0 { strip.viewport } else { estimated_viewport(state) };
+    let viewport = if strip.viewport > 0.0 {
+        strip.viewport
+    } else {
+        estimated_viewport(state)
+    };
     match reveal_offset(&widths, state.tabs.active, viewport, strip.offset) {
         Some(x) => iced::widget::operation::scroll_to(
             TAB_STRIP_ID,
-            scrollable::AbsoluteOffset { x: Some(x), y: None },
+            scrollable::AbsoluteOffset {
+                x: Some(x),
+                y: None,
+            },
         ),
         None => iced::Task::none(),
     }
@@ -249,8 +302,15 @@ pub(crate) fn reveal_active_tab(state: &AppState) -> iced::Task<Message> {
 /// The strip's width before it has reported one: the window less the
 /// sidebar and the strip's own trailing controls.
 fn estimated_viewport(state: &AppState) -> f32 {
-    let window = state.chrome.window.map_or(crate::app::WINDOW_SIZE.width, |w| w.width);
-    let sidebar = if state.sidebar.collapsed { 0.0 } else { state.sidebar_width + HAIRLINE };
+    let window = state
+        .chrome
+        .window
+        .map_or(crate::app::WINDOW_SIZE.width, |w| w.width);
+    let sidebar = if state.sidebar.collapsed {
+        0.0
+    } else {
+        state.sidebar_width + HAIRLINE
+    };
     window - crate::ui::theme::RAIL_WIDTH - sidebar - CONTROL_MD - SPACE_MD - SPACE_XS - CONTROL_MD
 }
 
@@ -266,11 +326,18 @@ fn tab_view<'a>(
     let show_tooltip = menu_tab_id.is_none();
     // The active tab is filled with the primary button's color, so its
     // contents switch to the text meant for that fill.
-    let method_color = if active { t.on_accent } else { t.method_color(method_name(tab)) };
+    let method_color = if active {
+        t.on_accent
+    } else {
+        t.method_color(method_name(tab))
+    };
     let content = |end: Element<'a, Message>| {
         row![
             on_baseline(
-                text(method_text(tab)).font(MONO).size(TEXT_CAPTION).color(method_color),
+                text(method_text(tab))
+                    .font(MONO)
+                    .size(TEXT_CAPTION)
+                    .color(method_color),
                 baseline_shift(TEXT_SM, Face::Regular, TEXT_CAPTION, Face::Mono),
             ),
             text(label.text.as_str())
@@ -289,13 +356,22 @@ fn tab_view<'a>(
         .height(Length::Fill)
     };
     let rest: Element<'a, Message> = if has_unsaved_changes(tab) {
-        container(status_dot::dot(if active { t.on_accent } else { t.text_muted })).center(END_SLOT).into()
+        container(status_dot::dot(if active {
+            t.on_accent
+        } else {
+            t.text_muted
+        }))
+        .center(END_SLOT)
+        .into()
     } else if active {
         close_button(&tab.id, show_tooltip, active, t)
     } else {
         Space::new().width(END_SLOT).into()
     };
-    let body = hover(content(rest), content(close_button(&tab.id, show_tooltip, active, t)));
+    let body = hover(
+        content(rest),
+        content(close_button(&tab.id, show_tooltip, active, t)),
+    );
     let card = container(body)
         .width(label.width)
         .height(TAB_STRIP_HEIGHT)
@@ -352,7 +428,12 @@ fn tab_hover_text(tab: &RequestTabState) -> String {
     }
 }
 
-fn close_button<'a>(id: &str, show_tooltip: bool, active: bool, t: &'a Tokens) -> Element<'a, Message> {
+fn close_button<'a>(
+    id: &str,
+    show_tooltip: bool,
+    active: bool,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let x = button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
         .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
         .width(END_SLOT)
@@ -365,7 +446,10 @@ fn close_button<'a>(id: &str, show_tooltip: bool, active: bool, t: &'a Tokens) -
                 // On the accent fill the muted icon and dark hover tint would
                 // disappear; use the fill's text color and a light tint.
                 let hovered = matches!(status, Status::Hovered | Status::Pressed);
-                style.background = hovered.then_some(Background::Color(Color { a: 0.16, ..t.on_accent }));
+                style.background = hovered.then_some(Background::Color(Color {
+                    a: 0.16,
+                    ..t.on_accent
+                }));
                 style.text_color = t.on_accent;
             }
             style.border.radius = RADIUS_XS.into();
@@ -403,13 +487,20 @@ fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
 fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
     // A right click reads the clipboard instead: a copied curl command
     // opens as its own request, without a tab switch or a paste step.
-    let button = mouse_area(icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium))
-        .on_press(Message::Request(RequestMsg::NewTab))
-        .on_right_press(Message::Request(RequestMsg::NewTabFromClipboard));
+    let button = mouse_area(icon_button(
+        t,
+        icons::plus().size(ICON_LG),
+        IconSize::Medium,
+    ))
+    .on_press(Message::Request(RequestMsg::NewTab))
+    .on_right_press(Message::Request(RequestMsg::NewTabFromClipboard));
     tooltip(
         t,
         button,
-        t.tr("New request (right-click to paste from the clipboard)", "新建请求（右键从剪切板新建）"),
+        t.tr(
+            "New request (right-click to paste from the clipboard)",
+            "新建请求（右键从剪切板新建）",
+        ),
         Some(shortcut("T")),
     )
 }
@@ -444,7 +535,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     });
     tooltip(
         t,
-        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
+        menu::popover(
+            trigger,
+            panel,
+            Align::End,
+            Message::App(AppMsg::MenuDismissed),
+        ),
         t.tr("All open tabs", "所有打开的标签页"),
         None,
     )
@@ -453,7 +549,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
 fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     let open = Message::Palette(PaletteMsg::Open);
     if collapsed {
-        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), t.tr("Search or run command", "搜索或运行命令"), Some(shortcut("K")));
+        return tooltip(
+            t,
+            icon_button(t, icons::search(), IconSize::Medium).on_press(open),
+            t.tr("Search or run command", "搜索或运行命令"),
+            Some(shortcut("K")),
+        );
     }
     let field = button(
         row![
@@ -475,7 +576,12 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
         ..Padding::ZERO
     })
     .style(move |_, status| super::title_bar::search_style(t, status));
-    container(field).padding(Padding { left: SPACE_MD, ..Padding::ZERO }).into()
+    container(field)
+        .padding(Padding {
+            left: SPACE_MD,
+            ..Padding::ZERO
+        })
+        .into()
 }
 
 #[cfg(target_os = "macos")]
@@ -496,10 +602,17 @@ mod tests {
 
     #[test]
     fn websocket_tabs_are_labelled_ws_not_a_method() {
-        for url in ["ws://localhost:8080", "WSS://UPPER.example.com", "  wss://x.example.com"] {
+        for url in [
+            "ws://localhost:8080",
+            "WSS://UPPER.example.com",
+            "  wss://x.example.com",
+        ] {
             assert_eq!(method_text(&tab_with_url(url)), "WS", "{url}");
         }
-        assert_eq!(method_text(&tab_with_url("https://example.com/wss://nested")), "GET");
+        assert_eq!(
+            method_text(&tab_with_url("https://example.com/wss://nested")),
+            "GET"
+        );
     }
 
     #[test]
@@ -524,7 +637,10 @@ mod tests {
         assert!((long - TAB_MAX).abs() < f32::EPSILON);
         let (mid, budget) = tab_geometry(20.0, 60.0);
         assert!(mid > TAB_MIN && mid < TAB_MAX);
-        assert!((budget - 60.0).abs() < 1e-3, "a title that fits keeps its width");
+        assert!(
+            (budget - 60.0).abs() < 1e-3,
+            "a title that fits keeps its width"
+        );
     }
 
     #[test]
@@ -536,7 +652,10 @@ mod tests {
         assert!(label.cut && label.text.ends_with('…'));
         assert!((label.width - TAB_MAX).abs() < f32::EPSILON);
         sync_strip_labels(&mut tabs);
-        assert_eq!(tabs.tabs[0].strip_label, label, "unchanged inputs keep the label");
+        assert_eq!(
+            tabs.tabs[0].strip_label, label,
+            "unchanged inputs keep the label"
+        );
         tabs.tabs[0].url = "https://a.io".to_owned();
         sync_strip_labels(&mut tabs);
         assert_eq!(tabs.tabs[0].strip_label.text, "a.io");
@@ -545,10 +664,26 @@ mod tests {
     #[test]
     fn revealing_scrolls_only_as_far_as_needed() {
         let widths = [150.0, 150.0, 150.0, 150.0];
-        assert_eq!(reveal_offset(&widths, 0, 300.0, 0.0), None, "already visible");
-        assert_eq!(reveal_offset(&widths, 3, 300.0, 0.0), Some(300.0), "off the right edge");
-        assert_eq!(reveal_offset(&widths, 0, 300.0, 200.0), Some(0.0), "off the left edge");
-        assert_eq!(reveal_offset(&widths, 1, 300.0, 100.0), None, "fully inside");
+        assert_eq!(
+            reveal_offset(&widths, 0, 300.0, 0.0),
+            None,
+            "already visible"
+        );
+        assert_eq!(
+            reveal_offset(&widths, 3, 300.0, 0.0),
+            Some(300.0),
+            "off the right edge"
+        );
+        assert_eq!(
+            reveal_offset(&widths, 0, 300.0, 200.0),
+            Some(0.0),
+            "off the left edge"
+        );
+        assert_eq!(
+            reveal_offset(&widths, 1, 300.0, 100.0),
+            None,
+            "fully inside"
+        );
         assert_eq!(reveal_offset(&widths, 9, 300.0, 0.0), None, "no such tab");
     }
 
@@ -565,27 +700,46 @@ mod tests {
                 "theme {idx} background"
             );
             assert_eq!(active.text_color, Some(t.on_accent), "theme {idx} text");
-            assert_eq!(active.border.color, t.accent_fill, "theme {idx} side border");
-            assert_eq!(tab_style(&t, false, false).background, None, "theme {idx} idle");
+            assert_eq!(
+                active.border.color, t.accent_fill,
+                "theme {idx} side border"
+            );
+            assert_eq!(
+                tab_style(&t, false, false).background,
+                None,
+                "theme {idx} idle"
+            );
         }
     }
 
     #[test]
     fn unsaved_means_edited_or_never_saved() {
         let mut tab = tab_with_url("https://a.io");
-        assert!(has_unsaved_changes(&tab), "a typed URL that was never saved");
+        assert!(
+            has_unsaved_changes(&tab),
+            "a typed URL that was never saved"
+        );
         tab.saved_as = Some(("c".to_owned(), "r".to_owned()));
         assert!(!has_unsaved_changes(&tab));
         tab.modified = true;
         assert!(has_unsaved_changes(&tab));
-        assert!(!has_unsaved_changes(&RequestTabState::new()), "a blank new tab");
+        assert!(
+            !has_unsaved_changes(&RequestTabState::new()),
+            "a blank new tab"
+        );
     }
 
     #[test]
     fn the_open_tabs_menu_fits_every_method_with_a_gap() {
         for method in crate::domain::request::HttpMethod::all() {
-            let label = Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
-            assert!(*METHOD_COLUMN >= label + SPACE_MD, "{} leaves {:.1}px", method.as_str(), *METHOD_COLUMN - label);
+            let label =
+                Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
+            assert!(
+                *METHOD_COLUMN >= label + SPACE_MD,
+                "{} leaves {:.1}px",
+                method.as_str(),
+                *METHOD_COLUMN - label
+            );
         }
     }
 }
@@ -618,10 +772,18 @@ mod tab_menu_tests {
     }
 
     fn window_texts(state: &AppState) -> Vec<String> {
-        let mut renderer =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
-                .expect("software renderer");
-        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            iced::Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut texts = Texts::default();
         ui.operate(&renderer, &mut texts);
         texts.0
@@ -630,9 +792,15 @@ mod tab_menu_tests {
     fn two_tabs(name: &str) -> (TempDir, AppState) {
         let dir = TempDir::new(name);
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.tabs.active_tab_mut().set_url("https://first.test/a".into());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("https://first.test/a".into());
         state.tabs.new_tab();
-        state.tabs.active_tab_mut().set_url("https://second.test/b".into());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("https://second.test/b".into());
         // The strip's labels are the reducer's job; a test that sets URLs
         // directly has to rebuild them itself.
         sync_strip_labels(&mut state.tabs);
@@ -656,21 +824,41 @@ mod tab_menu_tests {
             }
         }
 
-        let mut renderer =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
-                .expect("software renderer");
-        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            iced::Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut labels = Labels::default();
         ui.operate(&renderer, &mut labels);
-        labels.0.into_iter().next().expect("the first tab's label is on screen")
+        labels
+            .0
+            .into_iter()
+            .next()
+            .expect("the first tab's label is on screen")
     }
 
     fn right_press(state: &AppState, at: iced::Point) -> Vec<crate::message::Message> {
         use iced::mouse;
-        let mut renderer =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
-                .expect("software renderer");
-        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            iced::Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut messages = Vec::new();
         let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
         let _ = ui.update(
@@ -696,7 +884,10 @@ mod tab_menu_tests {
             "the first tab's menu was asked for: {messages:?}"
         );
         assert!(
-            !messages.iter().any(|m| matches!(m, crate::message::Message::Request(RequestMsg::SwitchTab(_)))),
+            !messages.iter().any(|m| matches!(
+                m,
+                crate::message::Message::Request(RequestMsg::SwitchTab(_))
+            )),
             "a right press never switches tabs: {messages:?}"
         );
         // What the reducer does with that message is the menu's state; the
@@ -712,7 +903,10 @@ mod tab_menu_tests {
     fn the_strip_menu_shows_on_the_tab_it_was_opened_for() {
         let (_dir, mut state) = two_tabs("tab-menu-frame");
         let idle = window_texts(&state);
-        assert!(!idle.iter().any(|t| t == "Duplicate tab"), "no menu before a right press: {idle:?}");
+        assert!(
+            !idle.iter().any(|t| t == "Duplicate tab"),
+            "no menu before a right press: {idle:?}"
+        );
 
         state.chrome.tab_menu = Some(state.tabs.tabs[0].id.clone());
         let open = window_texts(&state);
@@ -759,10 +953,18 @@ mod tab_menu_tests {
         }
         sync_strip_labels(&mut state.tabs);
 
-        let mut renderer =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
-                .expect("software renderer");
-        let mut ui = UserInterface::build(crate::ui::layout::view(&state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(&state),
+            iced::Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut scroller = Scroller::default();
         ui.operate(&renderer, &mut scroller);
         let strip = scroller.0.expect("the tab strip scroller is laid out");
@@ -780,8 +982,11 @@ mod tab_menu_tests {
             strip.x + strip.width + SPACE_XS + CONTROL_MD / 2.0,
             strip.y + strip.height / 2.0,
         );
-        let press = iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
-        let release = iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left));
+        let press =
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+        let release = iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+            iced::mouse::Button::Left,
+        ));
         let mut messages = Vec::new();
         let _ = ui.update(
             &[press, release],
@@ -791,7 +996,9 @@ mod tab_menu_tests {
             &mut messages,
         );
         assert!(
-            messages.iter().any(|m| matches!(m, crate::message::Message::Request(RequestMsg::NewTab))),
+            messages
+                .iter()
+                .any(|m| matches!(m, crate::message::Message::Request(RequestMsg::NewTab))),
             "the new-request button is clickable past the overflowing tabs: {messages:?}"
         );
     }
@@ -801,7 +1008,11 @@ mod tab_menu_tests {
         use iced::advanced::widget::Tree;
 
         fn contains_tooltip(tree: &Tree, tag: iced::advanced::widget::tree::Tag) -> bool {
-            tree.tag == tag || tree.children.iter().any(|child| contains_tooltip(child, tag))
+            tree.tag == tag
+                || tree
+                    .children
+                    .iter()
+                    .any(|child| contains_tooltip(child, tag))
         }
 
         let (_dir, mut state) = two_tabs("tab-menu-tooltip");
@@ -818,8 +1029,14 @@ mod tab_menu_tests {
         for (index, tab) in state.tabs.tabs.iter().enumerate() {
             let idle = Tree::new(tab_view(tab, index, false, None, tokens));
             let open = Tree::new(tab_view(tab, index, false, Some(opened), tokens));
-            assert!(contains_tooltip(&idle, tooltip_tag), "tab {index} normally offers a tooltip");
-            assert!(!contains_tooltip(&open, tooltip_tag), "tab {index} has no tooltip while the menu is open");
+            assert!(
+                contains_tooltip(&idle, tooltip_tag),
+                "tab {index} normally offers a tooltip"
+            );
+            assert!(
+                !contains_tooltip(&open, tooltip_tag),
+                "tab {index} has no tooltip while the menu is open"
+            );
         }
     }
 }

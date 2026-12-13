@@ -54,8 +54,9 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::GlobalVariablesEdited(action) => {
             state.global_variables_editor.perform(action);
-            let (_, errors) =
-                rustman_core::variables::Variables::parse_lines(&state.global_variables_editor.text());
+            let (_, errors) = rustman_core::variables::Variables::parse_lines(
+                &state.global_variables_editor.text(),
+            );
             state.status_message = errors.first().cloned();
             crate::app::ipc::sync_service_settings(state);
         }

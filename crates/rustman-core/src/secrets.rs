@@ -2,7 +2,7 @@
 
 use crate::domain::collection::{CollectionSource, SavedRequest};
 use crate::domain::group::{ImportedCollection, ImportedGroup};
-use crate::domain::request::FormFieldType;
+use crate::domain::request::{BodyType, FormFieldType};
 use crate::template::{has_placeholder, is_only_placeholders};
 use crate::url::{decode_query_component, split_fragment, userinfo_password};
 
@@ -108,6 +108,23 @@ pub fn strip_secrets(request: &mut SavedRequest) {
             .url
             .replace_range(password.start - 1..password.end, "");
     }
+    strip_local_file_paths(request);
+}
+
+/// Replace persisted picker paths with their display names. A full local
+/// file capability still lives only in the live tab; shared files, Git and
+/// tool output must not reveal where a user keeps files.
+pub fn strip_local_file_paths(request: &mut SavedRequest) {
+    if request.body_type == BodyType::Binary {
+        request.body = file_name_only(&request.body).to_owned();
+    }
+    for field in &mut request.form_data_fields {
+        if field.field_type == FormFieldType::File
+            && let Some(name) = &field.file_name
+        {
+            field.file_name = Some(file_name_only(name).to_owned());
+        }
+    }
 }
 
 /// `url` safe to print: the password in its `user:password@` and the value
@@ -201,10 +218,17 @@ fn strip_collection_fields(
     }
 }
 
+fn file_name_only(path: &str) -> &str {
+    path.rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("file")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::request::KeyValue;
+    use crate::domain::request::{BodyType, FormField, FormFieldType, KeyValue};
 
     fn row(key: &str, value: &str, enabled: bool) -> KeyValue {
         KeyValue {
@@ -267,6 +291,31 @@ mod tests {
                 request.jwt_subject.as_str()
             ),
             ("admin", "X-Key", "user-1")
+        );
+    }
+
+    #[test]
+    fn persisted_file_capabilities_are_reduced_to_display_names() {
+        let mut request = SavedRequest::new_in("c".into(), "r".into());
+        request.body_type = BodyType::Binary;
+        request.body = "/Users/alice/private/raw.bin".into();
+        request.form_data_fields = vec![FormField {
+            id: "file".into(),
+            key: "avatar".into(),
+            value: String::new(),
+            field_type: FormFieldType::File,
+            enabled: true,
+            file_name: Some(r"C:\Users\alice\private\avatar.png".into()),
+            file_data: None,
+            mime_type: None,
+        }];
+
+        strip_secrets(&mut request);
+
+        assert_eq!(request.body, "raw.bin");
+        assert_eq!(
+            request.form_data_fields[0].file_name.as_deref(),
+            Some("avatar.png")
         );
     }
 

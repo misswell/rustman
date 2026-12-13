@@ -224,6 +224,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         chrome: crate::app::Chrome::default(),
         window_prefs: crate::app::WindowPrefs::fresh(),
         sidebar: SidebarState::default(),
+        postman_editor: None,
         collections,
         groups,
         requests,
@@ -318,6 +319,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
     if let Some(sess) = &session {
         crate::app::session::restore_settings(&mut state, sess);
     }
+    state.refresh_postman_auth();
     crate::app::ipc::sync_service_settings(&state);
     if !cfg!(test)
         && state.mcp_enabled
@@ -412,7 +414,10 @@ mod tests {
         assert_eq!(first.storage_error, None);
         let error = second.storage_error.clone().unwrap_or_default();
         assert!(error.contains("open in another window"), "{error}");
-        assert!(error.contains("Rustman or RustmanX"), "the banner names both apps: {error}");
+        assert!(
+            error.contains("Rustman or RustmanX"),
+            "the banner names both apps: {error}"
+        );
         assert!(!second.store.as_ref().unwrap().writable());
         second.write(vec![rustman_core::store::Change::PutEnvironment(
             crate::test_support::environments()[0].clone(),

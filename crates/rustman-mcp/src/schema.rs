@@ -35,6 +35,7 @@ pub struct OAuth1Input {
 pub struct DraftInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// HTTP method, including case-sensitive extension tokens such as PROPFIND.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +92,12 @@ pub struct DraftInput {
     pub pre_request_script: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_script: Option<String>,
+    /// Per-request timeout in milliseconds. `null` clears the override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<Option<u64>>,
+    /// Whether this saved request follows redirects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_redirects: Option<bool>,
 }
 
 /// Used when `auth_type` is "aws-sigv4". Each field can contain variable references.
@@ -201,6 +208,7 @@ pub struct SendRequestInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SendRawRequestInput {
+    /// HTTP method, including case-sensitive extension tokens such as PROPFIND.
     pub method: String,
     pub url: String,
     #[serde(default)]
@@ -251,6 +259,9 @@ pub struct SendRawRequestInput {
     pub environment_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Follow redirects for this request. Defaults to true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_redirects: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +419,9 @@ pub struct SetEnvironmentVariableInput {
     pub environment_id: String,
     pub name: String,
     pub value: String,
+    /// Mark the value as a credential so default reads keep it masked.
+    #[serde(default)]
+    pub secret: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

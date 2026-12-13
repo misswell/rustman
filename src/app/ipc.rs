@@ -367,7 +367,11 @@ pub(crate) fn sync_http(state: &mut crate::app::AppState) {
     let port = state.mcp_http_port;
     poll_http(state);
     if state.mcp_http_child.is_some()
-        && (state.mcp_http_port_active == Some(port) || state.mcp_http_startup.as_ref().is_some_and(|startup| startup.port == port))
+        && (state.mcp_http_port_active == Some(port)
+            || state
+                .mcp_http_startup
+                .as_ref()
+                .is_some_and(|startup| startup.port == port))
     {
         state.mcp_http_error = None;
         return;
@@ -375,7 +379,13 @@ pub(crate) fn sync_http(state: &mut crate::app::AppState) {
     stop_http(state);
     let binary = companion_binary();
     let started = Command::new(&binary)
-        .args(["--require-gui", "--http", "--port", &port.to_string(), "--data-dir"])
+        .args([
+            "--require-gui",
+            "--http",
+            "--port",
+            &port.to_string(),
+            "--data-dir",
+        ])
         .arg(&state.data_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -393,36 +403,50 @@ pub(crate) fn sync_http(state: &mut crate::app::AppState) {
                     Err(error) => state.mcp_http_error = Some(error.to_string()),
                 }
             } else {
-                state.mcp_http_error = Some("Couldn't read the HTTP server's startup status.".to_owned());
+                state.mcp_http_error =
+                    Some("Couldn't read the HTTP server's startup status.".to_owned());
             }
             let _ = child.kill();
             let _ = child.wait();
         }
-        Err(error) => state.mcp_http_error = Some(format!("Couldn't start {}: {error}", binary.display())),
+        Err(error) => {
+            state.mcp_http_error = Some(format!("Couldn't start {}: {error}", binary.display()))
+        }
     }
 }
 
-fn monitor_http_startup(stderr: std::process::ChildStderr, port: u16) -> std::io::Result<HttpStartup> {
+fn monitor_http_startup(
+    stderr: std::process::ChildStderr,
+    port: u16,
+) -> std::io::Result<HttpStartup> {
     use std::io::{BufRead, BufReader};
 
     let (sender, result) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("rustman-mcp-http-status".to_owned()).spawn(move || {
-        let mut sender = Some(sender);
-        let mut last_error = None;
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            // The companion prints this only after the loopback bind has succeeded.
-            if line.starts_with("rustman-mcp: Streamable HTTP on ") {
-                if let Some(sender) = sender.take() {
-                    let _ = sender.send(Ok(()));
+    std::thread::Builder::new()
+        .name("rustman-mcp-http-status".to_owned())
+        .spawn(move || {
+            let mut sender = Some(sender);
+            let mut last_error = None;
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                // The companion prints this only after the loopback bind has succeeded.
+                if line.starts_with("rustman-mcp: Streamable HTTP on ") {
+                    if let Some(sender) = sender.take() {
+                        let _ = sender.send(Ok(()));
+                    }
+                } else if sender.is_some() {
+                    last_error = Some(
+                        line.trim_start_matches("rustman-mcp: ")
+                            .chars()
+                            .take(500)
+                            .collect(),
+                    );
                 }
-            } else if sender.is_some() {
-                last_error = Some(line.trim_start_matches("rustman-mcp: ").chars().take(500).collect());
             }
-        }
-        if let Some(sender) = sender {
-            let _ = sender.send(Err(last_error.unwrap_or_else(|| "The HTTP server exited before binding.".to_owned())));
-        }
-    })?;
+            if let Some(sender) = sender {
+                let _ = sender.send(Err(last_error
+                    .unwrap_or_else(|| "The HTTP server exited before binding.".to_owned())));
+            }
+        })?;
     Ok(HttpStartup { port, result })
 }
 
@@ -456,7 +480,9 @@ pub(crate) fn poll_http(state: &mut crate::app::AppState) {
                     state.mcp_http_error = Some(format!("The HTTP server stopped ({status})."));
                 }
             }
-            Err(error) => state.mcp_http_error = Some(format!("Couldn't check the HTTP server: {error}")),
+            Err(error) => {
+                state.mcp_http_error = Some(format!("Couldn't check the HTTP server: {error}"))
+            }
             Ok(None) => {}
         }
     }
@@ -470,7 +496,13 @@ fn companion_binary() -> std::path::PathBuf {
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
         .filter(|path| path.is_file())
-        .or_else(|| std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(&name)).find(|path| path.is_file())))
+        .or_else(|| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|dir| dir.join(&name))
+                    .find(|path| path.is_file())
+            })
+        })
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
@@ -505,11 +537,17 @@ mod tests {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         state.mcp_http_port_text = " 17999 ".to_owned();
         apply_http_port(&mut state);
-        assert_eq!(crate::app::session::session_from_state(&state).mcp_http_port, 17999);
+        assert_eq!(
+            crate::app::session::session_from_state(&state).mcp_http_port,
+            17999
+        );
         for input in ["", "0", "65536", "not a port"] {
             state.mcp_http_port_text = input.to_owned();
             apply_http_port(&mut state);
-            assert_eq!(crate::app::session::session_from_state(&state).mcp_http_port, 17999);
+            assert_eq!(
+                crate::app::session::session_from_state(&state).mcp_http_port,
+                17999
+            );
             assert!(state.mcp_http_error.is_some());
         }
     }

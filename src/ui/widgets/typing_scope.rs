@@ -18,7 +18,9 @@ pub struct TypingScope<'a, Message, Theme, Renderer> {
 pub fn typing_scope<'a, Message, Theme, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> TypingScope<'a, Message, Theme, Renderer> {
-    TypingScope { content: content.into() }
+    TypingScope {
+        content: content.into(),
+    }
 }
 
 /// Whether a press with these modifiers could be an app shortcut.
@@ -50,11 +52,14 @@ pub fn focused_in<Message, Theme, Renderer: renderer::Renderer>(
     renderer: &Renderer,
 ) -> Option<Option<Id>> {
     let mut probe = FocusProbe(None);
-    content.as_widget_mut().operate(tree, layout, renderer, &mut probe);
+    content
+        .as_widget_mut()
+        .operate(tree, layout, renderer, &mut probe);
     probe.0
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for TypingScope<'_, Message, Theme, Renderer>
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for TypingScope<'_, Message, Theme, Renderer>
 where
     Renderer: renderer::Renderer,
 {
@@ -70,12 +75,27 @@ where
         self.content.as_widget().size()
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -89,15 +109,23 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        self.content
-            .as_widget_mut()
-            .update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
         if let Event::Keyboard(keyboard::Event::KeyPressed { modifiers, .. }) = event
             && is_shortcut_chord(*modifiers)
             && !shell.is_event_captured()
-            && focused_in(&mut self.content, &mut tree.children[0], layout, renderer).is_some() {
-                shell.capture_event();
-            }
+            && focused_in(&mut self.content, &mut tree.children[0], layout, renderer).is_some()
+        {
+            shell.capture_event();
+        }
     }
 
     fn mouse_interaction(
@@ -108,7 +136,13 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -121,7 +155,15 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 
     fn overlay<'b>(
@@ -132,7 +174,13 @@ where
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

@@ -108,33 +108,19 @@ fn first_env(names: &[&str]) -> Option<String> {
     names.iter().find_map(|name| std::env::var(name).ok())
 }
 
-/// [`try_build_client`], falling back to default TLS settings (and logging
-/// why) when `options` are rejected. Fails only when even those can't be
-/// set up, as with a broken system certificate store.
+/// Reject invalid settings so the caller can correct the TLS policy.
 pub fn build_client_with(options: TlsOptions) -> Result<Client, String> {
-    build_with_fallback(options, try_build_client)
+    try_build_client(options)
 }
 
 pub(crate) fn build_with_shared_cookies(
     options: TlsOptions,
     cookies: &Arc<Jar>,
 ) -> Result<Client, String> {
-    build_with_fallback(options, |options| {
-        ordinary_client_builder(options)
-            .cookie_provider(cookies.clone())
-            .build()
-            .map_err(|e| e.to_string())
-    })
-}
-
-fn build_with_fallback(
-    options: TlsOptions,
-    build: impl Fn(TlsOptions) -> Result<Client, String>,
-) -> Result<Client, String> {
-    build(options).or_else(|err| {
-        log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
-        build(TlsOptions::default())
-    })
+    ordinary_client_builder(options)
+        .cookie_provider(cookies.clone())
+        .build()
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

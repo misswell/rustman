@@ -35,7 +35,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let socket_status = if !state.mcp_enabled {
         t.tr("Local socket disabled", "本地套接字已禁用").to_owned()
     } else if let Some(error) = &state.mcp_status {
-        format!("{} {error}", t.tr("Local socket failed.", "本地套接字启动失败。"))
+        format!(
+            "{} {error}",
+            t.tr("Local socket failed.", "本地套接字启动失败。")
+        )
     } else if let Some(feed) = &state.mcp_ipc {
         let calls = feed.calls();
         if state.language.is_english() {
@@ -49,11 +52,16 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let http_status = if let Some(error) = &state.mcp_http_error {
         format!("{} {error}", t.tr("HTTP error.", "HTTP 错误。"))
     } else if let Some(port) = state.mcp_http_port_active {
-        format!("{} http://127.0.0.1:{port}/mcp", t.tr("Listening at", "监听地址"))
+        format!(
+            "{} http://127.0.0.1:{port}/mcp",
+            t.tr("Listening at", "监听地址")
+        )
     } else if state.mcp_http_startup.is_some() {
-        t.tr("Starting Streamable HTTP…", "正在启动 Streamable HTTP…").to_owned()
+        t.tr("Starting Streamable HTTP…", "正在启动 Streamable HTTP…")
+            .to_owned()
     } else {
-        t.tr("Streamable HTTP stopped", "Streamable HTTP 已停止").to_owned()
+        t.tr("Streamable HTTP stopped", "Streamable HTTP 已停止")
+            .to_owned()
     };
     let log = state
         .mcp_ipc
@@ -71,7 +79,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .map(crate::app::ipc::IpcFeed::clients)
         .unwrap_or_default();
     let clients_text = if clients.is_empty() {
-        t.tr("No clients connected.", "当前没有客户端连接。").to_owned()
+        t.tr("No clients connected.", "当前没有客户端连接。")
+            .to_owned()
     } else {
         clients
             .into_iter()

@@ -4,6 +4,12 @@ use std::error::Error;
 /// what the user sees, so they never echo the (possibly secret-bearing) URL.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SendError {
+    #[error(
+        "Digest authentication needs a replayable body. File streams and multipart cannot be retried after a challenge."
+    )]
+    DigestStreaming,
+    #[error("Invalid HTTP method")]
+    Method,
     #[error("Invalid header: {0}")]
     HeaderName(String),
     /// Holds the header's name: the value is often a credential.
@@ -17,6 +23,16 @@ pub(crate) enum SendError {
     AwsSigV4(#[from] crate::aws_sigv4::SigningError),
     #[error("File field '{0}' has no data — pick a file first")]
     MissingFile(String),
+    #[error("Select a binary file before sending")]
+    MissingBinary,
+    #[error("Could not read upload: {0}")]
+    Upload(std::io::Error),
+    #[error("Upload cancelled")]
+    UploadCancelled,
+    #[error("Event stream ended by user")]
+    StreamCancelled,
+    #[error("Request timed out while preparing uploads")]
+    UploadTimeout,
     #[error("Base64 decode: {0}")]
     FileData(#[from] base64::DecodeError),
     #[error("{0}")]

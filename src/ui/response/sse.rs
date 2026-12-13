@@ -1,0 +1,192 @@
+use iced::widget::{Space, button, column, container, row, text};
+use iced::{Alignment, Element, Length};
+
+use crate::message::{Message, RequestMsg, ResponseMsg};
+use crate::state::sse::{MAX_RAW_BYTES, Status};
+use crate::state::tabs::RequestTabState;
+use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
+
+const DISPLAY_EVENTS: usize = 200;
+const DISPLAY_RAW_BYTES: usize = 256 * 1024;
+const DISPLAY_DATA_BYTES: usize = 64 * 1024;
+
+pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let status = match &tab.sse.status {
+        Status::Connecting => t.tr("Connecting", "正在连接"),
+        Status::Open { .. } => t.tr("Connected", "已连接"),
+        Status::Ended {
+            truncated: true, ..
+        } => t.tr("Ended · truncated", "已结束 · 已截断"),
+        Status::Ended { .. } => t.tr("Ended", "已结束"),
+        Status::Cancelled => t.tr("Cancelled", "已取消"),
+        Status::Failed(_) => t.tr("Failed", "失败"),
+        Status::Unsupported { .. } | Status::Inactive => t.tr("Not an event stream", "不是事件流"),
+    };
+    let detail = match &tab.sse.status {
+        Status::Open {
+            status,
+            content_type,
+        } => format!("HTTP {status} · {content_type}"),
+        Status::Ended { events, truncated } => format!(
+            "{} events{}",
+            events,
+            if *truncated {
+                " · older events evicted"
+            } else {
+                ""
+            }
+        ),
+        Status::Failed(error) => error.clone(),
+        _ => format!("{} events", tab.sse.events().count()),
+    };
+    let raw = tab.sse_raw;
+    let mut controls = row![
+        button(text(t.tr("Events", "事件")).size(TEXT_CAPTION))
+            .style(crate::ui::styles::ghost_button)
+            .on_press(Message::Response(ResponseMsg::SseRaw(false))),
+        button(text(t.tr("Raw", "原文")).size(TEXT_CAPTION))
+            .style(crate::ui::styles::ghost_button)
+            .on_press(Message::Response(ResponseMsg::SseRaw(true))),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    if tab.is_loading {
+        controls = controls.push(
+            button(text(t.tr("Disconnect", "断开")).size(TEXT_CAPTION))
+                .on_press(Message::Request(RequestMsg::Abort)),
+        );
+    }
+    let content = if raw {
+        raw_view(tab, t)
+    } else {
+        event_view(tab, t)
+    };
+    column![
+        container(
+            row![
+                text(status).size(TEXT_SM),
+                text(detail).size(TEXT_CAPTION).color(t.text_muted),
+                Space::new().width(Length::Fill),
+                controls,
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 12])
+        .width(Length::Fill),
+        crate::ui::components::scroll::vertical(t, content),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+fn event_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let total = tab.sse.events().count();
+    let shown = total.min(DISPLAY_EVENTS);
+    let mut events = column![].spacing(SPACE_MD);
+    if total > shown {
+        events = events.push(text(format!(
+            "Showing the latest {shown} of {total} cached events. Use Raw or copy the raw stream.",
+        )).size(TEXT_CAPTION).color(t.text_muted));
+    }
+    let events_to_show: Vec<_> = tab.sse.events().rev().take(shown).collect();
+    for (offset, event) in events_to_show.into_iter().rev().enumerate() {
+        let index = total
+            .saturating_sub(shown)
+            .saturating_add(offset)
+            .saturating_add(1);
+        let received = chrono::DateTime::from_timestamp_millis(
+            i64::try_from(event.received_at_ms).unwrap_or(i64::MAX),
+        )
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%H:%M:%S.%3f")
+                .to_string()
+        })
+        .unwrap_or_default();
+        let id_element: Element<'_, Message> = match &event.id {
+            Some(id) => text(format!("id {id}"))
+                .size(TEXT_CAPTION)
+                .color(t.text_muted)
+                .into(),
+            None => Space::new().width(0).into(),
+        };
+        let mut fields = column![
+            row![
+                text(format!("#{index}")).size(TEXT_CAPTION),
+                text(received).size(TEXT_CAPTION).color(t.text_muted),
+                text(event.event.as_deref().unwrap_or("message").to_owned()).size(TEXT_SM),
+                Space::new().width(Length::Fill),
+                id_element,
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4);
+        for comment in event.comments.iter().take(16) {
+            fields = fields.push(
+                text(format!(": {comment}"))
+                    .size(TEXT_CAPTION)
+                    .color(t.text_subtle),
+            );
+        }
+        let data = rustman_core::text::head_capped(&event.data, DISPLAY_DATA_BYTES);
+        fields = fields.push(
+            text(if data.is_empty() {
+                "(empty data)".to_owned()
+            } else {
+                data.to_owned()
+            })
+            .font(MONO)
+            .size(TEXT_CAPTION),
+        );
+        if event.truncated || data.len() != event.data.len() {
+            fields = fields.push(
+                text(t.tr(
+                    "Event data is truncated by the display limit.",
+                    "事件数据已按显示上限截断。",
+                ))
+                .size(TEXT_CAPTION)
+                .color(t.text_muted),
+            );
+        }
+        if let Some(retry) = event.retry {
+            fields = fields.push(
+                text(format!("retry {retry} ms"))
+                    .size(TEXT_CAPTION)
+                    .color(t.text_muted),
+            );
+        }
+        events = events.push(container(fields).padding([5, 8]).width(Length::Fill));
+    }
+    container(events)
+        .padding([SPACE_XS, 12.0])
+        .width(Length::Fill)
+        .into()
+}
+
+fn raw_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let raw = tab.sse.raw();
+    let shown = rustman_core::text::head_capped(&raw, DISPLAY_RAW_BYTES).to_owned();
+    let note = if raw.len() > shown.len() {
+        format!(
+            "Raw stream is {:.1} MB in the {} MB bounded cache; showing the first {} KB.",
+            raw.len() as f64 / 1_000_000.0,
+            MAX_RAW_BYTES / (1024 * 1024),
+            DISPLAY_RAW_BYTES / 1024
+        )
+    } else {
+        "Complete raw stream from the bounded cache.".to_owned()
+    };
+    container(
+        column![
+            text(note).size(TEXT_CAPTION).color(t.text_muted),
+            text(shown).font(MONO).size(TEXT_CAPTION),
+        ]
+        .spacing(SPACE_XS),
+    )
+    .padding([SPACE_XS, 12.0])
+    .width(Length::Fill)
+    .into()
+}

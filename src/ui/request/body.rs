@@ -7,17 +7,69 @@ use crate::{
     domain::request::{BodyType, FormField, FormFieldType},
     message::{Message, RequestMsg},
     state::tabs::RequestTabState,
-    ui::{components::kv_table::checkbox_style, icons, theme::{Palette, Tokens}},
+    ui::{
+        components::kv_table::checkbox_style,
+        icons,
+        theme::{Palette, Tokens},
+    },
 };
 
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let content = body_content(tab, t);
+    let Some(progress) = tab.upload_progress.filter(|_| tab.is_loading) else {
+        return content;
+    };
+    let size = |bytes| rustman_core::text::human_size(usize::try_from(bytes).unwrap_or(usize::MAX));
+    let fraction = if progress.total == 0 {
+        1.0
+    } else {
+        (progress.sent as f64 / progress.total as f64) as f32
+    };
+    let label = if progress.sent == progress.total {
+        t.tr("Uploaded", "已上传")
+    } else {
+        t.tr("Uploading", "正在上传")
+    };
+    column![
+        container(
+            row![
+                text(format!(
+                    "{label} {} / {}",
+                    size(progress.sent),
+                    size(progress.total)
+                ))
+                .size(12)
+                .color(Palette::text()),
+                iced::widget::progress_bar(0.0..=1.0, fraction)
+                    .length(Length::Fill)
+                    .girth(5),
+                button(text(t.tr("Cancel", "取消")).size(12))
+                    .style(iced::widget::button::text)
+                    .on_press(Message::Request(RequestMsg::Abort)),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center)
+        )
+        .padding([4, 10]),
+        content,
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     match tab.body_type {
         BodyType::None => container(
             column![
-                text(t.tr("No body", "无请求体")).size(13).color(Palette::text_muted()),
-                text(t.tr("Pick a body type at the end of the tab bar", "请在标签栏右侧选择请求体类型"))
-                    .size(11)
-                    .color(Palette::text_subtle()),
+                text(t.tr("No body", "无请求体"))
+                    .size(13)
+                    .color(Palette::text_muted()),
+                text(t.tr(
+                    "Pick a body type at the end of the tab bar",
+                    "请在标签栏右侧选择请求体类型"
+                ))
+                .size(11)
+                .color(Palette::text_subtle()),
             ]
             .spacing(4)
             .align_x(iced::Alignment::Center),
@@ -30,6 +82,37 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
             .body_editor
             .view()
             .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+
+        BodyType::Binary => {
+            let name = &tab.uploads.binary_name;
+            let label = if tab.uploads.binary.is_some() {
+                t.tr("Change file…", "更换文件…")
+            } else if name.is_empty() {
+                t.tr("Choose file…", "选择文件…")
+            } else {
+                t.tr("Select again…", "重新选择…")
+            };
+            let mut picker = row![
+                button(text(label).size(12)).on_press(Message::Request(RequestMsg::BinaryPickFile)),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
+            if !name.is_empty() {
+                picker = picker
+                    .push(text(name.as_str()).size(12).color(Palette::text()))
+                    .push(
+                        button(icons::close().size(11))
+                            .style(iced::widget::button::text)
+                            .on_press(Message::Request(RequestMsg::BinaryClear)),
+                    );
+            }
+            container(column![
+                picker,
+                text(t.tr("Streams the file as the request body. Reopen the request to select the file again.",
+                    "直接流式发送文件内容。重新打开请求后需再次选择文件。"))
+                    .size(11).color(Palette::text_muted()),
+            ].spacing(10)).padding(16).into()
+        }
 
         BodyType::FormData | BodyType::UrlEncoded => form_data_view(tab, t),
 
@@ -66,10 +149,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
 /// Expand + copy buttons for a form row, shown only when the value is in
 /// preview mode (too big/multiline for an inline input). Small values stay
 /// directly editable/selectable, so they need neither.
-fn preview_actions<'a>(
-    tab: &'a RequestTabState,
-    field: &'a FormField,
-) -> Element<'a, Message> {
+fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Element<'a, Message> {
     let is_preview = field.field_type == FormFieldType::Text
         && !crate::ui::request::cell::is_inline(&field.value);
     if !is_preview {
@@ -86,11 +166,15 @@ fn preview_actions<'a>(
             .size(10)
             .color(Palette::text_muted())
         )
-        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(field.id.clone())))
+        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(
+            field.id.clone()
+        )))
         .style(iced::widget::button::text)
         .padding([3, 4]),
         button(icons::copy().size(10).color(Palette::text_muted()))
-            .on_press(Message::Request(RequestMsg::FormValueCopy(field.id.clone())))
+            .on_press(Message::Request(RequestMsg::FormValueCopy(
+                field.id.clone()
+            )))
             .style(iced::widget::button::text)
             .padding([3, 4]),
     ]
@@ -125,7 +209,9 @@ fn form_value_viewer<'a>(
         .padding([4, 6])
         .style(iced::widget::button::text);
     let prev = if page > 0 {
-        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(id.to_owned())))
+        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(
+            id.to_owned(),
+        )))
     } else {
         prev
     };
@@ -133,7 +219,9 @@ fn form_value_viewer<'a>(
         .padding([4, 6])
         .style(iced::widget::button::text);
     let next = if page + 1 < count {
-        next.on_press(Message::Request(RequestMsg::FormValuePageNext(id.to_owned())))
+        next.on_press(Message::Request(RequestMsg::FormValuePageNext(
+            id.to_owned(),
+        )))
     } else {
         next
     };
@@ -199,18 +287,28 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     let fields = &tab.form_fields;
     let mut col = column![].spacing(0);
     let text_only = tab.body_type == BodyType::UrlEncoded;
-    for (i, field) in fields.iter().filter(|f| !text_only || f.field_type == FormFieldType::Text).enumerate() {
+    for (i, field) in fields
+        .iter()
+        .filter(|f| !text_only || f.field_type == FormFieldType::Text)
+        .enumerate()
+    {
         let id = field.id.as_str();
         let is_file = field.field_type == FormFieldType::File;
         let accent = Palette::accent();
         let muted = Palette::text_muted();
 
         let type_btn = button(
-            text(if is_file { t.tr("File", "文件") } else { t.tr("Text", "文本") })
-                .size(10)
-                .color(if is_file { accent } else { muted }),
+            text(if is_file {
+                t.tr("File", "文件")
+            } else {
+                t.tr("Text", "文本")
+            })
+            .size(10)
+            .color(if is_file { accent } else { muted }),
         )
-        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(id.to_owned())))
+        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(
+            id.to_owned(),
+        )))
         .style(move |_, _| iced::widget::button::Style {
             background: if is_file {
                 Some(Background::Color(Palette::accent_soft()))
@@ -227,13 +325,25 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
         })
         .padding([2, 6]);
 
-        let type_widget: Element<Message> = if text_only { Space::new().width(0).into() } else { type_btn.into() };
+        let type_widget: Element<Message> = if text_only {
+            Space::new().width(0).into()
+        } else {
+            type_btn.into()
+        };
 
         let value_widget: Element<Message> = if is_file {
-            let label = field.file_name.as_deref().unwrap_or_else(|| t.tr("Choose file…", "选择文件…"));
+            let label = match field.file_name.as_deref() {
+                Some(name) if field.file_data.is_none() && !tab.uploads.fields.contains_key(id) => {
+                    format!("{} {name}", t.tr("Select again…", "重新选择…"))
+                }
+                Some(name) => name.to_owned(),
+                None => t.tr("Choose files…", "选择多个文件…").to_owned(),
+            };
             row![
                 button(text(label).size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(id.to_owned())))
+                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(
+                        id.to_owned()
+                    )))
                     .style(|_, s| iced::widget::button::Style {
                         background: Some(Background::Color(
                             if matches!(s, iced::widget::button::Status::Hovered) {
@@ -269,7 +379,9 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
         let row_el = container(
             row![
                 checkbox(field.enabled)
-                    .on_toggle(move |_| Message::Request(RequestMsg::FormFieldToggled(id.to_owned())))
+                    .on_toggle(move |_| Message::Request(RequestMsg::FormFieldToggled(
+                        id.to_owned()
+                    )))
                     .size(14.0)
                     .spacing(0)
                     .style(move |_, status| checkbox_style(t, status)),
@@ -285,7 +397,9 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
                 value_widget,
                 preview_actions(tab, field),
                 button(icons::close().size(10).color(Palette::text_muted()))
-                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(id.to_owned())))
+                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(
+                        id.to_owned()
+                    )))
                     .style(iced::widget::button::text)
                     .padding([3, 6]),
             ]
@@ -317,7 +431,9 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
             button(
                 row![
                     text("+").size(13).color(Palette::accent()),
-                    text(t.tr(" Add field", "添加字段")).size(11).color(Palette::text_muted()),
+                    text(t.tr(" Add field", "添加字段"))
+                        .size(11)
+                        .color(Palette::text_muted()),
                 ]
                 .spacing(4)
                 .align_y(iced::Alignment::Center),
@@ -328,5 +444,7 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
         )
         .width(Length::Fill),
     );
-    crate::ui::components::scroll::vertical(t, col).height(Length::Fill).into()
+    crate::ui::components::scroll::vertical(t, col)
+        .height(Length::Fill)
+        .into()
 }

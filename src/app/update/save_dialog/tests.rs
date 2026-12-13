@@ -37,7 +37,13 @@ fn new_tab_with_url(state: &mut AppState, url: &str) -> String {
 }
 
 fn saved_in(state: &AppState, collection: &str) -> Vec<(String, Option<String>)> {
-    state.requests.get(collection).into_iter().flatten().map(|r| (r.name.clone(), r.group_id.clone())).collect()
+    state
+        .requests
+        .get(collection)
+        .into_iter()
+        .flatten()
+        .map(|r| (r.name.clone(), r.group_id.clone()))
+        .collect()
 }
 
 #[test]
@@ -45,9 +51,16 @@ fn without_a_location_nothing_is_saved() {
     let (mut state, _dir) = app();
     new_tab_with_url(&mut state, "https://api.example.com/users");
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
-    assert_eq!(state.save_dialog.as_ref().unwrap().parent, None, "no collection is guessed");
+    assert_eq!(
+        state.save_dialog.as_ref().unwrap().parent,
+        None,
+        "no collection is guessed"
+    );
     dialog(&mut state, SaveDialogMsg::Confirm);
-    assert!(state.save_dialog.is_some(), "the dialog waits for a location");
+    assert!(
+        state.save_dialog.is_some(),
+        "the dialog waits for a location"
+    );
     assert!(state.requests.values().all(Vec::is_empty));
 }
 
@@ -63,7 +76,10 @@ fn the_dialog_saves_the_tab_it_was_opened_for() {
     assert_eq!(saved_in(&state, "other"), [("First".to_owned(), None)]);
     let first = state.tabs.tabs.iter().find(|t| t.id == first).unwrap();
     assert!(first.saved_as.as_ref().is_some_and(|(c, _)| c == "other"));
-    assert!(state.tabs.active_tab().saved_as.is_none(), "the tab in front stays unsaved");
+    assert!(
+        state.tabs.active_tab().saved_as.is_none(),
+        "the tab in front stays unsaved"
+    );
 }
 
 #[test]
@@ -76,11 +92,24 @@ fn ticking_new_collection_drops_the_picked_folder() {
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
     dialog(&mut state, SaveDialogMsg::ParentSelected(folder_id));
     dialog(&mut state, SaveDialogMsg::ToggleNewCollection);
-    dialog(&mut state, SaveDialogMsg::NewCollectionNameChanged("Billing".into()));
+    dialog(
+        &mut state,
+        SaveDialogMsg::NewCollectionNameChanged("Billing".into()),
+    );
     dialog(&mut state, SaveDialogMsg::Confirm);
-    let billing = state.collections.iter().find(|c| c.name == "Billing").unwrap().id.clone();
+    let billing = state
+        .collections
+        .iter()
+        .find(|c| c.name == "Billing")
+        .unwrap()
+        .id
+        .clone();
     assert_eq!(saved_in(&state, &billing).len(), 1);
-    assert_eq!(saved_in(&state, &billing)[0].1, None, "not filed under the old folder");
+    assert_eq!(
+        saved_in(&state, &billing)[0].1,
+        None,
+        "not filed under the old folder"
+    );
     assert!(saved_in(&state, "api").is_empty());
 }
 
@@ -97,7 +126,10 @@ fn a_tab_whose_collection_is_gone_asks_where_to_save() {
     state.collections.retain(|c| c.id != "api");
     state.requests.remove("api");
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
-    assert!(state.save_dialog.is_some(), "the save asks instead of writing an orphan");
+    assert!(
+        state.save_dialog.is_some(),
+        "the save asks instead of writing an orphan"
+    );
     let stored = storage::get_requests(&state.db(), "api").unwrap();
     assert_eq!(stored.len(), 1, "only the first save was written");
 }
@@ -112,7 +144,12 @@ fn a_saved_tab_saves_in_place_keeping_its_folder_and_order() {
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
     dialog(&mut state, SaveDialogMsg::ParentSelected(folder_id.clone()));
     dialog(&mut state, SaveDialogMsg::Confirm);
-    send(&mut state, Message::Request(RequestMsg::UrlChanged("https://api.example.com/users?page=2".into())));
+    send(
+        &mut state,
+        Message::Request(RequestMsg::UrlChanged(
+            "https://api.example.com/users?page=2".into(),
+        )),
+    );
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
     assert!(state.save_dialog.is_none());
     let saved = &state.requests["api"];
@@ -133,14 +170,23 @@ fn the_close_dialog_saves_a_saved_tab_in_place_and_closes_it() {
     dialog(&mut state, SaveDialogMsg::ParentSelected("api".into()));
     dialog(&mut state, SaveDialogMsg::Confirm);
 
-    send(&mut state, Message::Request(RequestMsg::UrlChanged("https://api.example.com/two".into())));
+    send(
+        &mut state,
+        Message::Request(RequestMsg::UrlChanged("https://api.example.com/two".into())),
+    );
     send(&mut state, Message::Request(RequestMsg::CloseCurrentTab));
     assert_eq!(state.close_confirm_tab.as_deref(), Some(tab_id.as_str()));
 
     send(&mut state, Message::Request(RequestMsg::SaveAndCloseTab));
-    assert!(state.close_confirm_tab.is_none(), "the question is answered");
+    assert!(
+        state.close_confirm_tab.is_none(),
+        "the question is answered"
+    );
     assert!(state.save_dialog.is_none(), "a saved tab needs no name");
-    assert!(!state.tabs.tabs.iter().any(|t| t.id == tab_id), "the tab closed");
+    assert!(
+        !state.tabs.tabs.iter().any(|t| t.id == tab_id),
+        "the tab closed"
+    );
     assert_eq!(saved_in(&state, "api"), [("One".to_owned(), None)]);
     assert_eq!(state.requests["api"][0].url, "https://api.example.com/two");
 }
@@ -157,13 +203,25 @@ fn the_close_dialog_saves_a_new_tab_through_the_dialog_then_closes_it() {
 
     send(&mut state, Message::Request(RequestMsg::SaveAndCloseTab));
     assert!(state.close_confirm_tab.is_none());
-    assert!(state.save_dialog.is_some(), "a new tab needs a name and a place");
+    assert!(
+        state.save_dialog.is_some(),
+        "a new tab needs a name and a place"
+    );
     assert_eq!(state.close_after_save.as_deref(), Some(tab_id.as_str()));
 
     dialog(&mut state, SaveDialogMsg::Close);
-    assert!(state.close_after_save.is_none(), "dismissing cancels the close");
-    assert!(state.tabs.tabs.iter().any(|t| t.id == tab_id), "the tab stays open");
-    assert!(state.requests.values().all(Vec::is_empty), "nothing was written");
+    assert!(
+        state.close_after_save.is_none(),
+        "dismissing cancels the close"
+    );
+    assert!(
+        state.tabs.tabs.iter().any(|t| t.id == tab_id),
+        "the tab stays open"
+    );
+    assert!(
+        state.requests.values().all(Vec::is_empty),
+        "nothing was written"
+    );
 
     send(&mut state, Message::Request(RequestMsg::CloseCurrentTab));
     send(&mut state, Message::Request(RequestMsg::SaveAndCloseTab));
@@ -171,6 +229,9 @@ fn the_close_dialog_saves_a_new_tab_through_the_dialog_then_closes_it() {
     dialog(&mut state, SaveDialogMsg::ParentSelected("other".into()));
     dialog(&mut state, SaveDialogMsg::Confirm);
     assert!(state.close_after_save.is_none());
-    assert!(!state.tabs.tabs.iter().any(|t| t.id == tab_id), "closed after the save");
+    assert!(
+        !state.tabs.tabs.iter().any(|t| t.id == tab_id),
+        "closed after the save"
+    );
     assert_eq!(saved_in(&state, "other"), [("New".to_owned(), None)]);
 }

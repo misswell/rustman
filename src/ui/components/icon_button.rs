@@ -56,7 +56,11 @@ pub fn icon_button_toggled<'a, M: 'a>(
     .style(move |_, status| style(t, status, on))
 }
 
-pub fn style(t: &Tokens, status: iced::widget::button::Status, on: bool) -> iced::widget::button::Style {
+pub fn style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+    on: bool,
+) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let hovered = on || matches!(status, Status::Hovered | Status::Pressed);
     iced::widget::button::Style {

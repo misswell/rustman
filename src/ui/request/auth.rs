@@ -100,18 +100,20 @@ fn choice(list: &[Choice], id: &str) -> Option<Choice> {
 
 fn localized_choices(list: &[Choice]) -> Vec<Choice> {
     let t = Palette::tokens();
-    list.iter().map(|c| Choice {
-        id: c.id,
-        label: match c.label {
-            "No Auth" => t.tr("No Auth", "无认证"),
-            "Bearer Token" => t.tr("Bearer Token", "Bearer 令牌"),
-            "Basic Auth" => t.tr("Basic Auth", "Basic 认证"),
-            "Digest Auth" => t.tr("Digest Auth", "Digest 认证"),
-            "Header" => t.tr("Header", "请求头"),
-            "Query Params" => t.tr("Query Params", "查询参数"),
-            _ => c.label,
-        },
-    }).collect()
+    list.iter()
+        .map(|c| Choice {
+            id: c.id,
+            label: match c.label {
+                "No Auth" => t.tr("No Auth", "无认证"),
+                "Bearer Token" => t.tr("Bearer Token", "Bearer 令牌"),
+                "Basic Auth" => t.tr("Basic Auth", "Basic 认证"),
+                "Digest Auth" => t.tr("Digest Auth", "Digest 认证"),
+                "Header" => t.tr("Header", "请求头"),
+                "Query Params" => t.tr("Query Params", "查询参数"),
+                _ => c.label,
+            },
+        })
+        .collect()
 }
 
 pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<'a, Message> {
@@ -133,207 +135,244 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let fields: Element<Message> = match &tab.auth_type {
-        AuthType::Bearer => column![
-            labeled_input("Token", t.tr("Paste a token", "粘贴令牌"), &tab.bearer_token, |s| {
-                Message::Request(RequestMsg::BearerTokenChanged(s))
-            }),
-            hint(t.tr("Sent as  Authorization: Bearer <token>", "作为 Authorization: Bearer <token> 发送")),
-        ]
-        .spacing(6)
-        .into(),
-
-        AuthType::Basic => {
-            let (eye_icon, eye_tip) = if tab.show_basic_pass {
-                (eye_closed(), t.tr("Hide password", "隐藏密码"))
-            } else {
-                (eye(), t.tr("Show password", "显示密码"))
-            };
-
-            column![
-                labeled_input(t.tr("Username", "用户名"), t.tr("Username", "用户名"), &tab.basic_user, |s| {
-                    Message::Request(RequestMsg::BasicUserChanged(s))
-                }),
-                row![
-                    labeled_input_secure(
-                        t.tr("Password", "密码"),
-                        t.tr("Password", "密码"),
-                        &tab.basic_pass,
-                        !tab.show_basic_pass,
-                        |s| { Message::Request(RequestMsg::BasicPassChanged(s)) }
-                    ),
-                    tip(
-                        button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
-                            .on_press_maybe((!tab.basic_pass.is_empty()).then_some(
-                                Message::Request(RequestMsg::ToggleBasicPassVisibility)
-                            ))
-                            .style(styles::ghost_button)
-                            .padding(6),
-                        eye_tip,
-                    ),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                hint(t.tr("Sent as  Authorization: Basic base64(username:password)", "作为 Authorization: Basic base64(username:password) 发送")),
-            ]
-            .spacing(6)
-            .into()
-        }
-
-        AuthType::Digest => {
-            let (eye_icon, eye_tip) = if tab.show_digest_pass {
-                (eye_closed(), t.tr("Hide password", "隐藏密码"))
-            } else {
-                (eye(), t.tr("Show password", "显示密码"))
-            };
-
-            column![
-                labeled_input(t.tr("Username", "用户名"), t.tr("Username", "用户名"), &tab.digest_user, |s| {
-                    Message::Request(RequestMsg::DigestUserChanged(s))
-                }),
-                row![
-                    labeled_input_secure(
-                        t.tr("Password", "密码"),
-                        t.tr("Password", "密码"),
-                        &tab.digest_pass,
-                        !tab.show_digest_pass,
-                        |s| { Message::Request(RequestMsg::DigestPassChanged(s)) }
-                    ),
-                    tip(
-                        button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
-                            .on_press_maybe((!tab.digest_pass.is_empty()).then_some(
-                                Message::Request(RequestMsg::ToggleDigestPassVisibility)
-                            ))
-                            .style(styles::ghost_button)
-                            .padding(6),
-                        eye_tip,
-                    ),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                hint(t.tr("Responds to a server Digest challenge", "响应服务器的 Digest 认证质询")),
-            ]
-            .spacing(6)
-            .into()
-        }
-
-        AuthType::Ntlm => {
-            let (eye_icon, eye_tip) = if tab.show_ntlm_pass {
-                (eye_closed(), t.tr("Hide password", "隐藏密码"))
-            } else {
-                (eye(), t.tr("Show password", "显示密码"))
-            };
-
-            column![
+    let fields: Element<Message> =
+        match &tab.auth_type {
+            AuthType::Bearer => column![
                 labeled_input(
-                    t.tr("Username", "用户名"),
-                    t.tr("Username", "用户名"),
-                    &tab.ntlm_user,
-                    |s| Message::Request(RequestMsg::NtlmUserChanged(s)),
-                ),
-                row![
-                    labeled_input_secure(
-                        t.tr("Password", "密码"),
-                        t.tr("Password", "密码"),
-                        &tab.ntlm_pass,
-                        !tab.show_ntlm_pass,
-                        |s| Message::Request(RequestMsg::NtlmPassChanged(s)),
-                    ),
-                    tip(
-                        button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
-                            .on_press_maybe((!tab.ntlm_pass.is_empty()).then_some(
-                                Message::Request(RequestMsg::ToggleNtlmPassVisibility),
-                            ))
-                            .style(styles::ghost_button)
-                            .padding(6),
-                        eye_tip,
-                    ),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                labeled_input(
-                    t.tr("Domain", "域"),
-                    t.tr("Optional AD domain", "可选 AD 域"),
-                    &tab.ntlm_domain,
-                    |s| Message::Request(RequestMsg::NtlmDomainChanged(s)),
+                    "Token",
+                    t.tr("Paste a token", "粘贴令牌"),
+                    &tab.bearer_token,
+                    |s| { Message::Request(RequestMsg::BearerTokenChanged(s)) }
                 ),
                 hint(t.tr(
-                    "Negotiates NTLM over one HTTP/1.1 connection",
-                    "通过单个 HTTP/1.1 连接协商 NTLM",
+                    "Sent as  Authorization: Bearer <token>",
+                    "作为 Authorization: Bearer <token> 发送"
                 )),
             ]
             .spacing(6)
-            .into()
-        }
+            .into(),
 
-        AuthType::ApiKey => column![
-            labeled_input(t.tr("Key", "键"), "e.g. X-API-Key", &tab.api_key_name, |s| {
-                Message::Request(RequestMsg::ApiKeyNameChanged(s))
-            }),
-            labeled_input(t.tr("Value", "值"), t.tr("Paste the key", "粘贴密钥"), &tab.api_key_value, |s| {
-                Message::Request(RequestMsg::ApiKeyValueChanged(s))
-            }),
-            row![
-                field_label(t.tr("Add to", "添加到")),
-                pick_list(
-                    key_locations.clone(),
-                    choice(&key_locations, tab.api_key_location.as_str()),
-                    |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
-                        c.id.to_owned()
-                    ))
-                )
-                .text_size(TEXT_SM)
-                .padding([5, 10])
-                .style(styles::pick_list)
-                .width(180),
+            AuthType::Basic => {
+                let (eye_icon, eye_tip) = if tab.show_basic_pass {
+                    (eye_closed(), t.tr("Hide password", "隐藏密码"))
+                } else {
+                    (eye(), t.tr("Show password", "显示密码"))
+                };
+
+                column![
+                    labeled_input(
+                        t.tr("Username", "用户名"),
+                        t.tr("Username", "用户名"),
+                        &tab.basic_user,
+                        |s| { Message::Request(RequestMsg::BasicUserChanged(s)) }
+                    ),
+                    row![
+                        labeled_input_secure(
+                            t.tr("Password", "密码"),
+                            t.tr("Password", "密码"),
+                            &tab.basic_pass,
+                            !tab.show_basic_pass,
+                            |s| { Message::Request(RequestMsg::BasicPassChanged(s)) }
+                        ),
+                        tip(
+                            button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
+                                .on_press_maybe((!tab.basic_pass.is_empty()).then_some(
+                                    Message::Request(RequestMsg::ToggleBasicPassVisibility)
+                                ))
+                                .style(styles::ghost_button)
+                                .padding(6),
+                            eye_tip,
+                        ),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    hint(t.tr(
+                        "Sent as  Authorization: Basic base64(username:password)",
+                        "作为 Authorization: Basic base64(username:password) 发送"
+                    )),
+                ]
+                .spacing(6)
+                .into()
+            }
+
+            AuthType::Digest => {
+                let (eye_icon, eye_tip) = if tab.show_digest_pass {
+                    (eye_closed(), t.tr("Hide password", "隐藏密码"))
+                } else {
+                    (eye(), t.tr("Show password", "显示密码"))
+                };
+
+                column![
+                    labeled_input(
+                        t.tr("Username", "用户名"),
+                        t.tr("Username", "用户名"),
+                        &tab.digest_user,
+                        |s| { Message::Request(RequestMsg::DigestUserChanged(s)) }
+                    ),
+                    row![
+                        labeled_input_secure(
+                            t.tr("Password", "密码"),
+                            t.tr("Password", "密码"),
+                            &tab.digest_pass,
+                            !tab.show_digest_pass,
+                            |s| { Message::Request(RequestMsg::DigestPassChanged(s)) }
+                        ),
+                        tip(
+                            button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
+                                .on_press_maybe((!tab.digest_pass.is_empty()).then_some(
+                                    Message::Request(RequestMsg::ToggleDigestPassVisibility)
+                                ))
+                                .style(styles::ghost_button)
+                                .padding(6),
+                            eye_tip,
+                        ),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    hint(t.tr(
+                        "Responds to a server Digest challenge",
+                        "响应服务器的 Digest 认证质询"
+                    )),
+                ]
+                .spacing(6)
+                .into()
+            }
+
+            AuthType::Ntlm => {
+                let (eye_icon, eye_tip) = if tab.show_ntlm_pass {
+                    (eye_closed(), t.tr("Hide password", "隐藏密码"))
+                } else {
+                    (eye(), t.tr("Show password", "显示密码"))
+                };
+
+                column![
+                    labeled_input(
+                        t.tr("Username", "用户名"),
+                        t.tr("Username", "用户名"),
+                        &tab.ntlm_user,
+                        |s| Message::Request(RequestMsg::NtlmUserChanged(s)),
+                    ),
+                    row![
+                        labeled_input_secure(
+                            t.tr("Password", "密码"),
+                            t.tr("Password", "密码"),
+                            &tab.ntlm_pass,
+                            !tab.show_ntlm_pass,
+                            |s| Message::Request(RequestMsg::NtlmPassChanged(s)),
+                        ),
+                        tip(
+                            button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
+                                .on_press_maybe((!tab.ntlm_pass.is_empty()).then_some(
+                                    Message::Request(RequestMsg::ToggleNtlmPassVisibility),
+                                ))
+                                .style(styles::ghost_button)
+                                .padding(6),
+                            eye_tip,
+                        ),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    labeled_input(
+                        t.tr("Domain", "域"),
+                        t.tr("Optional AD domain", "可选 AD 域"),
+                        &tab.ntlm_domain,
+                        |s| Message::Request(RequestMsg::NtlmDomainChanged(s)),
+                    ),
+                    hint(t.tr(
+                        "Negotiates NTLM over one HTTP/1.1 connection",
+                        "通过单个 HTTP/1.1 连接协商 NTLM",
+                    )),
+                ]
+                .spacing(6)
+                .into()
+            }
+
+            AuthType::ApiKey => column![
+                labeled_input(
+                    t.tr("Key", "键"),
+                    "e.g. X-API-Key",
+                    &tab.api_key_name,
+                    |s| { Message::Request(RequestMsg::ApiKeyNameChanged(s)) }
+                ),
+                labeled_input(
+                    t.tr("Value", "值"),
+                    t.tr("Paste the key", "粘贴密钥"),
+                    &tab.api_key_value,
+                    |s| { Message::Request(RequestMsg::ApiKeyValueChanged(s)) }
+                ),
+                row![
+                    field_label(t.tr("Add to", "添加到")),
+                    pick_list(
+                        key_locations.clone(),
+                        choice(&key_locations, tab.api_key_location.as_str()),
+                        |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
+                            c.id.to_owned()
+                        ))
+                    )
+                    .text_size(TEXT_SM)
+                    .padding([5, 10])
+                    .style(styles::pick_list)
+                    .width(180),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
             ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(6)
-        .into(),
+            .spacing(6)
+            .into(),
 
-        AuthType::Cookie => column![
-            labeled_input(
-                "Cookie",
-                "name=value; other=value",
-                &tab.cookie_string,
-                |s| { Message::Request(RequestMsg::CookieStringChanged(s)) }
-            ),
-            hint(t.tr("Sent as the Cookie header on every request from this tab", "此标签页的每次请求均作为 Cookie 头发送")),
-        ]
-        .spacing(6)
-        .into(),
-
-        AuthType::JwtUser => column![
-            labeled_input(t.tr("Subject", "主题"), t.tr("sub claim, e.g. user-42", "sub 声明，例如 user-42"), &tab.jwt_subject, |s| {
-                Message::Request(RequestMsg::JwtSubjectChanged(s))
-            }),
-            labeled_input(t.tr("Secret", "密钥"), t.tr("HMAC signing secret", "HMAC 签名密钥"), &tab.jwt_secret, |s| {
-                Message::Request(RequestMsg::JwtSecretChanged(s))
-            }),
-            row![
-                field_label(t.tr("Algorithm", "算法")),
-                pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
-                    Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
-                })
-                .text_size(TEXT_SM)
-                .padding([5, 10])
-                .style(styles::pick_list)
-                .width(120),
+            AuthType::Cookie => column![
+                labeled_input(
+                    "Cookie",
+                    "name=value; other=value",
+                    &tab.cookie_string,
+                    |s| { Message::Request(RequestMsg::CookieStringChanged(s)) }
+                ),
+                hint(t.tr(
+                    "Sent as the Cookie header on every request from this tab",
+                    "此标签页的每次请求均作为 Cookie 头发送"
+                )),
             ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            hint(t.tr("A fresh token is signed for every request (exp = now + 1h)", "每次请求都会签发新令牌（exp = now + 1h）")),
-        ]
-        .spacing(6)
-        .into(),
+            .spacing(6)
+            .into(),
 
-        AuthType::OAuth1 => oauth1_fields(tab),
-        AuthType::OAuth2 => oauth_fields(tab, profiles),
-        AuthType::AwsSigV4 => aws_sigv4_fields(tab),
-        AuthType::None => no_auth(),
-    };
+            AuthType::JwtUser => column![
+                labeled_input(
+                    t.tr("Subject", "主题"),
+                    t.tr("sub claim, e.g. user-42", "sub 声明，例如 user-42"),
+                    &tab.jwt_subject,
+                    |s| { Message::Request(RequestMsg::JwtSubjectChanged(s)) }
+                ),
+                labeled_input(
+                    t.tr("Secret", "密钥"),
+                    t.tr("HMAC signing secret", "HMAC 签名密钥"),
+                    &tab.jwt_secret,
+                    |s| { Message::Request(RequestMsg::JwtSecretChanged(s)) }
+                ),
+                row![
+                    field_label(t.tr("Algorithm", "算法")),
+                    pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
+                        Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
+                    })
+                    .text_size(TEXT_SM)
+                    .padding([5, 10])
+                    .style(styles::pick_list)
+                    .width(120),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                hint(t.tr(
+                    "A fresh token is signed for every request (exp = now + 1h)",
+                    "每次请求都会签发新令牌（exp = now + 1h）"
+                )),
+            ]
+            .spacing(6)
+            .into(),
+
+            AuthType::OAuth1 => oauth1_fields(tab),
+            AuthType::OAuth2 => oauth_fields(tab, profiles),
+            AuthType::AwsSigV4 => aws_sigv4_fields(tab),
+            AuthType::None => no_auth(),
+        };
 
     let col = column![type_picker, fields].spacing(10);
 
@@ -441,7 +480,9 @@ fn aws_sigv4_fields(tab: &RequestTabState) -> Element<'_, Message> {
                 Message::Request(RequestMsg::AwsSigV4Changed(field, changed))
             })
         });
-    iced::widget::Column::with_children(inputs).spacing(6).into()
+    iced::widget::Column::with_children(inputs)
+        .spacing(6)
+        .into()
 }
 
 fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'static, Message> {
@@ -450,7 +491,10 @@ fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'st
     let t = Palette::tokens();
     let mut choices = ProfileChoice::options(profiles, t);
     choices.insert(0, ProfileChoice::none(t));
-    let selected = choices.iter().find(|choice| choice.id == tab.oauth_profile_id).cloned();
+    let selected = choices
+        .iter()
+        .find(|choice| choice.id == tab.oauth_profile_id)
+        .cloned();
     let needs_profile = selected.is_none() || tab.oauth_profile_id.is_empty();
     let picker = pick_list(choices, selected, |choice| {
         Message::Request(RequestMsg::OAuthProfileChanged(choice.id))
@@ -460,15 +504,26 @@ fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'st
     .padding([5, 10])
     .style(styles::pick_list)
     .width(Length::Fill);
-    let settings = button(t, t.tr("OAuth Settings", "OAuth 设置"), Variant::Secondary, Size::Regular)
-        .on_press(Message::Settings(SettingsMsg::OAuth(OAuthMsg::Open(tab.oauth_profile_id.clone()))));
+    let settings = button(
+        t,
+        t.tr("OAuth Settings", "OAuth 设置"),
+        Variant::Secondary,
+        Size::Regular,
+    )
+    .on_press(Message::Settings(SettingsMsg::OAuth(OAuthMsg::Open(
+        tab.oauth_profile_id.clone(),
+    ))));
     let mut fields = column![
         row![field_label(t.tr("Profile", "配置")), picker, settings]
             .spacing(8)
             .align_y(Alignment::Center)
-    ].spacing(6);
+    ]
+    .spacing(6);
     if profiles.is_empty() {
-        fields = fields.push(hint(t.tr("Add a profile in OAuth Settings.", "请在 OAuth 设置中添加配置。")));
+        fields = fields.push(hint(t.tr(
+            "Add a profile in OAuth Settings.",
+            "请在 OAuth 设置中添加配置。",
+        )));
     } else if needs_profile {
         fields = fields.push(hint(t.tr(
             "Choose a local profile for this request.",
@@ -484,13 +539,19 @@ fn no_auth() -> Element<'static, Message> {
         column![
             icons::lock().size(20).color(Palette::text_subtle()),
             Space::new().height(crate::ui::theme::SPACE_XS),
-            text(Palette::tokens().tr("This request does not use authorization", "此请求不使用认证"))
-                .size(TEXT_MD)
-                .color(Palette::text_muted()),
-            text(Palette::tokens().tr("Pick an authentication type above to configure this request.", "在上方选择认证类型来配置此请求。"))
-                .size(TEXT_CAPTION)
-                .color(Palette::text_subtle())
-                .align_x(Alignment::Center),
+            text(Palette::tokens().tr(
+                "This request does not use authorization",
+                "此请求不使用认证"
+            ))
+            .size(TEXT_MD)
+            .color(Palette::text_muted()),
+            text(Palette::tokens().tr(
+                "Pick an authentication type above to configure this request.",
+                "在上方选择认证类型来配置此请求。"
+            ))
+            .size(TEXT_CAPTION)
+            .color(Palette::text_subtle())
+            .align_x(Alignment::Center),
         ]
         .spacing(4)
         .max_width(420)

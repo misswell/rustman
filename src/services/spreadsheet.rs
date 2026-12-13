@@ -86,7 +86,11 @@ pub fn parse_first_sheet(bytes: &[u8]) -> Result<ParsedSheet, String> {
                     break;
                 }
             }
-            dimensions.end.0.saturating_sub(dimensions.start.0).saturating_add(1)
+            dimensions
+                .end
+                .0
+                .saturating_sub(dimensions.start.0)
+                .saturating_add(1)
         }
         Sheets::Xlsb(x) => {
             let mut cells = x.worksheet_cells_reader(&name).map_err(|e| e.to_string())?;
@@ -96,7 +100,11 @@ pub fn parse_first_sheet(bytes: &[u8]) -> Result<ParsedSheet, String> {
                     break;
                 }
             }
-            dimensions.end.0.saturating_sub(dimensions.start.0).saturating_add(1)
+            dimensions
+                .end
+                .0
+                .saturating_sub(dimensions.start.0)
+                .saturating_add(1)
         }
         Sheets::Xls(_) | Sheets::Ods(_) => {
             // These formats only parse whole; the range comes back built.
@@ -104,7 +112,10 @@ pub fn parse_first_sheet(bytes: &[u8]) -> Result<ParsedSheet, String> {
             let (top, left) = range.start().unwrap_or((0, 0));
             let offset = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
             for (row, col, value) in range.used_cells() {
-                let position = (top.saturating_add(offset(row)), left.saturating_add(offset(col)));
+                let position = (
+                    top.saturating_add(offset(row)),
+                    left.saturating_add(offset(col)),
+                );
                 if !grid.put(position, value.to_string()) {
                     break;
                 }
@@ -118,14 +129,20 @@ pub fn parse_first_sheet(bytes: &[u8]) -> Result<ParsedSheet, String> {
 fn layout(name: &str, grid: &Grid, total_rows: u32) -> ParsedSheet {
     let shown = grid.rows.len();
     let summary = if grid.cut {
-        format!("{name} · first {shown} of {total_rows} rows, up to {MAX_COLUMNS} columns · save the file for the rest")
+        format!(
+            "{name} · first {shown} of {total_rows} rows, up to {MAX_COLUMNS} columns · save the file for the rest"
+        )
     } else {
         format!("{name} · {shown} row{}", if shown == 1 { "" } else { "s" })
     };
     let mut lines = grid.rows.iter().map(|cells| line(cells));
     let header = lines.next().unwrap_or_default();
     let body = lines.collect::<Vec<_>>().join("\n");
-    ParsedSheet { summary, header, body }
+    ParsedSheet {
+        summary,
+        header,
+        body,
+    }
 }
 
 fn line(cells: &[String]) -> String {
@@ -209,19 +226,35 @@ mod tests {
         let sheet = parse_first_sheet(&xlsx).expect("should parse as a spreadsheet");
 
         assert_eq!(sheet.summary, "Sheet1 · 2 rows");
-        assert_eq!(sheet.header, format!("Name{}Age", " ".repeat(CELL_CHARS - 4 + COLUMN_GAP)));
-        assert_eq!(sheet.body, format!("Alice{}30", " ".repeat(CELL_CHARS - 5 + COLUMN_GAP)));
+        assert_eq!(
+            sheet.header,
+            format!("Name{}Age", " ".repeat(CELL_CHARS - 4 + COLUMN_GAP))
+        );
+        assert_eq!(
+            sheet.body,
+            format!("Alice{}30", " ".repeat(CELL_CHARS - 5 + COLUMN_GAP))
+        );
     }
 
     #[test]
     fn a_sheet_spanning_the_whole_grid_previews_only_its_corner() {
         let mut grid = Grid::default();
         assert!(grid.put((0, 0), "a".into()));
-        assert!(grid.put((0, 16_383), "far right".into()), "a far column is skipped, not fatal");
-        assert!(!grid.put((1_048_575, 16_383), "far corner".into()), "reading stops past the last row");
+        assert!(
+            grid.put((0, 16_383), "far right".into()),
+            "a far column is skipped, not fatal"
+        );
+        assert!(
+            !grid.put((1_048_575, 16_383), "far corner".into()),
+            "reading stops past the last row"
+        );
         assert_eq!(grid.rows, [vec!["a".to_owned()]]);
         let sheet = layout("Big", &grid, 1_048_576);
-        assert!(sheet.summary.starts_with("Big · first 1 of 1048576 rows"), "{}", sheet.summary);
+        assert!(
+            sheet.summary.starts_with("Big · first 1 of 1048576 rows"),
+            "{}",
+            sheet.summary
+        );
     }
 
     #[test]

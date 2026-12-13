@@ -16,7 +16,10 @@ pub(super) fn handle(state: &mut AppState, msg: UrlMsg) -> Task<Message> {
         UrlMsg::HeaderNameChanged(name) => form.header_name = name,
         UrlMsg::HeaderValueChanged(value) => form.header_value = value,
         UrlMsg::Submitted => return submit(state),
-        UrlMsg::Fetched { generation, outcome } => fetched(state, generation, outcome),
+        UrlMsg::Fetched {
+            generation,
+            outcome,
+        } => fetched(state, generation, outcome),
     }
     Task::none()
 }
@@ -39,7 +42,10 @@ fn submit(state: &mut AppState) -> Task<Message> {
     form.error = None;
     let (generation, cancel) = form.jobs.start(JobKind::Request);
     super::fetch_source(state, what, cancel, move |outcome| {
-        Message::Import(ImportMsg::Url(UrlMsg::Fetched { generation, outcome }))
+        Message::Import(ImportMsg::Url(UrlMsg::Fetched {
+            generation,
+            outcome,
+        }))
     })
 }
 
@@ -61,7 +67,10 @@ fn fetched(state: &mut AppState, generation: u64, outcome: Result<Fetched, Strin
             state.import_dialog_open = false;
             super::add(state, outcome);
         }
-        Ok(Fetched::Unchanged) => form.error = Some("The server answered 304 Not Modified and sent no document.".to_owned()),
+        Ok(Fetched::Unchanged) => {
+            form.error =
+                Some("The server answered 304 Not Modified and sent no document.".to_owned())
+        }
         Err(e) => form.error = Some(e),
     }
 }

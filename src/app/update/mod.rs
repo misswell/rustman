@@ -52,6 +52,9 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 /// Expanded editors DO dirty on content edits (their write-back mutates the
 /// snapshot); navigation/selection/search inside them does not.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
+    if let Message::Sidebar(crate::message::SidebarMsg::Postman(msg)) = message {
+        return matches!(msg, crate::state::postman::PostmanMsg::Saved(true));
+    }
     if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
         return crate::state::tabs::editor_message_edits_content(editor_msg);
     }
@@ -73,7 +76,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     !matches!(
         message,
         Message::App(
-            crate::message::AppMsg::DownloadProgress { .. }
+            crate::message::AppMsg::UploadProgress { .. }
+                | crate::message::AppMsg::SseUpdate { .. }
+                | crate::message::AppMsg::DownloadProgress { .. }
                 | crate::message::AppMsg::DownloadSaved { .. }
                 | crate::message::AppMsg::DownloadDestination { .. }
                 | crate::message::AppMsg::AutoSaveSession
@@ -157,6 +162,8 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::ResponseMsg::ViewerEdited(_)
                 | crate::message::ResponseMsg::ViewerPagePrev
                 | crate::message::ResponseMsg::ViewerPageNext
+                | crate::message::ResponseMsg::Inspect(_)
+                | crate::message::ResponseMsg::SseRaw(_)
                 | crate::message::ResponseMsg::ConsoleEdited(_)
         )
         // Sockets and their feeds are not part of the session. The palette
@@ -394,6 +401,7 @@ mod dirty_tests {
             )),
             ResponseMsg::ViewerPageNext,
             ResponseMsg::ViewerPagePrev,
+            ResponseMsg::Inspect(crate::state::response_view::inspect::Action::Tree),
             ResponseMsg::ConsoleEdited(iced::widget::text_editor::Action::SelectAll),
         ] {
             assert!(!marks_session_dirty(&Message::Response(msg)));

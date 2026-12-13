@@ -202,10 +202,10 @@ const DARK_METHODS: MethodColors = MethodColors {
 };
 
 const DARK_STATUS: StatusColors = StatusColors {
-    success: Color::from_rgb(0.133, 0.773, 0.478),      // #22c57a
-    warning: Color::from_rgb(0.984, 0.749, 0.184),      // #fbbf2f
+    success: Color::from_rgb(0.133, 0.773, 0.478), // #22c57a
+    warning: Color::from_rgb(0.984, 0.749, 0.184), // #fbbf2f
     client_error: Color::from_rgb(0.976, 0.502, 0.204), // #f98034
-    error: Color::from_rgb(0.973, 0.443, 0.443),        // #f87171
+    error: Color::from_rgb(0.973, 0.443, 0.443),   // #f87171
 };
 
 const LIGHT_METHODS: MethodColors = MethodColors {
@@ -218,10 +218,10 @@ const LIGHT_METHODS: MethodColors = MethodColors {
 };
 
 const LIGHT_STATUS: StatusColors = StatusColors {
-    success: Color::from_rgb(0.082, 0.502, 0.239),      // #15803d
-    warning: Color::from_rgb(0.631, 0.384, 0.027),      // #a16207
+    success: Color::from_rgb(0.082, 0.502, 0.239), // #15803d
+    warning: Color::from_rgb(0.631, 0.384, 0.027), // #a16207
     client_error: Color::from_rgb(0.761, 0.255, 0.047), // #c2410c
-    error: Color::from_rgb(0.725, 0.110, 0.110),        // #b91c1c
+    error: Color::from_rgb(0.725, 0.110, 0.110),   // #b91c1c
 };
 
 pub const THEMES: &[ThemeSpec] = &[
@@ -483,12 +483,15 @@ impl Tokens {
     pub fn for_language(idx: usize, language: crate::ui::i18n::Language) -> &'static Tokens {
         use crate::ui::i18n::Language;
         static ALL: std::sync::LazyLock<Vec<[Tokens; 2]>> = std::sync::LazyLock::new(|| {
-            THEMES.iter().map(|spec| {
-                let english = Tokens::from_spec(spec);
-                let mut chinese = english;
-                chinese.language = Language::SimplifiedChinese;
-                [english, chinese]
-            }).collect()
+            THEMES
+                .iter()
+                .map(|spec| {
+                    let english = Tokens::from_spec(spec);
+                    let mut chinese = english;
+                    chinese.language = Language::SimplifiedChinese;
+                    [english, chinese]
+                })
+                .collect()
         });
         &ALL[idx.min(ALL.len() - 1)][usize::from(language == Language::SimplifiedChinese)]
     }
@@ -537,7 +540,11 @@ impl Tokens {
             accent_fill: accent_fill(spec),
             error_fill: error_fill(spec),
             error_soft: soft(spec.status.error, spec.dark),
-            surface_hover: mix(spec.surface_high, spec.text, if spec.dark { 0.05 } else { 0.035 }),
+            surface_hover: mix(
+                spec.surface_high,
+                spec.text,
+                if spec.dark { 0.05 } else { 0.035 },
+            ),
             on_raised: raised_tokens(spec, raised),
             scrim: if spec.dark {
                 Color::from_rgba(0.0, 0.0, 0.0, 0.5)
@@ -552,7 +559,6 @@ impl Tokens {
             syntax: syntax_colors(spec, accent_text),
         }
     }
-
 
     /// Text color for a status code: 2xx success, 3xx accent, 4xx orange,
     /// 5xx and network failure (0) red.
@@ -615,7 +621,9 @@ const ERROR_FILL_MIN_SATURATION: f32 = 0.65;
 fn error_fill(spec: &ThemeSpec) -> Color {
     let (hue, saturation, mut lightness) = hsl(spec.status.error);
     let saturation = saturation.max(ERROR_FILL_MIN_SATURATION);
-    while lightness > 0.0 && contrast(Color::WHITE, from_hsl(hue, saturation, lightness)) < ERROR_FILL_CONTRAST {
+    while lightness > 0.0
+        && contrast(Color::WHITE, from_hsl(hue, saturation, lightness)) < ERROR_FILL_CONTRAST
+    {
         lightness -= 0.01;
     }
     from_hsl(hue, saturation, lightness.max(0.0))
@@ -671,7 +679,11 @@ fn raised_tokens(spec: &ThemeSpec, raised: Color) -> RaisedTokens {
     let m = spec.methods;
     let st = spec.status;
     RaisedTokens {
-        border: if spec.dark { spec.border } else { spec.border_subtle },
+        border: if spec.dark {
+            spec.border
+        } else {
+            spec.border_subtle
+        },
         text_muted: lift(spec.text_muted, 4.5),
         hover: mix(raised, spec.text, if spec.dark { 0.06 } else { 0.04 }),
         selected: if spec.dark {
@@ -767,28 +779,29 @@ impl Palette {
     /// default styles (dropdown menus, scrollbars, plain text). Built once
     /// per theme; iced asks for it every frame.
     pub fn iced_theme() -> iced::Theme {
-        static ICED_THEMES: std::sync::LazyLock<Vec<iced::Theme>> = std::sync::LazyLock::new(|| {
-            THEMES
-                .iter()
-                .enumerate()
-                .map(|(idx, spec)| {
-                    let t = Tokens::for_theme(idx);
-                    // The window clear color is the canvas, so any gap
-                    // between widgets is the same flat color as the panes.
-                    iced::Theme::custom(
-                        spec.name,
-                        iced::theme::Palette {
-                            background: t.canvas,
-                            text: t.text,
-                            primary: t.accent,
-                            success: t.status.success,
-                            warning: t.status.warning,
-                            danger: t.status.error,
-                        },
-                    )
-                })
-                .collect()
-        });
+        static ICED_THEMES: std::sync::LazyLock<Vec<iced::Theme>> =
+            std::sync::LazyLock::new(|| {
+                THEMES
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, spec)| {
+                        let t = Tokens::for_theme(idx);
+                        // The window clear color is the canvas, so any gap
+                        // between widgets is the same flat color as the panes.
+                        iced::Theme::custom(
+                            spec.name,
+                            iced::theme::Palette {
+                                background: t.canvas,
+                                text: t.text,
+                                primary: t.accent,
+                                success: t.status.success,
+                                warning: t.status.warning,
+                                danger: t.status.error,
+                            },
+                        )
+                    })
+                    .collect()
+            });
         ICED_THEMES[Self::theme_idx()].clone()
     }
 
@@ -944,9 +957,16 @@ mod contrast_tests {
             );
             let name = spec.name;
             assert!(contrast(Color::WHITE, t.error_fill) >= 4.5, "{name}: rest");
-            assert!(contrast(Color::WHITE, hover) >= 4.5, "{name}: hover {:.2}", contrast(Color::WHITE, hover));
+            assert!(
+                contrast(Color::WHITE, hover) >= 4.5,
+                "{name}: hover {:.2}",
+                contrast(Color::WHITE, hover)
+            );
             let (hue, saturation, _) = hsl(t.error_fill);
-            assert!(!(15.0..345.0).contains(&hue) && saturation >= 0.6, "{name}: hue {hue:.0}, saturation {saturation:.2}");
+            assert!(
+                !(15.0..345.0).contains(&hue) && saturation >= 0.6,
+                "{name}: hue {hue:.0}, saturation {saturation:.2}"
+            );
         }
     }
 
@@ -977,7 +997,11 @@ mod contrast_tests {
     #[test]
     fn body_text_clears_4_5_on_all_three_surfaces() {
         for (name, t) in tokens() {
-            for (surface, bg) in [("canvas", t.canvas), ("surface", t.surface), ("raised", t.raised)] {
+            for (surface, bg) in [
+                ("canvas", t.canvas),
+                ("surface", t.surface),
+                ("raised", t.raised),
+            ] {
                 let ratio = contrast(t.text, bg);
                 assert!(ratio >= 4.5, "{name}: text on {surface} {ratio:.2}:1");
             }
@@ -1028,7 +1052,11 @@ mod contrast_tests {
         assert_eq!(t.status_color(302), t.accent_text);
         assert_eq!(t.status_color(422), t.status.client_error);
         assert_eq!(t.status_color(503), t.status.error);
-        assert_eq!(t.status_color(0), t.status.error, "network failure reads as an error");
+        assert_eq!(
+            t.status_color(0),
+            t.status.error,
+            "network failure reads as an error"
+        );
         assert_eq!(t.status_color(101), t.text_muted);
     }
 
@@ -1040,7 +1068,11 @@ mod contrast_tests {
         assert_eq!(m.for_method("OPTIONS"), m.other);
         assert_eq!(m.for_method("HEAD"), m.other);
         let t = Tokens::for_theme(0);
-        assert_eq!(t.method_color("ws"), t.accent_text, "sockets use the accent");
+        assert_eq!(
+            t.method_color("ws"),
+            t.accent_text,
+            "sockets use the accent"
+        );
     }
 
     /// `readable` leaves passing colors alone and lifts failing ones just
@@ -1060,7 +1092,10 @@ mod contrast_tests {
         let pale = Color::from_rgb(0.7, 0.6, 1.0);
         let deepened = readable(pale, white_bg, 4.5);
         assert!(contrast(deepened, white_bg) >= 4.5);
-        assert!(deepened.g < pale.g, "moves toward black on a light background");
+        assert!(
+            deepened.g < pale.g,
+            "moves toward black on a light background"
+        );
     }
 
     /// Code is read as text, on the editor's canvas background.
@@ -1068,7 +1103,13 @@ mod contrast_tests {
     fn syntax_colors_read_on_the_editor_background() {
         for (name, t) in tokens() {
             let s = t.syntax;
-            for (part, color) in [("key", s.key), ("string", s.string), ("number", s.number), ("literal", s.literal), ("punctuation", s.punctuation)] {
+            for (part, color) in [
+                ("key", s.key),
+                ("string", s.string),
+                ("number", s.number),
+                ("literal", s.literal),
+                ("punctuation", s.punctuation),
+            ] {
                 let ratio = contrast(color, t.canvas);
                 assert!(ratio >= 4.5, "{name}: syntax {part} {ratio:.2}:1");
             }
@@ -1080,7 +1121,10 @@ mod contrast_tests {
     fn primary_button_labels_clear_4_5() {
         for (name, t) in tokens() {
             let ratio = contrast(t.on_accent, t.accent_fill);
-            assert!(ratio >= 4.5, "{name}: on_accent on accent_fill {ratio:.2}:1");
+            assert!(
+                ratio >= 4.5,
+                "{name}: on_accent on accent_fill {ratio:.2}:1"
+            );
         }
     }
 
@@ -1126,7 +1170,10 @@ mod contrast_tests {
     #[test]
     fn text_reads_on_raised_row_tints() {
         for (name, t) in tokens() {
-            for (tint, bg) in [("hover", t.on_raised.hover), ("selected", t.on_raised.selected)] {
+            for (tint, bg) in [
+                ("hover", t.on_raised.hover),
+                ("selected", t.on_raised.selected),
+            ] {
                 let ratio = contrast(t.text, bg);
                 assert!(ratio >= 4.5, "{name}: text on raised {tint} {ratio:.2}:1");
                 let muted = contrast(t.on_raised.text_muted, bg);

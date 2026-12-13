@@ -74,7 +74,10 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         all.push(feed.messages());
     }
     if state.mcp_http_child.is_some() || state.mcp_http_startup.is_some() {
-        all.push(iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::App(crate::message::AppMsg::McpHttpPoll)));
+        all.push(
+            iced::time::every(std::time::Duration::from_secs(1))
+                .map(|_| Message::App(crate::message::AppMsg::McpHttpPoll)),
+        );
     }
     if !code_editor_focused {
         all.push(event::listen_with(tab_key));

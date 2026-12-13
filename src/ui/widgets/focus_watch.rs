@@ -5,9 +5,9 @@
 //! editor's own tree state, where a view cannot see it, so this wrapper reads
 //! it on every event and reports each change as a message.
 
+use iced::advanced::text::highlighter::PlainText;
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use iced::advanced::text::highlighter::PlainText;
 use iced::widget::text_editor;
 use iced::{Element, Event, Length, Rectangle, Size, Vector};
 
@@ -41,7 +41,8 @@ where
     }
 }
 
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message, Theme, Renderer>
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for FocusWatch<'_, Message, Theme, Renderer>
 where
     Message: Clone,
     Renderer: renderer::Renderer,
@@ -116,10 +117,12 @@ where
         // started the edit.
         // This wrapper only ever holds the URL bar's text editor, whose state
         // this is; the child outlives neither the tab nor the diff.
-        let focused = tree
-            .children
-            .first()
-            .map(|child| child.state.downcast_ref::<text_editor::State<PlainText>>().is_focused());
+        let focused = tree.children.first().map(|child| {
+            child
+                .state
+                .downcast_ref::<text_editor::State<PlainText>>()
+                .is_focused()
+        });
         let watched = tree.state.downcast_mut::<Watched>();
         if let Some(focused) = focused
             && watched.focused != Some(focused)

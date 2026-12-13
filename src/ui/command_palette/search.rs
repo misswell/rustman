@@ -129,7 +129,11 @@ fn score(text: &str, query: &str) -> Option<u8> {
         return Some(0);
     }
     let at = text.find(query)?;
-    let word_start = at == 0 || !text[..at].chars().next_back().is_some_and(char::is_alphanumeric);
+    let word_start = at == 0
+        || !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
     Some(match (at, word_start) {
         (0, _) => 3,
         (_, true) => 2,
@@ -140,7 +144,10 @@ fn score(text: &str, query: &str) -> Option<u8> {
 /// A match on the name outranks any match on secondary text.
 fn rank(name: &str, secondary: &[&str], query: &str) -> Option<u8> {
     let named = score(&name.to_lowercase(), query).map(|s| s + 3);
-    let other = secondary.iter().filter_map(|s| score(&s.to_lowercase(), query)).max();
+    let other = secondary
+        .iter()
+        .filter_map(|s| score(&s.to_lowercase(), query))
+        .max();
     named.max(other)
 }
 
@@ -234,7 +241,10 @@ fn commands(query: &str, browsing: bool, t: &Tokens) -> Vec<Hit> {
         }
     };
     if browsing {
-        return (0..COMMANDS.len()).filter(|&i| COMMANDS[i].suggested).map(hit).collect();
+        return (0..COMMANDS.len())
+            .filter(|&i| COMMANDS[i].suggested)
+            .map(hit)
+            .collect();
     }
     let ranked = COMMANDS
         .iter()
@@ -281,7 +291,10 @@ mod tests {
     }
 
     fn labels(hits: &[Hit], group: Group) -> Vec<&str> {
-        hits.iter().filter(|h| h.group == group).map(|h| h.label.as_str()).collect()
+        hits.iter()
+            .filter(|h| h.group == group)
+            .map(|h| h.label.as_str())
+            .collect()
     }
 
     #[test]
@@ -300,12 +313,18 @@ mod tests {
             tokens: Tokens::for_theme(0),
             tabs: Vec::new(),
             open: HashSet::new(),
-            requests: vec![request("1", "Deactivate user", "/users/3"), request("2", "User settings", "/settings")],
+            requests: vec![
+                request("1", "Deactivate user", "/users/3"),
+                request("2", "User settings", "/settings"),
+            ],
             history: &history,
             now_ms: 0,
         };
         let hits = search(&corpus, "user");
-        assert_eq!(labels(&hits, Group::Requests), vec!["User settings", "Deactivate user"]);
+        assert_eq!(
+            labels(&hits, Group::Requests),
+            vec!["User settings", "Deactivate user"]
+        );
         let groups: Vec<Group> = hits.iter().map(|h| h.group).collect();
         assert!(groups.windows(2).all(|w| w[0] <= w[1]), "{groups:?}");
     }
@@ -328,15 +347,29 @@ mod tests {
                 path: String::new(),
             }],
             open: HashSet::from(["1"]),
-            requests: vec![request("1", "Who am I", "/auth/me"), request("2", "Login", "/auth/login")],
+            requests: vec![
+                request("1", "Who am I", "/auth/me"),
+                request("2", "Login", "/auth/login"),
+            ],
             history: &history,
             now_ms: 0,
         };
         let hits = search(&corpus, "auth");
         assert_eq!(labels(&hits, Group::Tabs), vec!["Who am I"]);
-        assert_eq!(labels(&hits, Group::Requests), vec!["Login"], "the open request is only a tab");
-        let history: Vec<&Target> = hits.iter().filter(|h| h.group == Group::History).map(|h| &h.target).collect();
-        assert_eq!(history, vec![&Target::History("h1".into()), &Target::History("h3".into())]);
+        assert_eq!(
+            labels(&hits, Group::Requests),
+            vec!["Login"],
+            "the open request is only a tab"
+        );
+        let history: Vec<&Target> = hits
+            .iter()
+            .filter(|h| h.group == Group::History)
+            .map(|h| &h.target)
+            .collect();
+        assert_eq!(
+            history,
+            vec![&Target::History("h1".into()), &Target::History("h3".into())]
+        );
         assert_eq!(hits[0].end, End::Shortcut("Alt 2".into()));
     }
 
@@ -351,10 +384,19 @@ mod tests {
             history: &history,
             now_ms: 0,
         };
-        let hit = search(&corpus, "auth").into_iter().find(|h| h.group == Group::History).unwrap();
+        let hit = search(&corpus, "auth")
+            .into_iter()
+            .find(|h| h.group == Group::History)
+            .unwrap();
         assert_eq!(hit.label, "/auth/me");
         assert_eq!(hit.host.as_deref(), Some("127.0.0.1:18931"));
-        assert_eq!(hit.end, End::Status { code: 200, ago: "50 min ago".into() });
+        assert_eq!(
+            hit.end,
+            End::Status {
+                code: 200,
+                ago: "50 min ago".into()
+            }
+        );
     }
 
     #[test]

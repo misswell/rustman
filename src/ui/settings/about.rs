@@ -86,7 +86,9 @@ fn download_progress<'a>(
         });
     column![
         bar,
-        text(detail).size(TEXT_CAPTION).color(t.on_raised.text_muted),
+        text(detail)
+            .size(TEXT_CAPTION)
+            .color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XS / 2.0)
     .width(Length::Fixed(180.0))
@@ -109,7 +111,10 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
     // like it does nothing.
     let (description, control): (String, Element<'a, Message>) = match &state.update {
         UpdateState::Idle => (
-            t.tr("Not checked yet", "尚未检查").to_owned(),
+            state.chrome.update_check_error.as_deref().map_or_else(
+                || t.tr("Not checked yet", "尚未检查").to_owned(),
+                |error| format!("{} · {error}", t.tr("Update check failed", "检查更新失败")),
+            ),
             action(
                 t.tr("Check for updates", "检查更新").to_owned(),
                 Variant::Secondary,
@@ -189,7 +194,10 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
             super::setting_row_text(
                 t,
                 t.tr("Updates", "更新"),
-                super::hint(t, description),
+                super::hint(
+                    t,
+                    format!("{description}\n{}", crate::ui::update_chip::source_hint(t)),
+                ),
                 control,
             ),
             super::setting_row(
@@ -327,6 +335,16 @@ mod tests {
         state.update = UpdateState::Idle;
         let texts = rendered(&state);
         assert!(texts.contains(&check), "idle offers a check: {:?}", texts);
+        assert!(texts.iter().any(|s| {
+            s.contains("GitHub") && s.contains("misswell/rustman") && s.contains("SHA-256")
+        }));
+        state.chrome.update_check_error = Some("missing SHA256SUMS".to_owned());
+        assert!(
+            rendered(&state)
+                .iter()
+                .any(|s| s.contains("missing SHA256SUMS"))
+        );
+        state.chrome.update_check_error = None;
 
         state.update = UpdateState::Ready("0.5.2-beta.5".to_owned());
         let texts = rendered(&state);

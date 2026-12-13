@@ -472,7 +472,11 @@ mod tests {
         assert_eq!(short_method("DELETE"), "DEL");
         assert_eq!(short_method("PATCH"), "PAT");
         for kept in ["GET", "POST", "PUT", "HEAD"] {
-            assert_eq!(short_method(kept), kept, "four characters or fewer stay whole");
+            assert_eq!(
+                short_method(kept),
+                kept,
+                "four characters or fewer stay whole"
+            );
         }
     }
 
@@ -483,7 +487,8 @@ mod tests {
             .map(|m| Measured::new(short_method(m.as_str()), TEXT_CAPTION, Face::Mono).width())
             .fold(0.0, f32::max);
         for method in HttpMethod::all() {
-            let label = Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
+            let label =
+                Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
             assert!(
                 *METHOD_LABEL >= label,
                 "{} needs {:.1}px in {:.1}px",
@@ -551,9 +556,11 @@ mod tests {
             label: Measured::new("New Request", TEXT_MD, Face::Regular),
             fitted: None,
         };
-        let mut renderer = iced::futures::executor::block_on(
-            <iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")),
-        )
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
         .expect("software renderer");
         let mut ui = UserInterface::build(
             body(t, &line),

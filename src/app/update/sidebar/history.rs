@@ -13,11 +13,18 @@ use crate::state::tabs::RequestTabState;
 
 pub(super) fn open(state: &mut AppState, id: String) -> Task<Message> {
     let Some(store) = &state.store else {
-        state.status_message = Some("History is unavailable: the database couldn't be opened".into());
+        state.status_message =
+            Some("History is unavailable: the database couldn't be opened".into());
         return Task::none();
     };
-    let read = store.read(move |store| storage::history_entry(store.connection(), &id).map_err(StoreError::new));
-    Task::perform(read, |result| Message::Sidebar(SidebarMsg::HistoryRequestLoaded(result.map(|e| e.map(Box::new)))))
+    let read = store.read(move |store| {
+        storage::history_entry(store.connection(), &id).map_err(StoreError::new)
+    });
+    Task::perform(read, |result| {
+        Message::Sidebar(SidebarMsg::HistoryRequestLoaded(
+            result.map(|e| e.map(Box::new)),
+        ))
+    })
 }
 
 pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntry>>, String>) {
@@ -25,7 +32,14 @@ pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntr
         Ok(Some(entry)) => {
             open_as_draft(state, &entry);
             if !entry.omitted.is_empty() {
-                state.status_message = Some(entry.omitted.iter().map(omitted_note).collect::<Vec<_>>().join(" · "));
+                state.status_message = Some(
+                    entry
+                        .omitted
+                        .iter()
+                        .map(omitted_note)
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                );
             }
         }
         Ok(None) => state.status_message = Some("That history entry no longer exists".into()),
@@ -70,17 +84,23 @@ mod tests {
 
     /// The messages `task` ends with, as the runtime would deliver them.
     fn outputs(task: Task<Message>) -> Vec<Message> {
-        let Some(stream) = iced_runtime::task::into_stream(task) else { return Vec::new() };
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
-            stream
-                .filter_map(|action| async move {
-                    match action {
-                        Action::Output(message) => Some(message),
-                        _ => None,
-                    }
-                })
-                .collect(),
-        )
+        let Some(stream) = iced_runtime::task::into_stream(task) else {
+            return Vec::new();
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(
+                stream
+                    .filter_map(|action| async move {
+                        match action {
+                            Action::Output(message) => Some(message),
+                            _ => None,
+                        }
+                    })
+                    .collect(),
+            )
     }
 
     fn recorded(state: &mut AppState, entry: &HistoryEntry) {
@@ -95,7 +115,11 @@ mod tests {
         recorded(&mut state, &entry);
         let tabs = state.tabs.tabs.len();
         let task = send(&mut state, SidebarMsg::HistoryEntryOpened(entry.id.clone()));
-        assert_eq!(state.tabs.tabs.len(), tabs, "nothing is read or built until the load finishes");
+        assert_eq!(
+            state.tabs.tabs.len(),
+            tabs,
+            "nothing is read or built until the load finishes"
+        );
         for message in outputs(task) {
             let _ = crate::app::update::update(&mut state, message);
         }
@@ -109,12 +133,29 @@ mod tests {
         let entry = rustman_testkit::history_entry();
         let tabs = state.tabs.tabs.len();
         for _ in 0..2 {
-            let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry.clone())))));
+            let _ = send(
+                &mut state,
+                SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry.clone())))),
+            );
         }
-        assert_eq!(state.tabs.tabs.len(), tabs + 2, "the second open doesn't just focus the first");
-        assert!(state.tabs.tabs[tabs..].iter().all(|t| t.saved_as.is_none() && t.id != entry.request.id));
-        let _ = crate::app::update::update(&mut state, Message::Request(crate::message::RequestMsg::SaveRequest));
-        assert!(state.save_dialog.is_some(), "saving asks where, instead of writing under the sender's id");
+        assert_eq!(
+            state.tabs.tabs.len(),
+            tabs + 2,
+            "the second open doesn't just focus the first"
+        );
+        assert!(
+            state.tabs.tabs[tabs..]
+                .iter()
+                .all(|t| t.saved_as.is_none() && t.id != entry.request.id)
+        );
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Request(crate::message::RequestMsg::SaveRequest),
+        );
+        assert!(
+            state.save_dialog.is_some(),
+            "saving asks where, instead of writing under the sender's id"
+        );
     }
 
     #[test]
@@ -129,7 +170,10 @@ mod tests {
             let _ = crate::app::update::update(&mut state, message);
         }
         assert_eq!(state.tabs.tabs.len(), tabs);
-        assert_eq!(state.status_message.as_deref(), Some("That history entry no longer exists"));
+        assert_eq!(
+            state.status_message.as_deref(),
+            Some("That history entry no longer exists")
+        );
     }
 
     /// The store runs reads and writes in the order they were asked for, so
@@ -147,7 +191,9 @@ mod tests {
         }
         assert_eq!(state.tabs.tabs.len(), tabs + 1);
         assert!(
-            crate::services::storage::history_summaries(&state.db(), 10).unwrap().is_empty(),
+            crate::services::storage::history_summaries(&state.db(), 10)
+                .unwrap()
+                .is_empty(),
             "and the clear landed"
         );
     }
@@ -166,7 +212,10 @@ mod tests {
                 bytes: 2048,
             },
         ];
-        let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry)))));
+        let _ = send(
+            &mut state,
+            SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry)))),
+        );
         let size = |bytes| human_size(bytes);
         assert_eq!(
             state.status_message,

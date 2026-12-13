@@ -58,6 +58,7 @@ fn fail_before_sending(state: &mut AppState, tab_id: &str, error: String) {
     };
     tab.jobs.cancel(JobKind::Request);
     tab.is_loading = false;
+    tab.upload_progress = None;
     tab.set_response(
         crate::domain::response::HttpResponse {
             error: Some(error),
@@ -145,14 +146,14 @@ fn start_request(
         request.collection_id.clone_from(collection_id);
     }
     let environment = state.active_env().cloned();
-    let timeout = state.request_timeout();
-
     let Some(tab) = state.tabs.get_mut(&tab_id) else {
         return Task::none();
     };
     tab.is_loading = true;
     tab.download_progress = None;
+    tab.upload_progress = None;
     tab.download_saved = None;
+    tab.sse.begin();
     tab.response = None;
     tab.test_results.clear();
     tab.script_error = None;
@@ -160,21 +161,60 @@ fn start_request(
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
 
     let tab_id = tab.id.clone();
-    if let Some(path) = download {
+    let binary = (request.body_type == BodyType::Binary)
+        .then(|| tab.uploads.binary.clone())
+        .flatten();
+    let fields: Vec<_> = request
+        .form_data_fields
+        .iter()
+        .filter(|f| {
+            request.body_type == BodyType::FormData
+                && f.enabled
+                && f.field_type == crate::domain::request::FormFieldType::File
+                && f.file_data.is_none()
+        })
+        .filter_map(|f| {
+            tab.uploads
+                .fields
+                .get(&f.id)
+                .map(|path| (f.id.clone(), path.clone()))
+        })
+        .collect();
+    let uploading = binary.is_some() || !fields.is_empty();
+    if download.is_some() || uploading {
         use futures_util::SinkExt as _;
         return Task::stream(iced::stream::channel(
             8,
             move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
                 let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+                // Retain the latest byte count without queuing a GUI event for every chunk.
+                let (upload_tx, mut upload_rx) = tokio::sync::watch::channel(None);
+                let (sse_tx, mut sse_rx) = tokio::sync::mpsc::unbounded_channel();
+                let sse = rustman_http::SseOptions::new(move |update| {
+                    let _ = sse_tx.send(update);
+                });
+                let upload = uploading.then(|| {
+                    let mut upload = rustman_http::RequestUpload::new(move |progress| {
+                        upload_tx.send_replace(Some(progress));
+                    });
+                    if let Some(path) = binary {
+                        upload = upload.binary(path);
+                    }
+                    for (id, path) in fields {
+                        upload = upload.field(id, path);
+                    }
+                    upload
+                });
                 let options = SendRequestOptions {
-                    timeout: Some(timeout),
+                    timeout: None,
                     record_history: true,
-                    download: Some(rustman_http::ResponseDownload::new(
-                        path.clone(),
-                        move |progress| {
+                    upload,
+                    sse: Some(sse),
+                    download: download.clone().map(|path| {
+                        rustman_http::ResponseDownload::new(path, move |progress| {
                             let _ = tx.try_send((progress.received, progress.total));
-                        },
-                    )),
+                        })
+                    }),
                     ..SendRequestOptions::default()
                 };
                 let service_cancel = cancel.clone();
@@ -185,10 +225,17 @@ fn start_request(
                     tokio::select! {
                         biased;
                         _ = cancel.cancelled() => return,
+                        Some(update) = sse_rx.recv() => {
+                            let _ = output.send(Message::App(AppMsg::SseUpdate {
+                                tab_id: tab_id.clone(),
+                                generation,
+                                update,
+                            })).await;
+                        }
                         result = &mut send => {
                             let result = match result {
                                 Ok(outcome) => {
-                                    if outcome.response.error.is_none() {
+                                    if let Some(path) = download && outcome.response.error.is_none() {
                                         let _ = output.send(Message::App(AppMsg::DownloadSaved { tab_id: tab_id.clone(), generation, path })).await;
                                     }
                                     HttpResult { tab_id, outcome }
@@ -199,6 +246,14 @@ fn start_request(
                             let _ = output.send(Message::App(AppMsg::HttpResponse { generation, result: Box::new(result) })).await;
                             return;
                         }
+                        Ok(()) = upload_rx.changed() => {
+                            let latest = *upload_rx.borrow_and_update();
+                            if let Some(progress) = latest {
+                                let _ = output.send(Message::App(AppMsg::UploadProgress {
+                                    tab_id: tab_id.clone(), generation, progress,
+                                })).await;
+                            }
+                        }
                         Some((received, total)) = rx.recv() => {
                             let _ = output.send(Message::App(AppMsg::DownloadProgress { tab_id: tab_id.clone(), generation, received, total })).await;
                         }
@@ -207,39 +262,55 @@ fn start_request(
             },
         ));
     }
-    Task::perform(
-        async move {
+    use futures_util::SinkExt as _;
+    Task::stream(iced::stream::channel(
+        16,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            let (sse_tx, mut sse_rx) = tokio::sync::mpsc::unbounded_channel();
+            let sse = rustman_http::SseOptions::new(move |update| {
+                let _ = sse_tx.send(update);
+            });
             let service_cancel = cancel.clone();
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => None,
-                outcome = service.send_draft(
-                    request,
-                    environment,
-                    SendRequestOptions {
-                        timeout: Some(timeout),
-                        record_history: true,
-                        ..SendRequestOptions::default()
-                    },
-                    service_cancel,
-                    Origin::Gui,
-                ) => {
-                    Some(match outcome {
-                        Ok(outcome) => HttpResult { tab_id, outcome },
-                        Err(rustman_service::ServiceError::Cancelled) => return None,
-                        Err(error) => send_error_result(tab_id, error.to_string()),
-                    })
+            let send = service.send_draft(
+                request,
+                environment,
+                SendRequestOptions {
+                    timeout: None,
+                    record_history: true,
+                    sse: Some(sse),
+                    ..SendRequestOptions::default()
+                },
+                service_cancel,
+                Origin::Gui,
+            );
+            tokio::pin!(send);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return,
+                    Some(update) = sse_rx.recv() => {
+                        let _ = output.send(Message::App(AppMsg::SseUpdate {
+                            tab_id: tab_id.clone(),
+                            generation,
+                            update,
+                        })).await;
+                    }
+                    result = &mut send => {
+                        let result = match result {
+                            Ok(outcome) => HttpResult { tab_id, outcome },
+                            Err(rustman_service::ServiceError::Cancelled) => return,
+                            Err(error) => send_error_result(tab_id, error.to_string()),
+                        };
+                        let _ = output.send(Message::App(AppMsg::HttpResponse {
+                            generation,
+                            result: Box::new(result),
+                        })).await;
+                        return;
+                    }
                 }
             }
         },
-        move |outcome| match outcome {
-            Some(result) => Message::App(AppMsg::HttpResponse {
-                generation,
-                result: Box::new(result),
-            }),
-            None => Message::App(AppMsg::Noop),
-        },
-    )
+    ))
 }
 
 fn send_error_result(tab_id: String, error: String) -> HttpResult {

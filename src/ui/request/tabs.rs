@@ -15,20 +15,22 @@ use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
 
-const TABS: [(RequestTab, &str, &str); 5] = [
+const TABS: [(RequestTab, &str, &str); 6] = [
     (RequestTab::Params, "Params", "参数"),
     (RequestTab::Headers, "Headers", "请求头"),
     (RequestTab::Body, "Body", "请求体"),
     (RequestTab::Auth, "Auth", "认证"),
     (RequestTab::Scripts, "Scripts", "脚本"),
+    (RequestTab::Network, "Network", "网络"),
 ];
 
-const BODY_TYPES: [(BodyType, &str, &str); 8] = [
+const BODY_TYPES: [(BodyType, &str, &str); 9] = [
     (BodyType::None, "None", "无"),
     (BodyType::Json, "JSON", "JSON"),
     (BodyType::Text, "Text", "文本"),
     (BodyType::Xml, "XML", "XML"),
     (BodyType::Html, "HTML", "HTML"),
+    (BodyType::Binary, "Raw Binary", "原始二进制"),
     (BodyType::FormData, "Form", "表单"),
     (BodyType::UrlEncoded, "URL Encoded", "URL 编码"),
     (BodyType::GraphQL, "GraphQL", "GraphQL"),
@@ -37,18 +39,38 @@ const BODY_TYPES: [(BodyType, &str, &str); 8] = [
 /// Width of the body-type menu panel.
 const BODY_MENU_WIDTH: f32 = 200.0;
 
-pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, open_menu: Option<MenuId>) -> Element<'a, Message> {
-    let bar = TABS.iter().fold(TabBar::new(t), |bar, (kind, english, chinese)| {
-        bar.tab(
-            Tab::new(t.tr(english, chinese), Message::Request(RequestMsg::TabSelected(kind.clone())))
+pub fn view<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+    open_menu: Option<MenuId>,
+) -> Element<'a, Message> {
+    let bar = TABS
+        .iter()
+        .fold(TabBar::new(t), |bar, (kind, english, chinese)| {
+            bar.tab(
+                Tab::new(
+                    t.tr(english, chinese),
+                    Message::Request(RequestMsg::TabSelected(kind.clone())),
+                )
                 .active(&tab.active_request_tab == kind)
                 .count(count(tab, kind)),
-        )
-    });
+            )
+        });
     match tab.active_request_tab {
-        RequestTab::Body => bar.trailing(body_controls(tab, t, open_menu == Some(MenuId::BodyType))),
-        RequestTab::Params => bar.trailing(bulk_toggle(t, tab.params_bulk.is_some(), RequestMsg::ParamsBulkToggle)),
-        RequestTab::Headers => bar.trailing(bulk_toggle(t, tab.headers_bulk.is_some(), RequestMsg::HeadersBulkToggle)),
+        RequestTab::Body => {
+            bar.trailing(body_controls(tab, t, open_menu == Some(MenuId::BodyType)))
+        }
+        RequestTab::Params => bar.trailing(bulk_toggle(
+            t,
+            tab.params_bulk.is_some(),
+            RequestMsg::ParamsBulkToggle,
+        )),
+        RequestTab::Headers => bar.trailing(bulk_toggle(
+            t,
+            tab.headers_bulk.is_some(),
+            RequestMsg::HeadersBulkToggle,
+        )),
+        RequestTab::Network => bar,
         _ => bar,
     }
     .into()
@@ -58,7 +80,11 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, open_menu: Option<MenuI
 /// key or a value (`?=v` counts), a header needs a name.
 fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
     match kind {
-        RequestTab::Params => tab.params.iter().filter(|p| p.enabled && !p.is_blank()).count(),
+        RequestTab::Params => tab
+            .params
+            .iter()
+            .filter(|p| p.enabled && !p.is_blank())
+            .count(),
         RequestTab::Headers => {
             tab.headers.iter().filter(|h| h.enabled && !h.key.is_empty()).count()
                 // The mirrored auth row is a header the request sends.
@@ -69,13 +95,21 @@ fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
 }
 
 fn bulk_toggle(t: &Tokens, bulk: bool, msg: RequestMsg) -> Element<'_, Message> {
-    let label = if bulk { t.tr("Table view", "表格视图") } else { t.tr("Bulk edit", "批量编辑") };
+    let label = if bulk {
+        t.tr("Table view", "表格视图")
+    } else {
+        t.tr("Bulk edit", "批量编辑")
+    };
     button(t, label, Variant::Ghost, Size::Compact)
         .on_press(Message::Request(msg))
         .into()
 }
 
-fn body_controls<'a>(tab: &'a RequestTabState, t: &'a Tokens, menu_open: bool) -> Element<'a, Message> {
+fn body_controls<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+    menu_open: bool,
+) -> Element<'a, Message> {
     let mut controls = row![].spacing(SPACE_XS).align_y(Alignment::Center);
     if matches!(tab.body_type, BodyType::Json | BodyType::Xml) {
         let tooltip_text = if tab.body_type == BodyType::Json {
@@ -95,12 +129,21 @@ fn body_controls<'a>(tab: &'a RequestTabState, t: &'a Tokens, menu_open: bool) -
 }
 
 fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> Element<'a, Message> {
-    let trigger = menu::trigger(t, text(body_type_label(&tab.body_type, t)).size(TEXT_SM), open)
-        .on_press(Message::App(AppMsg::MenuToggled(MenuId::BodyType)));
+    let trigger = menu::trigger(
+        t,
+        text(body_type_label(&tab.body_type, t)).size(TEXT_SM),
+        open,
+    )
+    .on_press(Message::App(AppMsg::MenuToggled(MenuId::BodyType)));
     let panel = open.then(|| menu::panel(t, body_type_entries(tab, t), BODY_MENU_WIDTH));
     tooltip(
         t,
-        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
+        menu::popover(
+            trigger,
+            panel,
+            Align::End,
+            Message::App(AppMsg::MenuDismissed),
+        ),
         t.tr("Body type", "请求体类型"),
         None,
     )
@@ -110,9 +153,12 @@ fn body_type_entries<'a>(tab: &RequestTabState, t: &Tokens) -> Vec<Entry<'a, Mes
     let mut entries: Vec<Entry<'a, Message>> = BODY_TYPES
         .iter()
         .map(|(kind, english, chinese)| {
-            Item::new(t.tr(english, chinese), Message::Request(RequestMsg::BodyTypeChanged(kind.clone())))
-                .checked(&tab.body_type == kind)
-                .into()
+            Item::new(
+                t.tr(english, chinese),
+                Message::Request(RequestMsg::BodyTypeChanged(kind.clone())),
+            )
+            .checked(&tab.body_type == kind)
+            .into()
         })
         .collect();
     if matches!(
@@ -121,9 +167,12 @@ fn body_type_entries<'a>(tab: &RequestTabState, t: &Tokens) -> Vec<Entry<'a, Mes
     ) {
         entries.push(Entry::Separator);
         entries.push(
-            Item::new(t.tr("Indent with tabs", "使用制表符缩进"), Message::Request(RequestMsg::ToggleBodyIndentStyle))
-                .checked(tab.body_indent_tabs)
-                .into(),
+            Item::new(
+                t.tr("Indent with tabs", "使用制表符缩进"),
+                Message::Request(RequestMsg::ToggleBodyIndentStyle),
+            )
+            .checked(tab.body_indent_tabs)
+            .into(),
         );
     }
     entries
@@ -133,7 +182,9 @@ fn body_type_label(kind: &BodyType, t: &Tokens) -> &'static str {
     BODY_TYPES
         .iter()
         .find(|(entry, _, _)| entry == kind)
-        .map_or(t.tr("None", "无"), |(_, english, chinese)| t.tr(english, chinese))
+        .map_or(t.tr("None", "无"), |(_, english, chinese)| {
+            t.tr(english, chinese)
+        })
 }
 
 #[cfg(test)]

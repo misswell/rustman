@@ -335,6 +335,7 @@ pub fn every_body_type() -> Vec<BodyType> {
         BodyType::Text,
         BodyType::Xml,
         BodyType::Html,
+        BodyType::Binary,
         BodyType::FormData,
         BodyType::UrlEncoded,
         BodyType::GraphQL,
@@ -346,6 +347,7 @@ pub fn every_body_type() -> Vec<BodyType> {
             | BodyType::Text
             | BodyType::Xml
             | BodyType::Html
+            | BodyType::Binary
             | BodyType::FormData
             | BodyType::UrlEncoded
             | BodyType::GraphQL => {}
@@ -406,6 +408,8 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         jwt_algo: "HS256".into(),
         pre_request_script: String::new(),
         test_script: String::new(),
+        timeout_ms: None,
+        follow_redirects: true,
         postman: None,
     }
 }
@@ -486,6 +490,8 @@ pub fn full_saved_request() -> SavedRequest {
         jwt_algo: "HS256".into(),
         pre_request_script: "env.set(\"started\", now())\n".into(),
         test_script: "test(\"ok\", status == 200)\n".into(),
+        timeout_ms: None,
+        follow_redirects: true,
         postman: None,
     }
 }

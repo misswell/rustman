@@ -42,11 +42,24 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ClickOutside<'_, M> {
         self.content.as_widget().size()
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -83,9 +96,13 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ClickOutside<'_, M> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        self.content
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -98,9 +115,15 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ClickOutside<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content
-            .as_widget()
-            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 
     fn overlay<'b>(
@@ -111,10 +134,13 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ClickOutside<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        let inner = self
-            .content
-            .as_widget_mut()
-            .overlay(&mut tree.children[0], layout, renderer, viewport, translation);
+        let inner = self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        );
         let guard = overlay::Element::new(Box::new(OutsideGuard {
             content: layout.bounds() + translation,
             on_outside: self.on_outside.clone(),
@@ -163,7 +189,12 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for OutsideGuard
         }
     }
 
-    fn mouse_interaction(&self, _layout: Layout<'_>, _cursor: mouse::Cursor, _renderer: &iced::Renderer) -> mouse::Interaction {
+    fn mouse_interaction(
+        &self,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
         mouse::Interaction::None
     }
 }
@@ -174,7 +205,8 @@ fn presses_outside(content: Rectangle, cursor: mouse::Cursor, event: &Event) -> 
     // must not leave an editor open behind it.
     let pressed = matches!(
         event,
-        Event::Mouse(mouse::Event::ButtonPressed(_)) | Event::Touch(iced::touch::Event::FingerPressed { .. })
+        Event::Mouse(mouse::Event::ButtonPressed(_))
+            | Event::Touch(iced::touch::Event::FingerPressed { .. })
     );
     pressed && !cursor.is_over(content)
 }
@@ -198,7 +230,11 @@ mod tests {
 
     #[test]
     fn presses_inside_the_field_are_not_outside() {
-        assert!(!presses_outside(FIELD, mouse::Cursor::Available(Point::new(120.0, 52.0)), &press()));
+        assert!(!presses_outside(
+            FIELD,
+            mouse::Cursor::Available(Point::new(120.0, 52.0)),
+            &press()
+        ));
     }
 
     #[test]
@@ -210,7 +246,10 @@ mod tests {
             Point::new(120.0, 80.0),
             Point::new(1_000.0, 700.0),
         ] {
-            assert!(presses_outside(FIELD, mouse::Cursor::Available(at), &press()), "{at:?}");
+            assert!(
+                presses_outside(FIELD, mouse::Cursor::Available(at), &press()),
+                "{at:?}"
+            );
         }
     }
 
@@ -221,14 +260,26 @@ mod tests {
 
     #[test]
     fn only_presses_report() {
-        let moves = Event::Mouse(mouse::Event::CursorMoved { position: Point::new(1_000.0, 700.0) });
+        let moves = Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(1_000.0, 700.0),
+        });
         let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
         let at = mouse::Cursor::Available(Point::new(1_000.0, 700.0));
-        assert!(!presses_outside(FIELD, at, &moves), "hovering does not commit");
+        assert!(
+            !presses_outside(FIELD, at, &moves),
+            "hovering does not commit"
+        );
         assert!(!presses_outside(FIELD, at, &release));
-        for button in [mouse::Button::Left, mouse::Button::Right, mouse::Button::Middle] {
+        for button in [
+            mouse::Button::Left,
+            mouse::Button::Right,
+            mouse::Button::Middle,
+        ] {
             let press = Event::Mouse(mouse::Event::ButtonPressed(button));
-            assert!(presses_outside(FIELD, at, &press), "{button:?} outside the field");
+            assert!(
+                presses_outside(FIELD, at, &press),
+                "{button:?} outside the field"
+            );
         }
     }
 }

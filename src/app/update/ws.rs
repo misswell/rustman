@@ -16,7 +16,9 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
         }
         WsMsg::TextFrame { tab_id, text } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id) {
-                tab.ws.messages.push(WsMessage::text(&text, WsFrame::Received));
+                tab.ws
+                    .messages
+                    .push(WsMessage::text(&text, WsFrame::Received));
             }
         }
         WsMsg::BinaryFrame { tab_id, data } => {
@@ -32,7 +34,10 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
         WsMsg::Error { tab_id, error } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id) {
                 disconnect(tab);
-                tab.ws.messages.push(WsMessage::text(&format!("Error: {error}"), WsFrame::Received));
+                tab.ws.messages.push(WsMessage::text(
+                    &format!("Error: {error}"),
+                    WsFrame::Received,
+                ));
             }
         }
     }
@@ -61,8 +66,20 @@ mod tests {
         let foreground = state.tabs.active_tab().id.clone();
         assert_ne!(background, foreground);
 
-        let _ = handle(&mut state, WsMsg::TextFrame { tab_id: background.clone(), text: "hi".into() });
-        let _ = handle(&mut state, WsMsg::Error { tab_id: "closed-tab".into(), error: "x".into() });
+        let _ = handle(
+            &mut state,
+            WsMsg::TextFrame {
+                tab_id: background.clone(),
+                text: "hi".into(),
+            },
+        );
+        let _ = handle(
+            &mut state,
+            WsMsg::Error {
+                tab_id: "closed-tab".into(),
+                error: "x".into(),
+            },
+        );
 
         let tab = |id: &str| state.tabs.tabs.iter().find(|t| t.id == id).unwrap();
         assert_eq!(tab(&background).ws.messages.len(), 1);
@@ -76,8 +93,14 @@ mod tests {
             feed.push(WsMessage::text(&i.to_string(), WsFrame::Received));
         }
         assert_eq!(feed.len(), crate::state::tabs::FEED_MESSAGES);
-        assert_eq!(feed.newest(usize::MAX).next().map(|(_, m)| m.text.as_str()), Some("5"));
-        assert_eq!(feed.newest(1).next().map(|(_, m)| m.text.as_str()), Some("1004"));
+        assert_eq!(
+            feed.newest(usize::MAX).next().map(|(_, m)| m.text.as_str()),
+            Some("5")
+        );
+        assert_eq!(
+            feed.newest(1).next().map(|(_, m)| m.text.as_str()),
+            Some("1004")
+        );
     }
 
     /// A message keeps its number as older ones are dropped and newer ones
@@ -94,7 +117,11 @@ mod tests {
         feed.clear();
         feed.push(WsMessage::text("after", WsFrame::Received));
         let numbers: Vec<u64> = feed.newest(10).map(|(seq, _)| seq).collect();
-        assert_eq!(numbers, [crate::state::tabs::FEED_MESSAGES as u64 + 5], "numbers are never reused");
+        assert_eq!(
+            numbers,
+            [crate::state::tabs::FEED_MESSAGES as u64 + 5],
+            "numbers are never reused"
+        );
     }
 
     #[test]
@@ -104,7 +131,11 @@ mod tests {
         let png = [0x89, 0x50, 0x4e, 0x47].repeat(5);
         let binary = WsMessage::binary(&png);
         assert_eq!(binary.frame, WsFrame::Binary);
-        assert!(binary.text.starts_with("binary · 20 B · 89 50 4e 47"), "{}", binary.text);
+        assert!(
+            binary.text.starts_with("binary · 20 B · 89 50 4e 47"),
+            "{}",
+            binary.text
+        );
         assert!(binary.text.ends_with(" …"), "past 16 bytes the hex is cut");
     }
 
@@ -130,8 +161,14 @@ mod tests {
             secret_keys: Default::default(),
             is_active: true,
         }];
-        state.tabs.active_tab_mut().set_url("wss://{{host}}/socket".to_owned());
-        let _ = crate::app::update::update(&mut state, Message::Request(crate::message::RequestMsg::WsConnect));
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("wss://{{host}}/socket".to_owned());
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Request(crate::message::RequestMsg::WsConnect),
+        );
         assert_eq!(state.tabs.active_tab().ws.url, "wss://echo.example/socket");
     }
 }

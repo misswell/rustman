@@ -162,6 +162,16 @@ pub struct SavedRequest {
     pub jwt_algo: String,
     pub pre_request_script: String,
     pub test_script: String,
+    /// This request's timeout, overriding the service default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Follow 3xx responses. Old saved requests default to the previous
+    /// behaviour.
+    #[serde(
+        default = "default_follow_redirects",
+        skip_serializing_if = "follow_redirects_is_default"
+    )]
+    pub follow_redirects: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub postman: Option<Box<PostmanRequestMetadata>>,
 }
@@ -227,9 +237,19 @@ impl SavedRequest {
             jwt_algo: default_jwt_algo(),
             pre_request_script: String::new(),
             test_script: String::new(),
+            timeout_ms: None,
+            follow_redirects: true,
             postman: None,
         }
     }
+}
+
+pub const fn default_follow_redirects() -> bool {
+    true
+}
+
+pub const fn follow_redirects_is_default(value: &bool) -> bool {
+    *value
 }
 
 #[cfg(test)]

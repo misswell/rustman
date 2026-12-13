@@ -1,0 +1,80 @@
+# Performance baseline and regression gates
+
+Measurements are acceptance evidence, not product guarantees. Compare the same
+machine, profile, feature set and fixture before and after a dependency or hot
+path change.
+
+## Current baseline
+
+Captured 2026-12-13 on macOS arm64 with Rust 1.95. The test profile used
+`CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_INCREMENTAL=0`. Startup and frame figures omit the native window and
+GPU. They exercise icon decode, the iced executor, SQLite load, editor creation,
+view, layout and CPU drawing.
+
+The baseline uses a new ignored benchmark fixture, not the user's live data:
+
+```sh
+benchdir=$(mktemp -d /tmp/rustman-bench-data.XXXXXX)
+RM_BENCH_DATA="$benchdir" cargo +1.95 test -p rustman --bin rustman \
+  bench_startup -- --ignored --nocapture
+RM_BENCH_DATA="$benchdir" cargo +1.95 test -p rustman --bin rustman \
+  bench_everyday -- --ignored --nocapture
+```
+
+| Scenario | Baseline |
+| --- | ---: |
+| Empty profile, process stages to first frame | 209.72 ms |
+| 50 tabs, 2,000 requests, process stages to first frame | 162.01 ms |
+| Empty profile, SQLite open + migrations | 1.67 ms |
+| 50-tab session autosave, including a 5 MiB body | 1.97 ms |
+| Postman import, 2,000 requests / 546,569 bytes, parse | 51.15 ms |
+| Postman import, update and display | 24.92 ms |
+| 10 MiB response, parse and viewer preparation | 525.75 ms |
+| 10 MiB response, `user-99999` whole-body search | 81.38 ms |
+| macOS universal DMG, Beta 16 | 43,471,860 bytes |
+| Beta 16 DMG SHA-256 | `555775e83cb0abab7c59205192f65cc2e04767c005b2c6916b84915955b9792a` |
+
+The 5 MiB request-body editor remains expensive: opening or switching to it
+measured about 840–887 ms of CPU draw, and formatting it measured 2,849 ms on
+the following frame. Treat this as a known baseline defect and do not allow a
+large increase while changing editor or response code.
+
+## Memory bounds
+
+- The ordinary response preview stops just past the configured cap, 10 MiB by
+  default. Send and save streams the full response to disk while retaining only
+  the bounded preview in memory.
+- Multipart and Raw Binary uploads read 64 KiB at a time. Progress callbacks
+  report selected-file bytes, and cancellation is checked between chunks.
+- SSE retains at most 4,096 events and 8 MiB of raw event text per tab. The
+  event view builds at most 200 recent widgets and raw text is displayed in a
+  256 KiB page.
+- History stores at most 10 MiB of a response body and omits larger request
+  bodies or form files.
+
+## Automated regression gate
+
+CI runs the ignored `bench_regression_gate` target on Linux x86_64. It uses
+deliberately generous five-second and fifteen-second ceilings for the
+2,000-request Postman parse and 10 MiB JSON preparation. These ceilings catch
+order-of-magnitude regressions on shared runners without treating cross-machine
+milliseconds as equivalent. The local measurements and procedures below remain
+the source of detailed comparison data.
+
+## Regression procedure
+
+1. Run the two benchmark commands in a fresh data directory before changing a
+   parser, resolver, transport, dependency tree or editor hot path.
+2. Run the same commands again on the final build. Keep the raw benchmark logs
+   with the commit or release verification record.
+3. Build release binaries and compare file sizes. A new heavy dependency needs
+   a measured binary-size and steady-memory comparison before merge.
+4. Exercise streaming upload and download with a file larger than available
+   RAM. Peak resident memory must follow the configured preview and chunk caps,
+   not the file size.
+5. Initialize JavaScript and other optional engines lazily. An idle workspace
+   must not create an interpreter context.
+
+The JavaScript runtime comparison and its measured limits are in
+[ADR-JAVASCRIPT-RUNTIME.md](ADR-JAVASCRIPT-RUNTIME.md).

@@ -8,7 +8,7 @@ use crate::{
     state::tabs::{RequestTabState, WsFrame, WsMessage},
     ui::{
         icons,
-        theme::{MONO, Palette, TEXT_SM, TEXT_CAPTION},
+        theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM},
         widgets::keyed_list::keyed_list,
     },
 };
@@ -48,17 +48,38 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let mut feed = column![].spacing(4).padding([8, 10]);
     let hidden = ws.messages.len().saturating_sub(FEED_SHOWN);
     if hidden > 0 {
-        feed = feed.push(text(format!("{}{}", hidden, Palette::tokens().tr(" earlier messages not shown", " 条更早的消息未显示"))).size(TEXT_CAPTION).color(Palette::text_subtle()));
+        feed = feed.push(
+            text(format!(
+                "{}{}",
+                hidden,
+                Palette::tokens().tr(" earlier messages not shown", " 条更早的消息未显示")
+            ))
+            .size(TEXT_CAPTION)
+            .color(Palette::text_subtle()),
+        );
     }
     if !ws.messages.is_empty() {
-        feed = feed.push(keyed_list(ws.messages.newest(FEED_SHOWN).map(|(seq, msg)| (seq, message_bubble(msg)))).spacing(4));
+        feed = feed.push(
+            keyed_list(
+                ws.messages
+                    .newest(FEED_SHOWN)
+                    .map(|(seq, msg)| (seq, message_bubble(msg))),
+            )
+            .spacing(4),
+        );
     } else {
         feed = feed.push(
             container(
                 text(if ws.connected {
-                    Palette::tokens().tr("Connected — send a message to start the feed", "已连接，发送消息以开始")
+                    Palette::tokens().tr(
+                        "Connected — send a message to start the feed",
+                        "已连接，发送消息以开始",
+                    )
                 } else {
-                    Palette::tokens().tr("Not connected. Hit Connect to open the socket.", "尚未连接。点击“连接”以打开连接。")
+                    Palette::tokens().tr(
+                        "Not connected. Hit Connect to open the socket.",
+                        "尚未连接。点击“连接”以打开连接。",
+                    )
                 })
                 .size(TEXT_SM)
                 .color(Palette::text_subtle()),
@@ -70,18 +91,23 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     }
 
     let send_row = row![
-        text_input(Palette::tokens().tr("Message to send…", "输入要发送的消息…"), &ws.draft)
-            .id(DRAFT_INPUT_ID)
-            .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
-            .on_submit(Message::Request(RequestMsg::WsSend))
-            .size(12)
-            .padding([8, 10])
-            .width(Length::Fill)
-            .style(crate::ui::styles::field_input),
+        text_input(
+            Palette::tokens().tr("Message to send…", "输入要发送的消息…"),
+            &ws.draft
+        )
+        .id(DRAFT_INPUT_ID)
+        .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
+        .on_submit(Message::Request(RequestMsg::WsSend))
+        .size(12)
+        .padding([8, 10])
+        .width(Length::Fill)
+        .style(crate::ui::styles::field_input),
         button(
             row![
                 icons::send().size(12).color(Color::WHITE),
-                text(Palette::tokens().tr("Send", "发送")).size(TEXT_SM).color(Color::WHITE),
+                text(Palette::tokens().tr("Send", "发送"))
+                    .size(TEXT_SM)
+                    .color(Color::WHITE),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -96,7 +122,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     column![
         status_bar,
-        crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), feed).height(Length::Fill),
+        crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), feed)
+            .height(Length::Fill),
         container(send_row).style(|_| container::Style {
             background: Some(Background::Color(Palette::background())),
             border: Border {
@@ -134,10 +161,16 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
 
     let bubble = container(
         column![
-            text(label).size(crate::ui::theme::TEXT_CAPTION).color(label_color),
+            text(label)
+                .size(crate::ui::theme::TEXT_CAPTION)
+                .color(label_color),
             text(msg.text.as_str())
                 .size(12)
-                .color(if msg.frame == WsFrame::Binary { Palette::text_muted() } else { Palette::text() })
+                .color(if msg.frame == WsFrame::Binary {
+                    Palette::text_muted()
+                } else {
+                    Palette::text()
+                })
                 .font(MONO),
         ]
         .spacing(2),

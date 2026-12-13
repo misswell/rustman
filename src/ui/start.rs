@@ -11,8 +11,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{Surface, card, tooltip::shortcut};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
-    LINE_LG, LINE_MD, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
+    SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
 const LOGO: &[u8] = include_bytes!("../../public/rustman-logo.svg");
@@ -23,17 +23,27 @@ const ROW: f32 = 52.0;
 const LIFT: f32 = 64.0;
 
 /// Shortcut labels on the card: focus the URL, import cURL, the palette.
-static KEYS: LazyLock<[String; 3]> = LazyLock::new(|| [shortcut("L"), shortcut("I"), shortcut("K")]);
+static KEYS: LazyLock<[String; 3]> =
+    LazyLock::new(|| [shortcut("L"), shortcut("I"), shortcut("K")]);
 
 pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
-        svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
+        svg(svg::Handle::from_memory(LOGO))
+            .width(CONTROL_LG)
+            .height(CONTROL_LG),
         column![
-            text(t.tr("Get started", "开始使用")).size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
-            text(t.tr("Everything stays on this machine. No account, no telemetry.", "所有数据都保存在本机。无需账号，也不会收集遥测数据。"))
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
-                .color(t.text_muted),
+            text(t.tr("Get started", "开始使用"))
+                .size(TEXT_XL)
+                .line_height(line(LINE_LG))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            text(t.tr(
+                "Everything stays on this machine. No account, no telemetry.",
+                "所有数据都保存在本机。无需账号，也不会收集遥测数据。"
+            ))
+            .size(TEXT_MD)
+            .line_height(line(LINE_MD))
+            .color(t.text_muted),
         ],
     ]
     .spacing(SPACE_LG)
@@ -43,7 +53,10 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::file_plus(),
             t.tr("New request", "新建请求"),
-            detail(t, t.tr("Type a URL in the bar above", "在上方地址栏输入 URL")),
+            detail(
+                t,
+                t.tr("Type a URL in the bar above", "在上方地址栏输入 URL")
+            ),
             Some(&KEYS[0]),
             Message::App(AppMsg::FocusUrlBar),
         ),
@@ -51,7 +64,10 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::curl(),
             t.tr("Import cURL", "导入 cURL"),
-            detail(t, t.tr("Paste a cURL or HTTPie command", "粘贴 cURL 或 HTTPie 命令")),
+            detail(
+                t,
+                t.tr("Paste a cURL or HTTPie command", "粘贴 cURL 或 HTTPie 命令")
+            ),
             Some(&KEYS[1]),
             Message::Request(RequestMsg::ImportFromClipboard),
         ),
@@ -59,7 +75,13 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::file_input(),
             t.tr("Import collection", "导入集合"),
-            detail(t, t.tr("Postman, OpenAPI or a Rustman export", "Postman、OpenAPI 或 Rustman 导出文件")),
+            detail(
+                t,
+                t.tr(
+                    "Postman, OpenAPI or a Rustman export",
+                    "Postman、OpenAPI 或 Rustman 导出文件"
+                )
+            ),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
         ),
@@ -67,19 +89,30 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::play(),
             t.tr("Try a sample request", "试用示例请求"),
-            text(format!("GET {SAMPLE_URL}")).size(TEXT_SM).font(MONO).color(t.text_muted).into(),
+            text(format!("GET {SAMPLE_URL}"))
+                .size(TEXT_SM)
+                .font(MONO)
+                .color(t.text_muted)
+                .into(),
             None,
             Message::Import(ImportMsg::SampleRequested),
         ),
     ];
     let foot = column![
-        container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| container::Style {
-            background: Some(Background::Color(t.border)),
-            ..Default::default()
+        container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(t.border)),
+                ..Default::default()
+            }
         }),
         row![
             kbd(t, KeyCap::Text(&KEYS[2]), Surface::Canvas),
-            text(t.tr("searches requests and runs any command", "搜索请求并运行命令")).size(TEXT_SM).color(t.text_muted),
+            text(t.tr(
+                "searches requests and runs any command",
+                "搜索请求并运行命令"
+            ))
+            .size(TEXT_SM)
+            .color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
@@ -141,7 +174,15 @@ fn action<'a>(
         });
     let mut content = row![
         tile,
-        column![text(title).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text), detail].width(Length::Fill),
+        column![
+            text(title)
+                .size(TEXT_MD)
+                .line_height(line(LINE_MD))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            detail
+        ]
+        .width(Length::Fill),
     ]
     .spacing(SPACE_LG)
     .align_y(Alignment::Center);

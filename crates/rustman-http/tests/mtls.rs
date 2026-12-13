@@ -353,3 +353,51 @@ fn configuration_requires_an_exact_https_origin() {
         );
     }
 }
+
+#[tokio::test]
+async fn verified_tls_negotiates_h2_and_serves_an_actual_request() {
+    use http_body_util::Full;
+    use hyper::body::Bytes;
+    use hyper::server::conn::http2;
+    use hyper::service::service_fn;
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+
+    let files = TestCertificates::new();
+    let mut server = TestServer::new(&files, true);
+    let origin = server.origin();
+    Arc::make_mut(&mut server.config).alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    server.listener.set_nonblocking(true).unwrap();
+    let listener = tokio::net::TcpListener::from_std(server.listener).unwrap();
+    let (seen, observed) = tokio::sync::oneshot::channel();
+    let worker = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let tls = tokio_rustls::TlsAcceptor::from(server.config)
+            .accept(socket)
+            .await
+            .unwrap();
+        assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+        let api = service_fn(
+            |request: hyper::Request<hyper::body::Incoming>| async move {
+                assert_eq!(request.version(), hyper::Version::HTTP_2);
+                assert_eq!(request.uri().path(), "/negotiated");
+                Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
+                    Bytes::from_static(b"over h2"),
+                )))
+            },
+        );
+        let connection =
+            http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(tls), api);
+        let _ = seen.send(());
+        let _ = connection.await;
+    });
+    let client = runner(vec![files.configuration(&origin, "client", true)], false);
+    let response = send(&client, format!("{origin}/negotiated"), false).await;
+    assert_eq!(response.status, 200, "{:?}", response.error);
+    assert_eq!(response.body, "over h2");
+    observed.await.unwrap();
+    drop(client);
+    tokio::time::timeout(PATIENCE, worker)
+        .await
+        .unwrap()
+        .unwrap();
+}

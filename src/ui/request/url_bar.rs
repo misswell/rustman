@@ -5,22 +5,24 @@
 use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
 use iced::advanced::widget::{Id, Operation};
 use iced::widget::{Space, column, container, responsive, row, text, text_editor};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Rectangle, Task, Vector};
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Padding, Rectangle, Task, Vector,
+};
 
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
+use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
-use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::{Surface, field, scroll, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
-    Tokens, line,
+    CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
+    TEXT_SM, Tokens, line,
 };
 
 /// Widget id of the URL editor, for Ctrl+L focus.
@@ -55,7 +57,11 @@ pub fn view<'a>(
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
         .padding([SPACE_MD, SPACE_LG]);
-    bar = bar.push(if ws { ws_action(tab, t) } else { send_or_cancel(tab, t) });
+    bar = bar.push(if ws {
+        ws_action(tab, t)
+    } else {
+        send_or_cancel(tab, t)
+    });
     if !ws {
         if !tab.is_loading {
             bar = bar.push(tooltip(
@@ -77,8 +83,16 @@ pub fn view<'a>(
     }
     // The environment chip sits a step further out than the other controls.
     bar = bar.push(
-        container(env_menu(env, environments, open_menu == Some(MenuId::Environment), t))
-            .padding(Padding { left: SPACE_MD, ..Padding::ZERO }),
+        container(env_menu(
+            env,
+            environments,
+            open_menu == Some(MenuId::Environment),
+            t,
+        ))
+        .padding(Padding {
+            left: SPACE_MD,
+            ..Padding::ZERO
+        }),
     );
     let mut outer = column![bar];
     if let Some(preview) = expanded_url(tab, env, collection, globals, ws, t) {
@@ -87,7 +101,11 @@ pub fn view<'a>(
     outer.into()
 }
 
-fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+fn url_field<'a>(
+    lead: Element<'a, Message>,
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     use crate::ui::widgets::focus_watch::focus_watch;
     use iced_core::text::Wrapping;
 
@@ -101,20 +119,32 @@ fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a To
     let viewport = responsive(move |size| {
         let editor = text_editor(&tab.url_editor)
             .id(URL_EDITOR_ID)
-            .placeholder(t.tr("Enter a URL, or paste a cURL command", "输入 URL，或粘贴 cURL 命令"))
+            .placeholder(t.tr(
+                "Enter a URL, or paste a cURL command",
+                "输入 URL，或粘贴 cURL 命令",
+            ))
             .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
             .font(MONO)
             .size(TEXT_MD)
             .line_height(line(LINE_MD))
             .height(Length::Shrink)
-            .padding(if expanded { [SPACE_XS, SPACE_LG] } else { [0.0, SPACE_LG] })
-            .wrapping(if expanded { Wrapping::WordOrGlyph } else { Wrapping::None })
+            .padding(if expanded {
+                [SPACE_XS, SPACE_LG]
+            } else {
+                [0.0, SPACE_LG]
+            })
+            .wrapping(if expanded {
+                Wrapping::WordOrGlyph
+            } else {
+                Wrapping::None
+            })
             .style(move |_, _| editor_style(t));
         // The focus watcher wraps both shapes, so the click that starts an
         // edit is also what grows the field.
         if expanded {
             let height = expanded_height(&tab.url, size.width);
-            let watched: Element<'a, Message> = focus_watch(editor, focused.clone(), blurred.clone()).into();
+            let watched: Element<'a, Message> =
+                focus_watch(editor, focused.clone(), blurred.clone()).into();
             return container(watched)
                 .width(Length::Fill)
                 .height(Length::Fixed(height))
@@ -122,18 +152,36 @@ fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a To
                 .into();
         }
         let width = tab.url.lines().map(text_width).fold(0.0, f32::max) + 2.0 * SPACE_LG + 2.0;
-        let watched: Element<'a, Message> = focus_watch(editor, focused.clone(), blurred.clone()).into();
+        let watched: Element<'a, Message> =
+            focus_watch(editor, focused.clone(), blurred.clone()).into();
         let id = url_scroll_id(tab);
-        let content = container(watched).center_y(Length::Fill).width(width.max(size.width));
-        let scrollable = scroll::horizontal(t, content).id(id.clone()).width(Length::Fill).height(Length::Fill);
+        let content = container(watched)
+            .center_y(Length::Fill)
+            .width(width.max(size.width));
+        let scrollable = scroll::horizontal(t, content)
+            .id(id.clone())
+            .width(Length::Fill)
+            .height(Length::Fill);
         crate::ui::widgets::wheel_horizontal::editor_scroller(scrollable, id)
     });
     let field = container(
         row![lead, viewport]
-            .align_y(if expanded { Alignment::Start } else { Alignment::Center })
-            .height(if expanded { Length::Shrink } else { Length::Fill }),
+            .align_y(if expanded {
+                Alignment::Start
+            } else {
+                Alignment::Center
+            })
+            .height(if expanded {
+                Length::Shrink
+            } else {
+                Length::Fill
+            }),
     )
-    .height(if expanded { Length::Shrink } else { Length::Fixed(CONTROL_XL) })
+    .height(if expanded {
+        Length::Shrink
+    } else {
+        Length::Fixed(CONTROL_XL)
+    })
     .width(Length::Fill);
     hover_box(field, move |hovered| container::Style {
         background: Some(Background::Color(t.surface)),
@@ -164,12 +212,19 @@ fn url_scroll_id(tab: &RequestTabState) -> Id {
 fn text_width(text: &str) -> f32 {
     // JetBrains Mono advances ASCII by 0.6 em. Allow for wider fallback glyphs
     // so addresses with Unicode paths still have room to scroll to the end.
-    text.chars().map(|c| if c.is_ascii() { 0.6 } else { 1.25 }).sum::<f32>() * TEXT_MD
+    text.chars()
+        .map(|c| if c.is_ascii() { 0.6 } else { 1.25 })
+        .sum::<f32>()
+        * TEXT_MD
 }
 
 pub(crate) fn reveal_cursor(tab: &RequestTabState, url: &str) -> Task<Message> {
     let cursor = tab.url_editor.cursor().position;
-    let Some(prefix) = url.lines().nth(cursor.line).and_then(|line| line.get(..cursor.column)) else {
+    let Some(prefix) = url
+        .lines()
+        .nth(cursor.line)
+        .and_then(|line| line.get(..cursor.column))
+    else {
         return Task::none();
     };
     iced::advanced::widget::operate(RevealCursor {
@@ -189,12 +244,25 @@ impl Operation<()> for RevealCursor {
         children(self);
     }
 
-    fn scrollable(&mut self, id: Option<&Id>, bounds: Rectangle, content: Rectangle, translation: Vector, state: &mut dyn Scrollable) {
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        state: &mut dyn Scrollable,
+    ) {
         if id == Some(&self.id) && content.width > bounds.width {
             let margin = SPACE_LG.min(bounds.width / 2.0);
-            let offset = translation.x.clamp(self.x + margin - bounds.width, self.x - margin).max(0.0);
+            let offset = translation
+                .x
+                .clamp(self.x + margin - bounds.width, self.x - margin)
+                .max(0.0);
             if (offset - translation.x).abs() > 0.5 {
-                state.scroll_to(AbsoluteOffset { x: Some(offset), y: None });
+                state.scroll_to(AbsoluteOffset {
+                    x: Some(offset),
+                    y: None,
+                });
             }
         }
     }
@@ -211,9 +279,24 @@ fn editor_style(t: &Tokens) -> text_editor::Style {
 }
 
 fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Element<'a, Message> {
+    let method = tab.method.as_str();
+    let label = method.get(..12).map_or_else(
+        || method.to_owned(),
+        |prefix| {
+            if method.len() > 12 {
+                format!("{prefix}…")
+            } else {
+                prefix.to_owned()
+            }
+        },
+    );
+    let width = METHOD_WIDTH.max(text_width(&label) + 40.0);
     let trigger = iced::widget::button(
         row![
-            text(tab.method.as_str()).font(MONO).size(TEXT_SM).color(t.method_color(tab.method.as_str())),
+            text(label)
+                .font(MONO)
+                .size(TEXT_SM)
+                .color(t.method_color(method)),
             Space::new().width(Length::Fill),
             icons::chevron_down().size(TEXT_SM).color(t.text_muted),
         ]
@@ -221,7 +304,7 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
         .height(Length::Fill),
     )
     .on_press(Message::App(AppMsg::MenuToggled(MenuId::Method)))
-    .width(METHOD_WIDTH)
+    .width(width)
     .height(Length::Fill)
     .padding(Padding {
         left: SPACE_LG,
@@ -229,15 +312,24 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
         ..Padding::ZERO
     })
     .style(move |_, status| method_trigger_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, method_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
+    let panel = open.then(|| menu::panel(t, method_entries(tab, t), width + SPACE_LG * 4.0));
     row![
-        menu::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed)),
+        menu::popover(
+            trigger,
+            panel,
+            Align::Start,
+            Message::App(AppMsg::MenuDismissed)
+        ),
         crate::ui::components::vsep(t, CONTROL_XL - 2.0),
     ]
     .into()
 }
 
-fn method_trigger_style(t: &Tokens, status: iced::widget::button::Status, open: bool) -> iced::widget::button::Style {
+fn method_trigger_style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+    open: bool,
+) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let lit = open || matches!(status, Status::Hovered | Status::Pressed);
     iced::widget::button::Style {
@@ -251,15 +343,28 @@ fn method_trigger_style(t: &Tokens, status: iced::widget::button::Status, open: 
 }
 
 fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Message>> {
-    HttpMethod::all()
+    let mut entries: Vec<_> = HttpMethod::all()
         .iter()
         .map(|m| {
-            Item::new(m.as_str(), Message::Request(RequestMsg::MethodChanged(m.clone())))
-                .styled(t.on_raised.methods.for_method(m.as_str()), MONO)
-                .checked(&tab.method == m)
-                .into()
+            Item::new(
+                m.as_str(),
+                Message::Request(RequestMsg::MethodChanged(m.clone())),
+            )
+            .styled(t.on_raised.methods.for_method(m.as_str()), MONO)
+            .checked(&tab.method == m)
+            .into()
         })
-        .collect()
+        .collect();
+    entries.push(Entry::Separator);
+    entries.push(
+        Item::new(
+            t.tr("Custom…", "自定义…"),
+            Message::Request(RequestMsg::CustomMethodOpened),
+        )
+        .checked(matches!(tab.method, HttpMethod::Custom(_)))
+        .into(),
+    );
+    entries
 }
 
 fn ws_badge(t: &Tokens) -> Element<'_, Message> {
@@ -274,11 +379,14 @@ fn ws_badge(t: &Tokens) -> Element<'_, Message> {
 }
 
 fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let hero = |label, variant| crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width());
+    let hero = |label, variant| {
+        crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width())
+    };
     if tab.is_loading {
         return tooltip(
             t,
-            hero(t.tr("Cancel", "取消"), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
+            hero(t.tr("Cancel", "取消"), Variant::Secondary)
+                .on_press(Message::Request(RequestMsg::Abort)),
             t.tr("Cancel", "取消"),
             Some("Esc".to_owned()),
         );
@@ -286,7 +394,8 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     let ready = !tab.url.trim().is_empty();
     tooltip(
         t,
-        hero(t.tr("Send", "发送"), Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
+        hero(t.tr("Send", "发送"), Variant::Primary)
+            .on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
         t.tr("Send", "发送"),
         Some(shortcut("Enter")),
     )
@@ -294,11 +403,19 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.ws.connected {
-        (t.tr("Disconnect", "断开连接"), Variant::Secondary, Some(RequestMsg::WsDisconnect))
+        (
+            t.tr("Disconnect", "断开连接"),
+            Variant::Secondary,
+            Some(RequestMsg::WsDisconnect),
+        )
     } else if tab.ws.connecting {
         (t.tr("Connecting…", "连接中…"), Variant::Primary, None)
     } else {
-        (t.tr("Connect", "连接"), Variant::Primary, Some(RequestMsg::WsConnect))
+        (
+            t.tr("Connect", "连接"),
+            Variant::Primary,
+            Some(RequestMsg::WsConnect),
+        )
     };
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg.map(Message::Request))
@@ -312,21 +429,32 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
         menu::panel(
             t,
             vec![
-                Item::new(t.tr("Import cURL / HTTPie…", "导入 cURL / HTTPie…"), Message::Request(RequestMsg::OpenImportDialog))
-                    .icon(icons::import())
-                    .shortcut(shortcut("I"))
-                    .into(),
-                Item::new(t.tr("Copy as cURL", "复制为 cURL"), Message::Request(RequestMsg::ExportCurl))
-                    .icon(icons::curl())
-                    .shortcut(shortcut("E"))
-                    .into(),
+                Item::new(
+                    t.tr("Import cURL / HTTPie…", "导入 cURL / HTTPie…"),
+                    Message::Request(RequestMsg::OpenImportDialog),
+                )
+                .icon(icons::import())
+                .shortcut(shortcut("I"))
+                .into(),
+                Item::new(
+                    t.tr("Copy as cURL", "复制为 cURL"),
+                    Message::Request(RequestMsg::ExportCurl),
+                )
+                .icon(icons::curl())
+                .shortcut(shortcut("E"))
+                .into(),
             ],
             MENU_WIDTH,
         )
     });
     tooltip(
         t,
-        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
+        menu::popover(
+            trigger,
+            panel,
+            Align::End,
+            Message::App(AppMsg::MenuDismissed),
+        ),
         t.tr("Import cURL, copy as cURL", "导入 cURL、复制为 cURL"),
         None,
     )
@@ -363,13 +491,22 @@ fn env_menu<'a>(
     let panel = open.then(|| menu::panel(t, env_entries(env, environments), MENU_WIDTH));
     tooltip(
         t,
-        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
+        menu::popover(
+            trigger,
+            panel,
+            Align::End,
+            Message::App(AppMsg::MenuDismissed),
+        ),
         t.tr("Environment", "环境"),
         None,
     )
 }
 
-fn env_chip_style(t: &Tokens, status: iced::widget::button::Status, open: bool) -> iced::widget::button::Style {
+fn env_chip_style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+    open: bool,
+) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let lit = open || matches!(status, Status::Hovered | Status::Pressed);
     iced::widget::button::Style {
@@ -384,7 +521,10 @@ fn env_chip_style(t: &Tokens, status: iced::widget::button::Status, open: bool) 
     }
 }
 
-fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnvironment]) -> Vec<Entry<'a, Message>> {
+fn env_entries<'a>(
+    active: Option<&AppEnvironment>,
+    environments: &'a [AppEnvironment],
+) -> Vec<Entry<'a, Message>> {
     let select = |id: &str| Message::Sidebar(SidebarMsg::EnvironmentSelected(id.to_owned()));
     let mut entries: Vec<Entry<'a, Message>> = environments
         .iter()
@@ -394,12 +534,22 @@ fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnviro
                 .into()
         })
         .collect();
-    entries.push(Item::new(crate::ui::theme::Palette::tokens().tr("No environment", "无环境"), select("")).checked(active.is_none()).into());
+    entries.push(
+        Item::new(
+            crate::ui::theme::Palette::tokens().tr("No environment", "无环境"),
+            select(""),
+        )
+        .checked(active.is_none())
+        .into(),
+    );
     entries.push(Entry::Separator);
     entries.push(
-        Item::new(crate::ui::theme::Palette::tokens().tr("Manage environments…", "管理环境…"), Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
-            .icon(icons::environments())
-            .into(),
+        Item::new(
+            crate::ui::theme::Palette::tokens().tr("Manage environments…", "管理环境…"),
+            Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)),
+        )
+        .icon(icons::environments())
+        .into(),
     );
     entries
 }
@@ -417,12 +567,15 @@ fn expanded_url<'a>(
     if ws || !tab.url.contains("{{") {
         return None;
     }
-    let mut resolver =
-        rustman_core::variables::Resolver::new(env, collection, globals);
-    let (variables, _) = resolver.snapshot();
-    let mut url = rustman_core::template::resolve_url(&tab.url, Some(&variables));
+    let mut resolver = rustman_core::variables::Resolver::new(env, collection, globals);
+    let (expanded, _) = resolver.resolve(&tab.url);
+    let mut url = rustman_core::template::with_default_scheme(&expanded);
+    resolver.redact(&mut url);
     if url.len() > PREVIEW_MAX_BYTES {
-        url = format!("{}…", rustman_core::text::head_capped(&url, PREVIEW_MAX_BYTES));
+        url = format!(
+            "{}…",
+            rustman_core::text::head_capped(&url, PREVIEW_MAX_BYTES)
+        );
     }
     Some(
         container(text(url).size(TEXT_CAPTION).font(MONO).color(t.text_muted))
@@ -453,7 +606,14 @@ mod tests {
             children(self);
         }
 
-        fn scrollable(&mut self, _: Option<&Id>, bounds: Rectangle, _: Rectangle, translation: Vector, _: &mut dyn Scrollable) {
+        fn scrollable(
+            &mut self,
+            _: Option<&Id>,
+            bounds: Rectangle,
+            _: Rectangle,
+            translation: Vector,
+            _: &mut dyn Scrollable,
+        ) {
             self.bounds = bounds;
             self.offset = translation.x;
         }
@@ -462,31 +622,65 @@ mod tests {
     #[test]
     fn a_long_url_scrolls_with_the_mouse_wheel_and_selection_drag() {
         let mut tab = RequestTabState::new();
-        tab.set_url(format!("https://example.test/{}?tail=visible", "very-long-path/".repeat(30)));
+        tab.set_url(format!(
+            "https://example.test/{}?tail=visible",
+            "very-long-path/".repeat(30)
+        ));
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-            crate::ui::theme::UI_FONT, Pixels(TEXT_MD), Some("tiny-skia"),
-        )).expect("software renderer");
+            crate::ui::theme::UI_FONT,
+            Pixels(TEXT_MD),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
         let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
-        let mut ui = UserInterface::build(view, Size::new(420.0, CONTROL_XL), Cache::default(), &mut renderer);
+        let mut ui = UserInterface::build(
+            view,
+            Size::new(420.0, CONTROL_XL),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut position = ScrollPosition::default();
         ui.operate(&renderer, &mut position);
         assert_eq!(position.offset, 0.0);
         let center = position.bounds.center();
-        let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 } });
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+        });
         let mut messages = Vec::new();
-        ui.update(&[wheel], mouse::Cursor::Available(center), &mut renderer, &mut clipboard::Null, &mut messages);
+        ui.update(
+            &[wheel],
+            mouse::Cursor::Available(center),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
         ui.operate(&renderer, &mut position);
         assert!(position.offset > 0.0, "the wheel reveals more of the URL");
 
         let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-        ui.update(&[press], mouse::Cursor::Available(center), &mut renderer, &mut clipboard::Null, &mut messages);
+        ui.update(
+            &[press],
+            mouse::Cursor::Available(center),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
         let before_drag = position.offset;
         let edge = Point::new(position.bounds.x + position.bounds.width - 2.0, center.y);
         let moved = Event::Mouse(mouse::Event::CursorMoved { position: edge });
-        ui.update(&[moved], mouse::Cursor::Available(edge), &mut renderer, &mut clipboard::Null, &mut messages);
+        ui.update(
+            &[moved],
+            mouse::Cursor::Available(edge),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
         ui.operate(&renderer, &mut position);
-        assert!(position.offset > before_drag, "dragging a selection to the edge scrolls it further");
+        assert!(
+            position.offset > before_drag,
+            "dragging a selection to the edge scrolls it further"
+        );
     }
 
     /// The editing textarea holds the whole address on wrapped lines and
@@ -498,7 +692,10 @@ mod tests {
         let wrapped = expanded_height(&format!("https://a.test/{}", "segment/".repeat(40)), 600.0);
         assert!(wrapped > one_line, "a long URL takes more lines: {wrapped}");
         let absurd = expanded_height(&format!("https://a.test/{}", "x".repeat(20_000)), 600.0);
-        assert_eq!(absurd, URL_MAX_HEIGHT, "a pathological URL stops at the cap");
+        assert_eq!(
+            absurd, URL_MAX_HEIGHT,
+            "a pathological URL stops at the cap"
+        );
     }
 
     /// The click that starts an edit is what the field grows on: the watcher
@@ -509,19 +706,32 @@ mod tests {
         tab.set_url("https://example.test/".to_owned());
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-            crate::ui::theme::UI_FONT, Pixels(TEXT_MD), Some("tiny-skia"),
-        )).expect("software renderer");
+            crate::ui::theme::UI_FONT,
+            Pixels(TEXT_MD),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
         let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
-        let mut ui = UserInterface::build(view, Size::new(420.0, CONTROL_XL), Cache::default(), &mut renderer);
+        let mut ui = UserInterface::build(
+            view,
+            Size::new(420.0, CONTROL_XL),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut messages = Vec::new();
         let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
         let point = Point::new(300.0, CONTROL_XL / 2.0);
-        ui.update(&[press], mouse::Cursor::Available(point), &mut renderer, &mut clipboard::Null, &mut messages);
+        ui.update(
+            &[press],
+            mouse::Cursor::Available(point),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
         assert!(
-            messages.iter().any(|m| matches!(
-                m,
-                Message::Request(RequestMsg::UrlFocusChanged(true))
-            )),
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Request(RequestMsg::UrlFocusChanged(true)))),
             "the field reports the focus it just took: {messages:?}"
         );
     }

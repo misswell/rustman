@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 /// Counts below this come from a table instead of being formatted.
 const TABLE: usize = 1000;
 
-static COUNTS: LazyLock<Vec<String>> = LazyLock::new(|| (0..TABLE).map(|n| n.to_string()).collect());
+static COUNTS: LazyLock<Vec<String>> =
+    LazyLock::new(|| (0..TABLE).map(|n| n.to_string()).collect());
 
 /// `n` as text; borrowed for every count a tab badge realistically shows.
 pub fn count(n: usize) -> Cow<'static, str> {

@@ -14,8 +14,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::panel_style;
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
 use search::{End, Group, Hit};
@@ -78,8 +78,13 @@ fn text_room(end: &End) -> f32 {
         End::None => enter,
         End::Shortcut(keys) => cap(keys).max(enter),
         End::Status { code, ago } => {
-            let status = if *code == 0 { "Error".to_owned() } else { code.to_string() };
-            let texts = Measured::new(status, TEXT_SM, Face::Regular).width() + Measured::new(ago.as_str(), TEXT_SM, Face::Regular).width();
+            let status = if *code == 0 {
+                "Error".to_owned()
+            } else {
+                code.to_string()
+            };
+            let texts = Measured::new(status, TEXT_SM, Face::Regular).width()
+                + Measured::new(ago.as_str(), TEXT_SM, Face::Regular).width();
             texts + 2.0 * SPACE_LG + enter
         }
     };
@@ -137,11 +142,26 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let results = &state.palette_results;
     let mut card = column![input(state, t)];
     if !results.hits.is_empty() || !state.palette_query.trim().is_empty() {
-        card = card.push(rule(t)).push(list(t, &results.hits, state.palette_selected));
+        card = card
+            .push(rule(t))
+            .push(list(t, &results.hits, state.palette_selected));
     }
-    let card = container(card).width(WIDTH).padding(HAIRLINE).style(move |_| panel_style(t));
-    crate::ui::widgets::overlay::modal_layer(card, Message::Palette(PaletteMsg::Close), move |card| {
-        container(column![Space::new().height(TOP), row![Space::new().width(Length::Fill), card, Space::new().width(Length::Fill)]])
+    let card = container(card)
+        .width(WIDTH)
+        .padding(HAIRLINE)
+        .style(move |_| panel_style(t));
+    crate::ui::widgets::overlay::modal_layer(
+        card,
+        Message::Palette(PaletteMsg::Close),
+        move |card| {
+            container(column![
+                Space::new().height(TOP),
+                row![
+                    Space::new().width(Length::Fill),
+                    card,
+                    Space::new().width(Length::Fill)
+                ]
+            ])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| container::Style {
@@ -149,29 +169,40 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 ..Default::default()
             })
             .into()
-    })
+        },
+    )
 }
 
 fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let muted = t.on_raised.text_muted;
-    let field = text_input(t.tr("Search requests, tabs, history and commands", "搜索请求、标签页、历史记录和命令"), &state.palette_query)
-        .id(SEARCH_ID)
-        .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
-        .on_submit(Message::Palette(PaletteMsg::Confirm))
-        .size(TEXT_LG)
-        .padding(0)
-        .style(move |_, _| text_input::Style {
-            background: Background::Color(Color::TRANSPARENT),
-            border: Border::default(),
-            icon: muted,
-            placeholder: muted,
-            value: t.text,
-            selection: crate::ui::components::field::selection(t),
-        });
+    let field = text_input(
+        t.tr(
+            "Search requests, tabs, history and commands",
+            "搜索请求、标签页、历史记录和命令",
+        ),
+        &state.palette_query,
+    )
+    .id(SEARCH_ID)
+    .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
+    .on_submit(Message::Palette(PaletteMsg::Confirm))
+    .size(TEXT_LG)
+    .padding(0)
+    .style(move |_, _| text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: muted,
+        placeholder: muted,
+        value: t.text,
+        selection: crate::ui::components::field::selection(t),
+    });
     container(
-        row![icons::search().size(ICON_LG).color(muted), field, kbd(t, KeyCap::Text("Esc"), Surface::Raised)]
-            .spacing(SPACE_LG)
-            .align_y(Alignment::Center),
+        row![
+            icons::search().size(ICON_LG).color(muted),
+            field,
+            kbd(t, KeyCap::Text("Esc"), Surface::Raised)
+        ]
+        .spacing(SPACE_LG)
+        .align_y(Alignment::Center),
     )
     .height(INPUT_HEIGHT)
     .padding(Padding {
@@ -184,19 +215,27 @@ fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
 }
 
 fn rule<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    container(Space::new().width(Length::Fill).height(crate::ui::theme::HAIRLINE))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(t.on_raised.border)),
-            ..Default::default()
-        })
-        .into()
+    container(
+        Space::new()
+            .width(Length::Fill)
+            .height(crate::ui::theme::HAIRLINE),
+    )
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.on_raised.border)),
+        ..Default::default()
+    })
+    .into()
 }
 
 fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a, Message> {
     if hits.is_empty() {
-        return container(text(t.tr("No matches", "没有匹配结果")).size(TEXT_SM).color(t.on_raised.text_muted))
-            .padding([SPACE_XL, SPACE_XL])
-            .into();
+        return container(
+            text(t.tr("No matches", "没有匹配结果"))
+                .size(TEXT_SM)
+                .color(t.on_raised.text_muted),
+        )
+        .padding([SPACE_XL, SPACE_XL])
+        .into();
     }
     let mut rows = column![].padding([LIST_PAD, 0.0]);
     let mut group = None;
@@ -217,18 +256,28 @@ fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a,
 }
 
 fn header<'a>(t: &'static Tokens, group: Group) -> Element<'a, Message> {
-    container(text(group.title(t)).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted))
-        .height(HEADER)
-        .padding(Padding {
-            left: SPACE_XL,
-            bottom: SPACE_XS,
-            ..Padding::ZERO
-        })
-        .align_y(Alignment::End)
-        .into()
+    container(
+        text(group.title(t))
+            .size(TEXT_CAPTION)
+            .font(UI_FONT_MEDIUM)
+            .color(t.on_raised.text_muted),
+    )
+    .height(HEADER)
+    .padding(Padding {
+        left: SPACE_XL,
+        bottom: SPACE_XS,
+        ..Padding::ZERO
+    })
+    .align_y(Alignment::End)
+    .into()
 }
 
-fn hit_row<'a>(t: &'static Tokens, index: usize, hit: &'a Hit, selected: bool) -> Element<'a, Message> {
+fn hit_row<'a>(
+    t: &'static Tokens,
+    index: usize,
+    hit: &'a Hit,
+    selected: bool,
+) -> Element<'a, Message> {
     let r = &t.on_raised;
     let lead: Element<'a, Message> = match (&hit.method, &hit.target) {
         (Some(method), _) => {
@@ -245,20 +294,35 @@ fn hit_row<'a>(t: &'static Tokens, index: usize, hit: &'a Hit, selected: bool) -
                 baseline_shift(base_size, base_face, TEXT_CAPTION, Face::Mono),
             )
         }
-        (None, search::Target::Command(i)) => (commands::COMMANDS[*i].icon)().size(ICON_MD).color(r.text_muted).into(),
+        (None, search::Target::Command(i)) => (commands::COMMANDS[*i].icon)()
+            .size(ICON_MD)
+            .color(r.text_muted)
+            .into(),
         (None, _) => Space::new().into(),
     };
     let mut content = row![container(lead).width(LEAD)].align_y(Alignment::Center);
     if let Some(host) = &hit.host {
         content = content.push(
             row![
-                one_line(text(host.as_str()).size(TEXT_SM).font(MONO).color(r.text_muted)),
-                one_line(text(hit.label.as_str()).size(TEXT_SM).font(MONO).color(t.text)),
+                one_line(
+                    text(host.as_str())
+                        .size(TEXT_SM)
+                        .font(MONO)
+                        .color(r.text_muted)
+                ),
+                one_line(
+                    text(hit.label.as_str())
+                        .size(TEXT_SM)
+                        .font(MONO)
+                        .color(t.text)
+                ),
             ]
             .align_y(Alignment::Center),
         );
     } else {
-        content = content.push(one_line(text(hit.label.as_str()).size(TEXT_MD).color(t.text)));
+        content = content.push(one_line(
+            text(hit.label.as_str()).size(TEXT_MD).color(t.text),
+        ));
     }
     if !hit.sub.is_empty() {
         content = content.push(Space::new().width(SPACE_MD)).push(
@@ -268,7 +332,9 @@ fn hit_row<'a>(t: &'static Tokens, index: usize, hit: &'a Hit, selected: bool) -
                 .wrapping(iced_core::text::Wrapping::None),
         );
     }
-    content = content.push(Space::new().width(Length::Fill)).push(end(t, &hit.end, selected));
+    content = content
+        .push(Space::new().width(Length::Fill))
+        .push(end(t, &hit.end, selected));
     let button = iced::widget::button(container(content).center_y(Length::Fill))
         .on_press(Message::Palette(PaletteMsg::ConfirmAt(index)))
         .width(Length::Fill)
@@ -296,12 +362,19 @@ fn hit_row<'a>(t: &'static Tokens, index: usize, hit: &'a Hit, selected: bool) -
 
 fn end<'a>(t: &'static Tokens, end: &'a End, selected: bool) -> Element<'a, Message> {
     let r = &t.on_raised;
-    let mut items = row![].spacing(SPACE_LG).align_y(Alignment::Center).padding(Padding {
-        left: SPACE_LG,
-        ..Padding::ZERO
-    });
+    let mut items = row![]
+        .spacing(SPACE_LG)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            left: SPACE_LG,
+            ..Padding::ZERO
+        });
     if let End::Status { code, ago } = end {
-        let status = if *code == 0 { "Error".to_owned() } else { code.to_string() };
+        let status = if *code == 0 {
+            "Error".to_owned()
+        } else {
+            code.to_string()
+        };
         items = items
             .push(text(status).size(TEXT_SM).color(raised_status(t, *code)))
             .push(text(ago.as_str()).size(TEXT_SM).color(r.text_muted));
@@ -332,7 +405,7 @@ fn raised_status(t: &Tokens, code: u16) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use search::{Target, Hit};
+    use search::{Hit, Target};
 
     fn hit(group: Group) -> Hit {
         Hit {
@@ -349,7 +422,10 @@ mod tests {
     #[test]
     fn row_spans_count_the_group_headers_above_them() {
         let hits = [hit(Group::Tabs), hit(Group::Tabs), hit(Group::Commands)];
-        assert_eq!(row_span(&hits, 0), (LIST_PAD + HEADER, LIST_PAD + HEADER + ROW));
+        assert_eq!(
+            row_span(&hits, 0),
+            (LIST_PAD + HEADER, LIST_PAD + HEADER + ROW)
+        );
         assert_eq!(row_span(&hits, 2).0, LIST_PAD + 2.0 * HEADER + 2.0 * ROW);
     }
 
@@ -359,7 +435,10 @@ mod tests {
 
     #[test]
     fn a_long_history_url_fits_one_line_and_keeps_its_start() {
-        let end = End::Status { code: 200, ago: "just now".into() };
+        let end = End::Status {
+            code: 200,
+            ago: "just now".into(),
+        };
         let path = format!("/v1/{}", "segment/".repeat(37));
         let mut hits = vec![Hit {
             group: Group::History,
@@ -372,24 +451,42 @@ mod tests {
         let row = &hits[0];
         let host = row.host.as_deref().unwrap();
         assert_eq!(host, "api.example.com", "the start of the URL stays");
-        assert!(row.label.starts_with("/v1/segment/") && row.label.ends_with('…'), "{}", row.label);
+        assert!(
+            row.label.starts_with("/v1/segment/") && row.label.ends_with('…'),
+            "{}",
+            row.label
+        );
         let used = width(host, TEXT_SM, Face::Mono) + width(&row.label, TEXT_SM, Face::Mono);
-        assert!(used <= text_room(&end), "{used} px in {} px", text_room(&end));
+        assert!(
+            used <= text_room(&end),
+            "{used} px in {} px",
+            text_room(&end)
+        );
     }
 
     #[test]
     fn long_names_are_cut_and_their_muted_text_gives_way_first() {
         let name = "Create a payment intent for the quarterly enterprise invoice batch run";
         let mut hits = vec![
-            Hit { label: name.repeat(3), sub: "Payments".into(), ..hit(Group::Requests) },
-            Hit { label: "Login".into(), sub: "Auth Service / ".repeat(20), ..hit(Group::Requests) },
+            Hit {
+                label: name.repeat(3),
+                sub: "Payments".into(),
+                ..hit(Group::Requests)
+            },
+            Hit {
+                label: "Login".into(),
+                sub: "Auth Service / ".repeat(20),
+                ..hit(Group::Requests)
+            },
         ];
         fit_rows(&mut hits);
         assert!(hits[0].label.ends_with('…') && hits[0].sub.is_empty());
         assert_eq!(hits[1].label, "Login");
         assert!(hits[1].sub.ends_with('…'));
         for row in &hits {
-            let used = width(&row.label, TEXT_MD, Face::Regular) + SPACE_MD + width(&row.sub, TEXT_SM, Face::Regular);
+            let used = width(&row.label, TEXT_MD, Face::Regular)
+                + SPACE_MD
+                + width(&row.sub, TEXT_SM, Face::Regular);
             assert!(used <= text_room(&row.end) + SPACE_MD);
         }
     }

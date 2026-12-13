@@ -12,6 +12,7 @@ use std::ops::ControlFlow;
 
 use base64::{Engine as _, engine::general_purpose};
 use rustman_core::domain::headers::Headers;
+use rustman_core::domain::request::HttpMethod;
 use rustman_core::text::{head_capped, is_json_document};
 use rustman_core::url::percent_encode;
 
@@ -29,6 +30,8 @@ pub struct ParsedCurl {
     /// NTLM `(user, pass, domain)`, kept separate from preemptive headers.
     pub ntlm: Option<(String, String, String)>,
     pub body: Option<String>,
+    /// A display hint only. Never open a path from an imported command.
+    pub binary_name: Option<String>,
     /// In command order. Values are kept verbatim: cookies are not
     /// form-encoded, so decoding `+` or `%2B` would corrupt base64 values.
     pub cookies: Vec<(String, String)>,
@@ -120,6 +123,7 @@ struct Builder {
     head: bool,
     get: bool,
     upload: bool,
+    binary_name: Option<String>,
     /// From `--url`: certainly URLs.
     urls: Vec<String>,
     /// Bare words: URLs to curl, but possibly the value of an option this
@@ -176,7 +180,10 @@ impl Builder {
             self.urlencoded_unsafe = true;
         }
         match name.as_str() {
-            "request" => self.method = Some(value.to_ascii_uppercase()),
+            "request" => {
+                // Leave malformed input intact for the importer to reject.
+                self.method = Some(value.parse::<HttpMethod>().map_or(value, |m| m.to_string()));
+            }
             "url" => self.urls.push(value),
             "url-query" => self.url_queries.push(value),
             "header" => self.header(&value),
@@ -189,6 +196,7 @@ impl Builder {
             "user" => self.basic = Some(value),
             "oauth2-bearer" => self.bearer = Some(value),
             "data" | "data-ascii" | "data-binary" => match value.strip_prefix('@') {
+                Some(file) if name == "data-binary" && file != "-" => self.binary_hint(file),
                 Some(file) => self.note_file_body(file),
                 None => self.append_data(&value, BodySource::Data),
             },
@@ -221,7 +229,7 @@ impl Builder {
             "head" => self.head = true,
             "upload-file" => {
                 self.upload = true;
-                self.note(format!("The upload file {value} wasn't loaded — add it in Body."));
+                self.binary_hint(&value);
             }
             "insecure" => self.note(
                 "-k: certificate checks stay on. Turn on \"Accept invalid certificates\" in Settings if the server needs it."
@@ -253,6 +261,16 @@ impl Builder {
         if self.noted.insert(note.clone()) {
             self.notes.push(note);
         }
+    }
+
+    fn binary_hint(&mut self, file: &str) {
+        self.binary_name = Some(
+            file.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+        self.note("The upload file wasn't loaded — select it in Body.".to_owned());
     }
 
     fn note_file_body(&mut self, file: &str) {
@@ -456,7 +474,8 @@ impl Builder {
             }
         }
 
-        let has_payload = self.body.is_some() || !self.form.is_empty();
+        let has_payload =
+            self.body.is_some() || !self.form.is_empty() || self.binary_name.is_some();
         let method = self.method.take().unwrap_or_else(|| {
             let method = if self.head {
                 "HEAD"
@@ -512,6 +531,11 @@ impl Builder {
             header: self.headers,
             digest,
             ntlm,
+            binary_name: if self.get || self.body.is_some() || !self.form.is_empty() {
+                None
+            } else {
+                self.binary_name
+            },
             body: self.body,
             cookies: self.cookies.pairs,
             form: self.form,

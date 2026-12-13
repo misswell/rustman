@@ -7,11 +7,13 @@ use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::widget::{Space, Text, button, column, container, row, text};
 use iced::{
-    Alignment, Background, Border, Color, Element, Event, Font, Length, Padding, Point,
-    Rectangle, Shadow, Size, Vector, keyboard,
+    Alignment, Background, Border, Color, Element, Event, Font, Length, Padding, Point, Rectangle,
+    Shadow, Size, Vector, keyboard,
 };
 
-use crate::ui::theme::{CONTROL_LG, CONTROL_SM, RADIUS_LG, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens};
+use crate::ui::theme::{
+    CONTROL_LG, CONTROL_SM, RADIUS_LG, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
+};
 
 /// Gap between the trigger and the panel.
 const GAP: f32 = SPACE_XS;
@@ -98,10 +100,16 @@ impl<'a, M> From<Item<'a, M>> for Entry<'a, M> {
 }
 
 /// The standard menu panel.
-pub fn panel<'a, M: Clone + 'a>(t: &'a Tokens, entries: Vec<Entry<'a, M>>, width: f32) -> Element<'a, M> {
+pub fn panel<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    entries: Vec<Entry<'a, M>>,
+    width: f32,
+) -> Element<'a, M> {
     let rows = entries.into_iter().map(|entry| match entry {
         Entry::Item(item) => item_view(t, *item),
-        Entry::Separator => container(raised_hairline(t)).padding([SPACE_XS, 0.0]).into(),
+        Entry::Separator => container(raised_hairline(t))
+            .padding([SPACE_XS, 0.0])
+            .into(),
     });
     // iced draws the border inside the padding; CSS draws it outside.
     container(column(rows).width(Length::Fill))
@@ -163,12 +171,16 @@ fn item_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget:
 }
 
 fn raised_hairline<'a, M: 'a>(t: &'a Tokens) -> Element<'a, M> {
-    container(Space::new().width(Length::Fill).height(crate::ui::theme::HAIRLINE))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(t.on_raised.border)),
-            ..Default::default()
-        })
-        .into()
+    container(
+        Space::new()
+            .width(Length::Fill)
+            .height(crate::ui::theme::HAIRLINE),
+    )
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.on_raised.border)),
+        ..Default::default()
+    })
+    .into()
 }
 
 pub fn panel_style(t: &Tokens) -> container::Style {
@@ -191,8 +203,14 @@ pub fn panel_style(t: &Tokens) -> container::Style {
 
 /// The compact trigger of an inline dropdown ("JSON ▾"): 24 px, label
 /// then a muted chevron, a hover fill, and the fill held while open.
-pub fn trigger<'a, M: 'a>(t: &'a Tokens, label: impl Into<Element<'a, M>>, open: bool) -> iced::widget::Button<'a, M> {
-    let chevron: Text<'a> = crate::ui::icons::chevron_down().size(TEXT_SM).color(t.text_muted);
+pub fn trigger<'a, M: 'a>(
+    t: &'a Tokens,
+    label: impl Into<Element<'a, M>>,
+    open: bool,
+) -> iced::widget::Button<'a, M> {
+    let chevron: Text<'a> = crate::ui::icons::chevron_down()
+        .size(TEXT_SM)
+        .color(t.text_muted);
     button(
         row![label.into(), chevron]
             .spacing(SPACE_XS)
@@ -274,8 +292,15 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Popover<'_, M> {
         self.anchor.as_widget().size_hint()
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.anchor.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.anchor
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
     fn operate(
@@ -321,9 +346,13 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Popover<'_, M> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        self.anchor
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.anchor.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -336,9 +365,15 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Popover<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.anchor
-            .as_widget()
-            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+        self.anchor.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 
     fn overlay<'b>(
@@ -350,18 +385,23 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for Popover<'_, M> {
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
         let (anchor_tree, rest) = tree.children.split_first_mut()?;
-        let inner = self
-            .anchor
-            .as_widget_mut()
-            .overlay(anchor_tree, layout, renderer, viewport, translation);
+        let inner = self.anchor.as_widget_mut().overlay(
+            anchor_tree,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        );
         let panel = match (self.panel.as_mut(), rest.first_mut()) {
-            (Some(panel), Some(panel_tree)) => Some(overlay::Element::new(Box::new(PanelOverlay {
-                panel,
-                tree: panel_tree,
-                anchor: layout.bounds() + translation,
-                align: self.align,
-                on_dismiss: self.on_dismiss.clone(),
-            }))),
+            (Some(panel), Some(panel_tree)) => {
+                Some(overlay::Element::new(Box::new(PanelOverlay {
+                    panel,
+                    tree: panel_tree,
+                    anchor: layout.bounds() + translation,
+                    align: self.align,
+                    on_dismiss: self.on_dismiss.clone(),
+                })))
+            }
             _ => None,
         };
         match (inner, panel) {
@@ -383,7 +423,10 @@ struct PanelOverlay<'a, 'b, M> {
 impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay<'_, '_, M> {
     fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
         let limits = layout::Limits::new(Size::ZERO, bounds);
-        let node = self.panel.as_widget_mut().layout(self.tree, renderer, &limits);
+        let node = self
+            .panel
+            .as_widget_mut()
+            .layout(self.tree, renderer, &limits);
         let at = place(self.anchor, node.size(), self.align, bounds);
         node.move_to(at)
     }
@@ -405,8 +448,15 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay
     /// Panels are drawn as overlays: an operation (a test reading the
     /// frame, a focus move) has to reach their widgets through here, or the
     /// contents of an open menu are invisible to it.
-    fn operate(&mut self, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.panel.as_widget_mut().operate(self.tree, layout, renderer, operation);
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.panel
+            .as_widget_mut()
+            .operate(self.tree, layout, renderer, operation);
     }
 
     fn update(
@@ -469,10 +519,20 @@ mod tests {
     fn panels_open_below_their_trigger_on_the_chosen_edge() {
         let anchor = Rectangle::new(Point::new(300.0, 50.0), Size::new(80.0, 24.0));
         let size = Size::new(200.0, 120.0);
-        assert_eq!(place(anchor, size, Align::Start, VIEW), Point::new(300.0, 78.0));
-        assert_eq!(place(anchor, size, Align::End, VIEW), Point::new(180.0, 78.0));
+        assert_eq!(
+            place(anchor, size, Align::Start, VIEW),
+            Point::new(300.0, 78.0)
+        );
+        assert_eq!(
+            place(anchor, size, Align::End, VIEW),
+            Point::new(180.0, 78.0)
+        );
         let at_left_edge = Rectangle::new(Point::new(10.0, 50.0), Size::new(80.0, 24.0));
-        assert_eq!(place(at_left_edge, size, Align::End, VIEW).x, 0.0, "clamped inside");
+        assert_eq!(
+            place(at_left_edge, size, Align::End, VIEW).x,
+            0.0,
+            "clamped inside"
+        );
     }
 
     #[test]

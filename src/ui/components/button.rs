@@ -123,7 +123,11 @@ fn build<'a, M: 'a>(
     variant: Variant,
     size: Size,
 ) -> Button<'a, M> {
-    let font = if size == Size::Compact { UI_FONT } else { UI_FONT_MEDIUM };
+    let font = if size == Size::Compact {
+        UI_FONT
+    } else {
+        UI_FONT_MEDIUM
+    };
     let mut content = row![].spacing(SPACE_MD - 2.0).align_y(Alignment::Center);
     if let Some(icon) = leading {
         content = content.push(icon.size(TEXT_SM));
@@ -135,7 +139,10 @@ fn build<'a, M: 'a>(
     let label: Element<'a, M> = container(content).center_y(Length::Fill).into();
     iced::widget::button(label)
         .height(size.height())
-        .padding(Padding::from([0.0, size.padding_x() + border_width(variant)]))
+        .padding(Padding::from([
+            0.0,
+            size.padding_x() + border_width(variant),
+        ]))
         .style(move |_, status| style_on(t, variant, status, surface))
 }
 
@@ -148,22 +155,36 @@ pub fn fixed<'a, M: 'a>(
     size: Size,
     width: f32,
 ) -> Button<'a, M> {
-    let font = if size == Size::Compact { UI_FONT } else { UI_FONT_MEDIUM };
-    iced::widget::button(container(text(label).size(size.text_size()).font(font)).center(Length::Fill))
-        .width(width)
-        .height(size.height())
-        .padding(0)
-        .style(move |_, status| style(t, variant, status))
+    let font = if size == Size::Compact {
+        UI_FONT
+    } else {
+        UI_FONT_MEDIUM
+    };
+    iced::widget::button(
+        container(text(label).size(size.text_size()).font(font)).center(Length::Fill),
+    )
+    .width(width)
+    .height(size.height())
+    .padding(0)
+    .style(move |_, status| style(t, variant, status))
 }
 
 /// iced draws a border inside the padding, CSS outside; bordered buttons
 /// add the border to their padding to keep CSS label positions.
 fn border_width(variant: Variant) -> f32 {
-    if variant == Variant::Secondary { crate::ui::theme::HAIRLINE } else { 0.0 }
+    if variant == Variant::Secondary {
+        crate::ui::theme::HAIRLINE
+    } else {
+        0.0
+    }
 }
 
 /// The style of a button `variant` in `status`, on the canvas.
-pub fn style(t: &Tokens, variant: Variant, status: iced::widget::button::Status) -> iced::widget::button::Style {
+pub fn style(
+    t: &Tokens,
+    variant: Variant,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
     style_on(t, variant, status, Surface::Canvas)
 }
 
@@ -184,22 +205,47 @@ pub fn style_on(
             Color::TRANSPARENT,
         ),
         Variant::Secondary => (
-            Some(if status == Status::Pressed { surface.hover(t) } else { t.surface }),
+            Some(if status == Status::Pressed {
+                surface.hover(t)
+            } else {
+                t.surface
+            }),
             t.text,
-            if hovered { surface.text_muted(t) } else { t.border_strong },
+            if hovered {
+                surface.text_muted(t)
+            } else {
+                t.border_strong
+            },
         ),
         Variant::Ghost => (
             hovered.then_some(surface.hover(t)),
-            if hovered { t.text } else { surface.text_muted(t) },
+            if hovered {
+                t.text
+            } else {
+                surface.text_muted(t)
+            },
             Color::TRANSPARENT,
         ),
         Variant::Danger => (
-            Some(if hovered { Color { a: DANGER_HOVER_ALPHA, ..t.error_fill } } else { t.error_fill }),
+            Some(if hovered {
+                Color {
+                    a: DANGER_HOVER_ALPHA,
+                    ..t.error_fill
+                }
+            } else {
+                t.error_fill
+            }),
             Color::WHITE,
             Color::TRANSPARENT,
         ),
     };
-    let fade = |c: Color| if disabled { Color { a: c.a * 0.45, ..c } } else { c };
+    let fade = |c: Color| {
+        if disabled {
+            Color { a: c.a * 0.45, ..c }
+        } else {
+            c
+        }
+    };
     iced::widget::button::Style {
         background: background.map(|c| Background::Color(fade(c))),
         text_color: if disabled && !matches!(variant, Variant::Primary | Variant::Danger) {
@@ -228,8 +274,16 @@ mod tests {
         assert_eq!(primary.background, Some(Background::Color(t.accent_fill)));
         assert_eq!(primary.text_color, t.on_accent);
         assert_eq!(primary.shadow, iced::Shadow::default(), "no glow");
-        assert!(style(t, Variant::Ghost, Status::Active).background.is_none());
-        assert!(style(t, Variant::Ghost, Status::Hovered).background.is_some());
+        assert!(
+            style(t, Variant::Ghost, Status::Active)
+                .background
+                .is_none()
+        );
+        assert!(
+            style(t, Variant::Ghost, Status::Hovered)
+                .background
+                .is_some()
+        );
     }
 
     #[test]
@@ -240,7 +294,10 @@ mod tests {
         let resting = style_on(t, Variant::Ghost, Status::Active, Surface::Raised);
         assert_eq!(resting.text_color, t.on_raised.text_muted);
         let pressed = style_on(t, Variant::Secondary, Status::Pressed, Surface::Raised);
-        assert_eq!(pressed.background, Some(Background::Color(t.on_raised.hover)));
+        assert_eq!(
+            pressed.background,
+            Some(Background::Color(t.on_raised.hover))
+        );
     }
 
     #[test]

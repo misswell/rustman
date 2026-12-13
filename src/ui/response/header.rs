@@ -9,13 +9,13 @@ use iced::{Alignment, Element};
 use crate::domain::response::HttpResponse;
 use crate::message::{Message, ResponseMsg};
 use crate::state::response_view::ResponseView;
-use crate::ui::tree_label::Face;
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{icon_button, status_dot, tooltip, vsep};
 use crate::ui::icons;
 use crate::ui::theme::{INLINE_SEPARATOR, SPACE_MD, TEXT_SM, Tokens};
+use crate::ui::tree_label::Face;
 
 /// The gap between the header's muted items: one space of its text, so
 /// "2 ms · 1.4 KB" reads as the one line it was before it was split up for
@@ -52,12 +52,18 @@ fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
             None => item.into(),
         }
     };
-    let mut line = row![muted(&view.elapsed, t)].spacing(*GAP).align_y(Alignment::Center);
+    let mut line = row![muted(&view.elapsed, t)]
+        .spacing(*GAP)
+        .align_y(Alignment::Center);
     if let Some(size) = &view.size {
-        line = line.push(muted(DOT, t)).push(with_tip(muted(size, t), view.size_tip.as_deref()));
+        line = line
+            .push(muted(DOT, t))
+            .push(with_tip(muted(size, t), view.size_tip.as_deref()));
     }
     if let Some(redirects) = &view.redirects {
-        line = line.push(muted(DOT, t)).push(with_tip(muted(&redirects.label, t), Some(&redirects.hops)));
+        line = line
+            .push(muted(DOT, t))
+            .push(with_tip(muted(&redirects.label, t), Some(&redirects.hops)));
     }
     line.into()
 }
@@ -73,9 +79,24 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
     };
     let savable = !resp.body_stored || resp.binary_data.is_some();
     row![
-        action(icons::search(), Some(ResponseMsg::SearchOpen), t.tr("Search", "搜索"), Some(shortcut("F"))),
-        action(icons::import(), savable.then_some(ResponseMsg::SaveBody), t.tr("Save to file", "保存到文件"), None),
-        action(icons::copy(), (!resp.is_binary).then_some(ResponseMsg::CopyBody), t.tr("Copy body", "复制响应正文"), None),
+        action(
+            icons::search(),
+            Some(ResponseMsg::SearchOpen),
+            t.tr("Search", "搜索"),
+            Some(shortcut("F"))
+        ),
+        action(
+            icons::import(),
+            savable.then_some(ResponseMsg::SaveBody),
+            t.tr("Save to file", "保存到文件"),
+            None
+        ),
+        action(
+            icons::copy(),
+            (!resp.is_binary).then_some(ResponseMsg::CopyBody),
+            t.tr("Copy body", "复制响应正文"),
+            None
+        ),
     ]
     .spacing(SPACE_MD)
     .into()

@@ -90,6 +90,8 @@ pub struct RequestDraft {
     pub jwt_subject: Option<String>,
     pub pre_request_script: Option<String>,
     pub test_script: Option<String>,
+    pub timeout_ms: Option<Option<u64>>,
+    pub follow_redirects: Option<bool>,
 }
 
 impl RequestDraft {
@@ -133,18 +135,38 @@ impl RequestDraft {
             jwt_subject,
             pre_request_script,
             test_script,
+            timeout_ms,
+            follow_redirects,
         );
+        if let Some(timeout) = self.timeout_ms {
+            request.timeout_ms = timeout;
+        }
+        if self.auth_type.is_some() && request.postman.is_some() {
+            let auth = rustman_formats::import::postman::auth_block(request);
+            if let Some(metadata) = &mut request.postman {
+                metadata.request.insert("auth".into(), auth);
+            }
+        }
     }
 }
 
 /// How a send should behave. `None` values use the service's settings.
 #[derive(Debug, Clone)]
 pub struct SendRequestOptions {
+    /// Set by RPC only after the full-access permission check.
+    pub include_secrets: bool,
     pub environment_id: Option<String>,
     pub timeout: Option<std::time::Duration>,
+    /// Override redirect following for this send. `None` uses the request.
+    pub follow_redirects: Option<bool>,
     pub body_limit: Option<usize>,
     /// Host-selected local destination. RPC callers cannot supply a path.
     pub download: Option<rustman_http::ResponseDownload>,
+    /// Only the local host can grant file access for this send.
+    pub upload: Option<rustman_http::RequestUpload>,
+    /// Present only when the UI requested live SSE parsing. The callback runs
+    /// while the service awaits the still-open stream.
+    pub sse: Option<rustman_http::SseOptions>,
     pub record_history: bool,
     /// Scripts that set variables write them back to the environment. A
     /// concurrent batch turns this off so every task works on its own copy.
@@ -160,10 +182,14 @@ pub struct SendRequestOptions {
 impl Default for SendRequestOptions {
     fn default() -> Self {
         Self {
+            include_secrets: false,
             environment_id: None,
             timeout: None,
+            follow_redirects: None,
             body_limit: None,
             download: None,
+            upload: None,
+            sse: None,
             record_history: false,
             persist_environment: true,
             variable_overrides: Default::default(),
@@ -194,7 +220,7 @@ pub struct SendOutcome {
     pub tests: Vec<rustman_core::script::TestResult>,
     pub logs: Vec<rustman_core::script::ScriptLog>,
     pub script_error: Option<String>,
-    /// Undefined or recursive values that stayed as placeholders.
+    /// Variable errors that blocked the request before transport.
     pub variable_issues: Vec<rustman_core::variables::VariableIssue>,
     /// The history entry this send appended, when history was recorded.
     pub history: Option<rustman_core::domain::history::HistoryEntry>,
@@ -1136,6 +1162,7 @@ impl Service {
         environment_id: &str,
         name: &str,
         value: &str,
+        secret: bool,
         origin: Origin,
     ) -> Result<AppEnvironment, ServiceError> {
         self.authorize(Action::Write, false)?;
@@ -1146,6 +1173,9 @@ impl Service {
         environment
             .variables
             .insert(name.to_owned(), value.to_owned());
+        if secret {
+            environment.secret_keys.insert(name.to_owned());
+        }
         self.apply(vec![Change::PutEnvironment(environment.clone())], origin)
             .await?;
         Ok(environment)

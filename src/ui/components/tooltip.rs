@@ -29,13 +29,17 @@ pub fn tooltip_at<'a, M: 'a>(
     if let Some(keys) = shortcut {
         body = body.push(text(keys).size(TEXT_SM).color(t.on_raised.text_muted));
     }
-    iced::widget::tooltip(content, container(body).padding([0.0, SPACE_XS / 2.0]), position)
-        .gap(SPACE_MD - 2.0)
-        .padding(SPACE_MD - 2.0)
-        .delay(TOOLTIP_DELAY)
-        .snap_within_viewport(true)
-        .style(move |_| bubble(t))
-        .into()
+    iced::widget::tooltip(
+        content,
+        container(body).padding([0.0, SPACE_XS / 2.0]),
+        position,
+    )
+    .gap(SPACE_MD - 2.0)
+    .padding(SPACE_MD - 2.0)
+    .delay(TOOLTIP_DELAY)
+    .snap_within_viewport(true)
+    .style(move |_| bubble(t))
+    .into()
 }
 
 /// The floating-surface style shared by tooltips and menus.

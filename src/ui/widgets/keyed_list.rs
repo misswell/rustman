@@ -52,11 +52,17 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
     }
 
     fn diff(&self, tree: &mut Tree) {
-        let Tree { state, children, .. } = tree;
+        let Tree {
+            state, children, ..
+        } = tree;
         let Keys(keys) = state.downcast_mut::<Keys>();
         if *keys != self.keys {
             let mut by_key: HashMap<u64, Tree> = keys.drain(..).zip(children.drain(..)).collect();
-            children.extend(self.keys.iter().map(|key| by_key.remove(key).unwrap_or_else(Tree::empty)));
+            children.extend(
+                self.keys
+                    .iter()
+                    .map(|key| by_key.remove(key).unwrap_or_else(Tree::empty)),
+            );
             keys.clone_from(&self.keys);
         }
         self.column.diff(tree);
@@ -66,11 +72,22 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         self.column.size()
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
         self.column.layout(tree, renderer, limits)
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
         self.column.operate(tree, layout, renderer, operation);
     }
 
@@ -85,7 +102,9 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        self.column.update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        self.column.update(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
     }
 
     fn mouse_interaction(
@@ -96,7 +115,8 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.column.mouse_interaction(tree, layout, cursor, viewport, renderer)
+        self.column
+            .mouse_interaction(tree, layout, cursor, viewport, renderer)
     }
 
     fn draw(
@@ -109,7 +129,8 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.column.draw(tree, renderer, theme, style, layout, cursor, viewport);
+        self.column
+            .draw(tree, renderer, theme, style, layout, cursor, viewport);
     }
 
     fn overlay<'b>(
@@ -120,12 +141,13 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.column.overlay(tree, layout, renderer, viewport, translation)
+        self.column
+            .overlay(tree, layout, renderer, viewport, translation)
     }
 }
 
-impl<'a, Message: 'a, Theme: 'a, Renderer: renderer::Renderer + 'a> From<KeyedList<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
+impl<'a, Message: 'a, Theme: 'a, Renderer: renderer::Renderer + 'a>
+    From<KeyedList<'a, Message, Theme, Renderer>> for Element<'a, Message, Theme, Renderer>
 {
     fn from(list: KeyedList<'a, Message, Theme, Renderer>) -> Self {
         Element::new(list)
@@ -152,7 +174,12 @@ mod tests {
             Size::new(Length::Shrink, Length::Shrink)
         }
 
-        fn layout(&mut self, _tree: &mut Tree, _renderer: &(), _limits: &layout::Limits) -> layout::Node {
+        fn layout(
+            &mut self,
+            _tree: &mut Tree,
+            _renderer: &(),
+            _limits: &layout::Limits,
+        ) -> layout::Node {
             layout::Node::new(Size::ZERO)
         }
 
@@ -174,7 +201,10 @@ mod tests {
     }
 
     fn states(tree: &Tree) -> Vec<u64> {
-        tree.children.iter().map(|child| *child.state.downcast_ref::<u64>()).collect()
+        tree.children
+            .iter()
+            .map(|child| *child.state.downcast_ref::<u64>())
+            .collect()
     }
 
     /// The oldest row leaves as a new one arrives: each remaining row keeps

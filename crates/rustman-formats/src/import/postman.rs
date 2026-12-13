@@ -1,5 +1,11 @@
 //! Postman collections: import of the v2.0 and v2.1 formats, export as v2.1.
 
+mod inheritance;
+
+pub use inheritance::{
+    apply_inherited_auth, apply_tree_auth, auth_block, inherits_auth, set_request_auth, valid_auth,
+};
+
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -170,7 +176,7 @@ impl TryFrom<RawItem> for PostmanItem {
 
 #[derive(Deserialize, Default)]
 struct PostmanRequest {
-    method: Option<String>,
+    method: Option<HttpMethod>,
     url: Option<PostmanUrl>,
     header: Option<PostmanHeaders>,
     body: Option<PostmanBody>,
@@ -313,6 +319,8 @@ struct PostmanBody {
     formdata: Option<Vec<PostmanFormField>>,
     urlencoded: Option<Vec<PostmanFormField>>,
     graphql: Option<PostmanGraphQl>,
+    /// Postman's binary-file mode. Rustman never exports a local path.
+    file: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -757,18 +765,7 @@ impl Importer {
             item.name.clone(),
             sort_order,
         );
-        req.method = match r.method.as_deref().map(str::parse) {
-            None => HttpMethod::Get,
-            Some(Ok(method)) => method,
-            Some(Err(_)) => {
-                self.warnings.push(format!(
-                    "\"{}\" uses {}, which Rustman can't send, so it was imported as GET",
-                    item.name,
-                    r.method.as_deref().unwrap_or_default()
-                ));
-                HttpMethod::Get
-            }
-        };
+        req.method = r.method.clone().unwrap_or(HttpMethod::Get);
         (req.url, req.params) = url_and_params(r.url.as_ref());
         if let Some(headers) = &r.header {
             let (rows, skipped) = headers.rows();
@@ -988,6 +985,15 @@ impl ImportedBody {
                 Self::new(raw_body_type(language, &text), text)
             }
             Some("graphql") => Self::graphql(body.graphql.as_ref()),
+            Some("file") => Self::new(
+                BodyType::Binary,
+                body.file
+                    .as_ref()
+                    .and_then(|file| file.get("_rustman_binary_name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
             Some("formdata") => Self::form(
                 BodyType::FormData,
                 body.formdata.iter().flatten().map(formdata_field).collect(),
@@ -1436,7 +1442,8 @@ fn export_request(req: &SavedRequest, inherited: &Auth) -> Value {
 fn original_matches(key: &str, value: &Value, req: &SavedRequest) -> bool {
     match key {
         "method" => value.as_str().is_some_and(|name| {
-            name.parse::<HttpMethod>().unwrap_or(HttpMethod::Get) == req.method
+            name.parse::<HttpMethod>()
+                .is_ok_and(|method| method == req.method)
         }),
         "body" => Option::<PostmanBody>::deserialize(value)
             .is_ok_and(|body| ImportedBody::from_postman(body.as_ref()).matches(req)),
@@ -1503,6 +1510,13 @@ fn export_url(req: &SavedRequest) -> Value {
 
 fn export_body(req: &SavedRequest) -> Value {
     match req.body_type {
+        BodyType::Binary => json!({
+            "mode": "file",
+            "file": {
+                "src": "",
+                "_rustman_binary_name": req.body,
+            },
+        }),
         BodyType::Json => raw_body(&req.body, "json"),
         BodyType::Text => raw_body(&req.body, "text"),
         BodyType::Xml => raw_body(&req.body, "xml"),
@@ -1569,9 +1583,7 @@ fn export_form(fields: &[FormField], force_multipart: bool) -> Value {
     json!({ "mode": "formdata", "formdata": rows })
 }
 
-/// The request's auth as a Postman `auth` block. Rustman has no auth
-/// inheritance, so "no auth" is written as `noauth` instead of being left
-/// for Postman to fill from a parent.
+/// The native auth fields as an explicit override, including `noauth`.
 fn export_auth(req: &SavedRequest) -> Value {
     let setting = |key: &str, value: &str| json!({ "key": key, "value": value, "type": "string" });
     match req.auth_type {
@@ -2725,6 +2737,21 @@ mod import_export_tests {
     }
 
     #[test]
+    fn default_export_reduces_file_paths_to_names() {
+        let ic = import_one(
+            r#"{"info": {"name": "c"}, "item": [{"name": "up", "request": {"method": "POST",
+                "body": {"mode": "formdata", "formdata": [
+                    {"key": "f", "type": "file", "src": "/Users/alice/private/a.png"}]}}}]}"#,
+        );
+        let exported: Value = serde_json::from_str(&export(&ic, ExportOptions::default())).unwrap();
+        assert_eq!(
+            exported["item"][0]["request"]["body"]["formdata"][0]["src"],
+            "a.png"
+        );
+        assert!(!exported.to_string().contains("/Users/alice/private"));
+    }
+
+    #[test]
     fn a_url_without_raw_is_rebuilt_from_its_parts() {
         let ic = import_one(
             r#"{"info": {"name": "c"}, "item": [{"name": "r", "request": {"method": "GET",
@@ -2738,15 +2765,14 @@ mod import_export_tests {
     }
 
     #[test]
-    fn methods_rustman_cannot_send_import_as_get_with_a_warning() {
-        let outcome = import(
-            r#"{"info": {"name": "c"}, "item": [{"name": "Find", "request": {"method": "PROPFIND", "url": "https://x.io"}}]}"#,
-        )
-        .unwrap();
-        assert_eq!(outcome.collections[0].requests[0].method, HttpMethod::Get);
-        assert_eq!(
-            outcome.warnings,
-            ["\"Find\" uses PROPFIND, which Rustman can't send, so it was imported as GET"]
-        );
+    fn custom_methods_round_trip_and_invalid_methods_are_rejected() {
+        let input = r#"{"info": {"name": "c"}, "item": [{"name": "Find", "request": {"method": "PROPFIND", "url": "https://x.io"}}]}"#;
+        let outcome = import(input).unwrap();
+        let collection = &outcome.collections[0];
+        assert_eq!(collection.requests[0].method.as_str(), "PROPFIND");
+        assert!(outcome.warnings.is_empty());
+        let exported = export(collection, ExportOptions::default());
+        assert!(exported.contains("\"PROPFIND\""));
+        assert!(import(&input.replace("PROPFIND", "BAD METHOD")).is_err());
     }
 }

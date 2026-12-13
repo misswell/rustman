@@ -7,14 +7,25 @@ use crate::services::http::TlsPin;
 use crate::ui::components::tooltip::tooltip;
 use crate::ui::components::{Surface, field};
 use crate::ui::icons;
-use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
+use crate::ui::theme::{
+    CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens,
+};
 
 use super::{Page, rows, section, setting_row, switch};
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let tls = state.tls_options;
     let toggle = |label, hint, on, option| {
-        setting_row(t, label, hint, switch(t, on, Message::Settings(SettingsMsg::TlsOptionToggled(option))))
+        setting_row(
+            t,
+            label,
+            hint,
+            switch(
+                t,
+                on,
+                Message::Settings(SettingsMsg::TlsOptionToggled(option)),
+            ),
+        )
     };
     column![
         rows(
@@ -145,7 +156,9 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
     }
     let content = row![
         icons::shield_alert().size(TEXT_SM).color(t.status.error),
-        text(t.tr("TLS checks off", "TLS 检查已关闭")).size(TEXT_CAPTION).color(t.text),
+        text(t.tr("TLS checks off", "TLS 检查已关闭"))
+            .size(TEXT_CAPTION)
+            .color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);

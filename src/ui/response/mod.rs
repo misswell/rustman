@@ -12,12 +12,19 @@ pub mod console;
 pub mod cookies;
 pub mod header;
 pub mod headers;
+pub mod sse;
 pub mod states;
 pub mod tabs;
 pub mod tests;
 
 /// The whole pane: response tabs only once there is a response to show.
 pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    if !matches!(
+        tab.sse.status,
+        crate::state::sse::Status::Inactive | crate::state::sse::Status::Unsupported { .. }
+    ) {
+        return sse::view(tab, t);
+    }
     if tab.is_loading {
         return states::loading(tab, t);
     }

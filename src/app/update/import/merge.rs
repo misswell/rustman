@@ -14,17 +14,31 @@ use crate::state::source::RefreshSummary;
 /// creation time and takes `upstream`'s source. Requests match by id, then
 /// OpenAPI `operationId`, then method and path (in the same folder first),
 /// then name within the same folder; folders match by name level by level.
-pub(super) fn merge(local: &ImportedCollection, mut upstream: ImportedCollection) -> (ImportedCollection, RefreshSummary) {
+pub(super) fn merge(
+    local: &ImportedCollection,
+    mut upstream: ImportedCollection,
+) -> (ImportedCollection, RefreshSummary) {
     let collection_id = local.collection.id.as_str();
     let from_postman = upstream.collection.postman.is_some();
     let reserved: HashSet<String> = upstream.all_groups().iter().map(|g| g.id.clone()).collect();
-    place_groups(&mut upstream.groups, &local.groups, collection_id, true, &reserved, from_postman);
+    place_groups(
+        &mut upstream.groups,
+        &local.groups,
+        collection_id,
+        true,
+        &reserved,
+        from_postman,
+    );
 
     let mine = local.all_requests();
     let mut source = upstream.collection.source.take();
     let no_operations = BTreeMap::new();
     let their_ops = source.as_ref().map_or(&no_operations, |s| &s.operations);
-    let my_ops = local.collection.source.as_ref().map_or(&no_operations, |s| &s.operations);
+    let my_ops = local
+        .collection
+        .source
+        .as_ref()
+        .map_or(&no_operations, |s| &s.operations);
     let matched = matches(&upstream.all_requests(), &mine, their_ops, my_ops);
 
     let mut summary = RefreshSummary::default();
@@ -39,7 +53,10 @@ pub(super) fn merge(local: &ImportedCollection, mut upstream: ImportedCollection
         renamed.insert(old_id, theirs.id.clone());
     }
     let kept: HashSet<usize> = matched.iter().flatten().copied().collect();
-    summary.removed = (0..mine.len()).filter(|i| !kept.contains(i)).map(|i| mine[i].name.clone()).collect();
+    summary.removed = (0..mine.len())
+        .filter(|i| !kept.contains(i))
+        .map(|i| mine[i].name.clone())
+        .collect();
 
     let local_requests: Vec<SavedRequest> = mine.iter().map(|r| (*r).clone()).collect();
     keep_local_secrets(&mut upstream, &local_requests);
@@ -48,14 +65,20 @@ pub(super) fn merge(local: &ImportedCollection, mut upstream: ImportedCollection
         .all_requests()
         .into_iter()
         .zip(&matched)
-        .filter(|(r, found)| found.is_some() && before.get(r.id.as_str()).is_some_and(|m| differ(m, r)))
+        .filter(|(r, found)| {
+            found.is_some() && before.get(r.id.as_str()).is_some_and(|m| differ(m, r))
+        })
         .map(|(r, _)| r.name.clone())
         .collect();
 
     if let Some(source) = &mut source {
         source.rekey_operations(&renamed);
     }
-    let postman = upstream.collection.postman.take().or_else(|| local.collection.postman.clone());
+    let postman = upstream
+        .collection
+        .postman
+        .take()
+        .or_else(|| local.collection.postman.clone());
     summary.postman_metadata_changed = postman != local.collection.postman
         || group_postman_metadata(&upstream) != group_postman_metadata(local);
     upstream.collection = Collection {
@@ -66,8 +89,12 @@ pub(super) fn merge(local: &ImportedCollection, mut upstream: ImportedCollection
     (upstream, summary)
 }
 
-fn group_postman_metadata(collection: &ImportedCollection) -> BTreeMap<&str, &serde_json::Map<String, serde_json::Value>> {
-    collection.all_groups().into_iter()
+fn group_postman_metadata(
+    collection: &ImportedCollection,
+) -> BTreeMap<&str, &serde_json::Map<String, serde_json::Value>> {
+    collection
+        .all_groups()
+        .into_iter()
         .filter_map(|group| Some((group.id.as_str(), group.postman.as_deref()?)))
         .collect()
 }
@@ -75,11 +102,20 @@ fn group_postman_metadata(collection: &ImportedCollection) -> BTreeMap<&str, &se
 /// Gives each folder of `theirs` the id of the folder of `mine` it matches
 /// (by id, then by name), and its parent's id. A folder of `mine` whose id
 /// is also in the document (`reserved`) is only ever matched by that id.
-fn place_groups(theirs: &mut [ImportedGroup], mine: &[ImportedGroup], parent_id: &str, parent_is_collection: bool, reserved: &HashSet<String>, from_postman: bool) {
+fn place_groups(
+    theirs: &mut [ImportedGroup],
+    mine: &[ImportedGroup],
+    parent_id: &str,
+    parent_is_collection: bool,
+    reserved: &HashSet<String>,
+    from_postman: bool,
+) {
     let mut taken = vec![false; mine.len()];
     for group in theirs {
         let found = mine.iter().position(|g| g.id == group.id).or_else(|| {
-            (0..mine.len()).find(|&i| !taken[i] && !reserved.contains(&mine[i].id) && mine[i].name == group.name)
+            (0..mine.len()).find(|&i| {
+                !taken[i] && !reserved.contains(&mine[i].id) && mine[i].name == group.name
+            })
         });
         let children: &[ImportedGroup] = match found {
             Some(i) => {
@@ -98,7 +134,14 @@ fn place_groups(theirs: &mut [ImportedGroup], mine: &[ImportedGroup], parent_id:
             request.group_id = Some(group.id.clone());
         }
         let id = group.id.clone();
-        place_groups(&mut group.groups, children, &id, false, reserved, from_postman);
+        place_groups(
+            &mut group.groups,
+            children,
+            &id,
+            false,
+            reserved,
+            from_postman,
+        );
     }
 }
 
@@ -107,7 +150,12 @@ type Operations = BTreeMap<String, String>;
 /// For each of `theirs`, the index of the request of `mine` it replaces.
 /// Each rule is tried for every request before the next, looser one, and a
 /// request of `mine` is replaced at most once.
-fn matches(theirs: &[&SavedRequest], mine: &[&SavedRequest], their_ops: &Operations, my_ops: &Operations) -> Vec<Option<usize>> {
+fn matches(
+    theirs: &[&SavedRequest],
+    mine: &[&SavedRequest],
+    their_ops: &Operations,
+    my_ops: &Operations,
+) -> Vec<Option<usize>> {
     fn folder(r: &SavedRequest) -> &str {
         r.group_id.as_deref().unwrap_or_default()
     }
@@ -129,7 +177,8 @@ fn matches(theirs: &[&SavedRequest], mine: &[&SavedRequest], their_ops: &Operati
         }
         for (slot, request) in found.iter_mut().zip(theirs) {
             if slot.is_none()
-                && let Some(i) = rule(request, their_ops).and_then(|key| by_key.get_mut(&key)?.pop())
+                && let Some(i) =
+                    rule(request, their_ops).and_then(|key| by_key.get_mut(&key)?.pop())
             {
                 taken[i] = true;
                 *slot = Some(i);
@@ -196,7 +245,12 @@ fn adopt(theirs: &mut SavedRequest, mine: &SavedRequest) {
     rustman_core::secrets::strip_secrets(&mut stripped);
     for (row, blanked) in mine.headers.iter().zip(&stripped.headers) {
         let credential = row.value != blanked.value;
-        if credential && !theirs.headers.iter().any(|h| h.key().eq_ignore_ascii_case(row.key())) {
+        if credential
+            && !theirs
+                .headers
+                .iter()
+                .any(|h| h.key().eq_ignore_ascii_case(row.key()))
+        {
             theirs.headers.push(row.clone());
         }
     }
@@ -260,7 +314,9 @@ impl Row for FormField {
 fn carry_ids<T: Row>(theirs: &mut [T], mine: &[T]) {
     let mut taken = vec![false; mine.len()];
     for row in theirs {
-        if let Some(i) = (0..mine.len()).find(|&i| !taken[i] && mine[i].key().eq_ignore_ascii_case(row.key())) {
+        if let Some(i) =
+            (0..mine.len()).find(|&i| !taken[i] && mine[i].key().eq_ignore_ascii_case(row.key()))
+        {
             taken[i] = true;
             mine[i].id().clone_into(row.id_mut());
         }
@@ -294,7 +350,10 @@ mod tests {
             }}]
         });
         let imported = |document: serde_json::Value| {
-            crate::services::import::postman::import(&document.to_string()).unwrap().collections.remove(0)
+            crate::services::import::postman::import(&document.to_string())
+                .unwrap()
+                .collections
+                .remove(0)
         };
         let (updated, summary) = merge(&imported(original), imported(edited));
         let request = &updated.requests[0];
@@ -303,7 +362,13 @@ mod tests {
         assert!(request.headers.is_empty());
     }
 
-    fn request(id: &str, name: &str, method: HttpMethod, url: &str, group: Option<&str>) -> SavedRequest {
+    fn request(
+        id: &str,
+        name: &str,
+        method: HttpMethod,
+        url: &str,
+        group: Option<&str>,
+    ) -> SavedRequest {
         let mut r = SavedRequest::new_in_group("c".into(), group.map(Into::into), name.into(), 0);
         r.id = id.into();
         r.method = method;
@@ -332,19 +397,35 @@ mod tests {
             etag: None,
             last_modified: None,
             headers: Vec::new(),
-            operations: operations.iter().map(|(id, op)| ((*id).to_owned(), (*op).to_owned())).collect(),
+            operations: operations
+                .iter()
+                .map(|(id, op)| ((*id).to_owned(), (*op).to_owned()))
+                .collect(),
         }
     }
 
-    fn collection(id: &str, requests: Vec<SavedRequest>, groups: Vec<ImportedGroup>, operations: &[(&str, &str)]) -> ImportedCollection {
+    fn collection(
+        id: &str,
+        requests: Vec<SavedRequest>,
+        groups: Vec<ImportedGroup>,
+        operations: &[(&str, &str)],
+    ) -> ImportedCollection {
         let mut collection = Collection::new(id.into());
         collection.id = id.into();
         collection.source = Some(source(operations));
-        ImportedCollection { collection, requests, groups }
+        ImportedCollection {
+            collection,
+            requests,
+            groups,
+        }
     }
 
     fn by_name<'a>(collection: &'a ImportedCollection, name: &str) -> &'a SavedRequest {
-        collection.all_requests().into_iter().find(|r| r.name == name).expect(name)
+        collection
+            .all_requests()
+            .into_iter()
+            .find(|r| r.name == name)
+            .expect(name)
     }
 
     #[test]
@@ -356,31 +437,72 @@ mod tests {
                 request("b", "Add pet", HttpMethod::Post, "https://x.io/pets", None),
                 request("d", "Old", HttpMethod::Get, "https://x.io/old", None),
             ],
-            vec![folder("admin", "Admin", vec![request("r", "Reset", HttpMethod::Post, "https://x.io/reset", Some("admin"))])],
+            vec![folder(
+                "admin",
+                "Admin",
+                vec![request(
+                    "r",
+                    "Reset",
+                    HttpMethod::Post,
+                    "https://x.io/reset",
+                    Some("admin"),
+                )],
+            )],
             &[("a", "listPets")],
         );
         let upstream = collection(
             "fresh",
             vec![
-                request("a2", "All pets", HttpMethod::Get, "https://x.io/v2/pets?limit=10", None),
+                request(
+                    "a2",
+                    "All pets",
+                    HttpMethod::Get,
+                    "https://x.io/v2/pets?limit=10",
+                    None,
+                ),
                 request("b2", "Add pet", HttpMethod::Post, "{{base}}/pets", None),
                 request("e2", "New", HttpMethod::Get, "https://x.io/new", None),
             ],
-            vec![folder("admin2", "Admin", vec![request("r2", "Reset", HttpMethod::Post, "https://x.io/reset-all", Some("admin2"))])],
+            vec![folder(
+                "admin2",
+                "Admin",
+                vec![request(
+                    "r2",
+                    "Reset",
+                    HttpMethod::Post,
+                    "https://x.io/reset-all",
+                    Some("admin2"),
+                )],
+            )],
             &[("a2", "listPets")],
         );
 
         let (merged, summary) = merge(&local, upstream);
 
-        assert_eq!(by_name(&merged, "All pets").id, "a", "matched by operationId though its path changed");
-        assert_eq!(by_name(&merged, "Add pet").id, "b", "matched by method and path");
+        assert_eq!(
+            by_name(&merged, "All pets").id,
+            "a",
+            "matched by operationId though its path changed"
+        );
+        assert_eq!(
+            by_name(&merged, "Add pet").id,
+            "b",
+            "matched by method and path"
+        );
         let reset = by_name(&merged, "Reset");
-        assert_eq!((reset.id.as_str(), reset.group_id.as_deref()), ("r", Some("admin")), "matched by name in its folder");
+        assert_eq!(
+            (reset.id.as_str(), reset.group_id.as_deref()),
+            ("r", Some("admin")),
+            "matched by name in its folder"
+        );
         assert_eq!(merged.groups[0].id, "admin");
         assert_ne!(by_name(&merged, "New").id, "d");
         assert_eq!(merged.collection.id, "c");
         assert!(merged.all_requests().iter().all(|r| r.collection_id == "c"));
-        assert_eq!(merged.collection.source.unwrap().operations, [("a".to_owned(), "listPets".to_owned())].into());
+        assert_eq!(
+            merged.collection.source.unwrap().operations,
+            [("a".to_owned(), "listPets".to_owned())].into()
+        );
         assert_eq!(summary.added, ["New"]);
         assert_eq!(summary.changed, ["All pets", "Add pet", "Reset"]);
         assert_eq!(summary.removed, ["Old"]);
@@ -428,7 +550,10 @@ mod tests {
         let mut mine = request("a", "Me", HttpMethod::Get, "https://x.io/me", None);
         mine.auth_type = AuthType::Bearer;
         mine.bearer_token = "s3cret".into();
-        mine.headers = vec![rustman_testkit::kv("h1", "Authorization", "Bearer abc", true), rustman_testkit::kv("h2", "X-Api-Key", "k3y", true)];
+        mine.headers = vec![
+            rustman_testkit::kv("h1", "Authorization", "Bearer abc", true),
+            rustman_testkit::kv("h2", "X-Api-Key", "k3y", true),
+        ];
         mine.pre_request_script = "set_env(\"a\", \"b\")".into();
         let mut also_mine = request("b", "Keys", HttpMethod::Get, "https://x.io/keys", None);
         also_mine.auth_type = AuthType::Bearer;
@@ -436,7 +561,10 @@ mod tests {
         let local = collection("c", vec![mine, also_mine], Vec::new(), &[]);
 
         let mut theirs = request("a2", "Me", HttpMethod::Get, "https://x.io/me", None);
-        theirs.headers = vec![rustman_testkit::kv("t1", "x-api-key", "", true), rustman_testkit::kv("t2", "X-Trace", "1", true)];
+        theirs.headers = vec![
+            rustman_testkit::kv("t1", "x-api-key", "", true),
+            rustman_testkit::kv("t2", "X-Trace", "1", true),
+        ];
         let mut also_theirs = request("b2", "Keys", HttpMethod::Get, "https://x.io/keys", None);
         also_theirs.auth_type = AuthType::Bearer;
         also_theirs.bearer_token = "from-the-document".into();
@@ -445,10 +573,25 @@ mod tests {
         let (merged, _) = merge(&local, upstream);
 
         let me = by_name(&merged, "Me");
-        assert_eq!((&me.auth_type, me.bearer_token.as_str()), (&AuthType::Bearer, "s3cret"), "auth the document lacks stays");
+        assert_eq!(
+            (&me.auth_type, me.bearer_token.as_str()),
+            (&AuthType::Bearer, "s3cret"),
+            "auth the document lacks stays"
+        );
         assert_eq!(me.pre_request_script, "set_env(\"a\", \"b\")");
-        let headers: Vec<(&str, &str, &str)> = me.headers.iter().map(|h| (h.id.as_str(), h.key.as_str(), h.value.as_str())).collect();
-        assert_eq!(headers, [("h2", "x-api-key", "k3y"), ("t2", "X-Trace", "1"), ("h1", "Authorization", "Bearer abc")]);
+        let headers: Vec<(&str, &str, &str)> = me
+            .headers
+            .iter()
+            .map(|h| (h.id.as_str(), h.key.as_str(), h.value.as_str()))
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                ("h2", "x-api-key", "k3y"),
+                ("t2", "X-Trace", "1"),
+                ("h1", "Authorization", "Bearer abc")
+            ]
+        );
         assert_eq!(by_name(&merged, "Keys").bearer_token, "real-token");
     }
 

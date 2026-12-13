@@ -22,7 +22,11 @@ impl ReadError {
         match self {
             ReadError::NotAFile => format!("{name} isn't a regular file, so it can't be read."),
             ReadError::TooLarge(len) => {
-                format!("{name} is {}, past the {} limit.", human_size(*len), human_size(limit))
+                format!(
+                    "{name} is {}, past the {} limit.",
+                    human_size(*len),
+                    human_size(limit)
+                )
             }
             ReadError::Io(e) => format!("Couldn't read {name}: {e}"),
         }
@@ -43,7 +47,10 @@ pub async fn read_capped(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError
     let file = tokio::fs::File::open(path).await.map_err(ReadError::Io)?;
     let mut bytes = Vec::with_capacity(claimed);
     let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
-    file.take(cap).read_to_end(&mut bytes).await.map_err(ReadError::Io)?;
+    file.take(cap)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(ReadError::Io)?;
     if bytes.len() > limit {
         return Err(ReadError::TooLarge(bytes.len()));
     }
@@ -56,7 +63,11 @@ mod tests {
     use crate::test_support::TempDir;
 
     fn read(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(read_capped(path, limit))
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(read_capped(path, limit))
     }
 
     #[test]
@@ -64,7 +75,10 @@ mod tests {
         let dir = TempDir::new("read-capped-dir");
         assert!(matches!(read(dir.path(), 16), Err(ReadError::NotAFile)));
         if cfg!(unix) {
-            assert!(matches!(read(Path::new("/dev/zero"), 16), Err(ReadError::NotAFile)));
+            assert!(matches!(
+                read(Path::new("/dev/zero"), 16),
+                Err(ReadError::NotAFile)
+            ));
         }
     }
 

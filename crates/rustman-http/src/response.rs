@@ -10,6 +10,7 @@ use rustman_core::run::{BodySize, Response};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::io::StreamReader;
 
+use crate::sse::{SseOptions, SseReader};
 use crate::{download::DownloadFile, error::SendError};
 
 /// The `Accept-Encoding` sent unless the request sets its own: every
@@ -48,6 +49,7 @@ pub(crate) async fn read(
     response: reqwest::Response,
     limit: usize,
     download: Option<&mut DownloadFile<'_>>,
+    sse: Option<&SseOptions>,
 ) -> Result<Response, SendError> {
     let status = response.status();
     let headers: Headers = response
@@ -56,6 +58,23 @@ pub(crate) async fn read(
         .map(|(name, value)| (name.as_str(), String::from_utf8_lossy(value.as_bytes())))
         .collect();
     let encoding = Encoding::of(response.headers());
+    let content_type = headers.get("content-type").unwrap_or_default().to_owned();
+    let mut sse = sse.and_then(|options| {
+        if content_type
+            .split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+        {
+            Some(SseReader::new(
+                options.clone(),
+                status.as_u16(),
+                content_type,
+            ))
+        } else {
+            options.unsupported(content_type);
+            None
+        }
+    });
     let expected = response.content_length().filter(|_| encoding.is_none());
     let mut capture = Capture {
         body: Vec::with_capacity(
@@ -66,6 +85,7 @@ pub(crate) async fn read(
         limit,
         decoded: 0,
         download,
+        sse: sse.as_mut(),
     };
     if let Some(file) = capture.download.as_mut() {
         file.start(expected);
@@ -74,6 +94,9 @@ pub(crate) async fn read(
         None => read_plain(response, &mut capture).await?,
         Some(encoding) => read_decoded(response, encoding, &mut capture).await?,
     };
+    if let Some(sse) = capture.sse.take() {
+        sse.finish()?;
+    }
     capture.body.shrink_to_fit();
     Ok(Response {
         status: status.as_u16(),
@@ -94,6 +117,7 @@ struct Capture<'file, 'target> {
     limit: usize,
     decoded: usize,
     download: Option<&'file mut DownloadFile<'target>>,
+    sse: Option<&'file mut SseReader>,
 }
 
 impl Capture<'_, '_> {
@@ -107,6 +131,9 @@ impl Capture<'_, '_> {
         self.decoded = self.decoded.saturating_add(bytes.len());
         if let Some(file) = &mut self.download {
             file.write(bytes).await?;
+        }
+        if let Some(sse) = &mut self.sse {
+            sse.push(bytes)?;
         }
         Ok(())
     }
@@ -197,7 +224,7 @@ mod tests {
     use super::*;
 
     async fn read(response: reqwest::Response, limit: usize) -> Result<Response, SendError> {
-        super::read(response, limit, None).await
+        super::read(response, limit, None, None).await
     }
 
     fn response(encoding: Option<&str>, chunks: Vec<Vec<u8>>) -> reqwest::Response {
@@ -305,6 +332,7 @@ mod tests {
                 response(Some(encoding), vec![wire.clone()]),
                 100,
                 Some(&mut file),
+                None,
             )
             .await
             .unwrap();
@@ -329,7 +357,13 @@ mod tests {
         wire.pop();
         let target = crate::ResponseDownload::new(path.clone(), |_| {});
         let mut file = DownloadFile::open(&target).await.unwrap();
-        let result = super::read(response(Some("gzip"), vec![wire]), 100, Some(&mut file)).await;
+        let result = super::read(
+            response(Some("gzip"), vec![wire]),
+            100,
+            Some(&mut file),
+            None,
+        )
+        .await;
         assert!(matches!(result, Err(SendError::Decode(_))));
         drop(file);
         assert_eq!(std::fs::read(path).unwrap(), b"existing");

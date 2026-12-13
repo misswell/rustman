@@ -80,9 +80,16 @@ pub(super) struct Frames {
 
 impl Frames {
     pub(super) fn new() -> Self {
-        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(UI_FONT, Pixels(16.0), Some("tiny-skia")))
-            .expect("software renderer");
-        Self { renderer, cache: None }
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        Self {
+            renderer,
+            cache: None,
+        }
     }
 
     pub(super) fn frame(&mut self, label: &str, state: &AppState) {
@@ -91,38 +98,79 @@ impl Frames {
             text_color: state.tokens().text,
         };
         let start = Instant::now();
-        let mut ui = UserInterface::build(crate::ui::layout::view(state), VIEWPORT, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            VIEWPORT,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
         let built = start.elapsed();
-        ui.draw(&mut self.renderer, &theme, &style, mouse::Cursor::Unavailable);
+        ui.draw(
+            &mut self.renderer,
+            &theme,
+            &style,
+            mouse::Cursor::Unavailable,
+        );
         let drawn = start.elapsed();
         self.cache = Some(ui.into_cache());
-        let pixels = self.renderer.screenshot(Size::new(1280, 800), 1.0, Color::BLACK);
+        let pixels = self
+            .renderer
+            .screenshot(Size::new(1280, 800), 1.0, Color::BLACK);
         let total = start.elapsed();
         if let Ok(shots) = std::env::var("RM_BENCH_SHOTS") {
-            let path = Path::new(&shots).join(format!("{}.png", label.replace([' ', ':', '(', ')'], "_")));
+            let path =
+                Path::new(&shots).join(format!("{}.png", label.replace([' ', ':', '(', ')'], "_")));
             image::save_buffer(path, &pixels, 1280, 800, image::ColorType::Rgba8).unwrap();
         }
-        eprintln!("BENCH {label}: view+layout {built:?}, draw {:?}, raster {:?}, total {total:?}", drawn.saturating_sub(built), total.saturating_sub(drawn));
+        eprintln!(
+            "BENCH {label}: view+layout {built:?}, draw {:?}, raster {:?}, total {total:?}",
+            drawn.saturating_sub(built),
+            total.saturating_sub(drawn)
+        );
     }
 }
 
 fn editor_parts(large: &str) {
     for run in 1..=3 {
-        time(&format!("part: measure \"a\" in MONO, call {run}"), || char_width("a"));
-        time(&format!("part: measure \"汉\" in MONO, call {run}"), || char_width("汉"));
+        time(&format!("part: measure \"a\" in MONO, call {run}"), || {
+            char_width("a")
+        });
+        time(
+            &format!("part: measure \"汉\" in MONO, call {run}"),
+            || char_width("汉"),
+        );
     }
-    time("part: CodeEditor::new(empty)", || iced_code_editor::CodeEditor::new("", "json"));
+    time("part: CodeEditor::new(empty)", || {
+        iced_code_editor::CodeEditor::new("", "json")
+    });
     let mut editor = iced_code_editor::CodeEditor::new("", "json");
-    time("part: set_theme", || editor.set_theme(crate::ui::theme::Palette::code_editor_style()));
+    time("part: set_theme", || {
+        editor.set_theme(crate::ui::theme::Palette::code_editor_style())
+    });
     time("part: set_font", || editor.set_font(MONO));
-    time("part: set_font_size", || editor.set_font_size(TEXT_MD, true));
-    time("part: make_code_editor(empty)", || make_code_editor("", "json"));
-    time("part: CodeEditor::new(large)", || iced_code_editor::CodeEditor::new(large, "json"));
-    let editor = time("part: make_code_editor(large)", || make_code_editor(large, "json"));
-    time("part: wrap pass on the large body (first draw)", || editor.visual_line_count_for_test(BODY_WIDTH));
-    time("part: wrap pass again (cached)", || editor.visual_line_count_for_test(BODY_WIDTH));
+    time("part: set_font_size", || {
+        editor.set_font_size(TEXT_MD, true)
+    });
+    time("part: make_code_editor(empty)", || {
+        make_code_editor("", "json")
+    });
+    time("part: CodeEditor::new(large)", || {
+        iced_code_editor::CodeEditor::new(large, "json")
+    });
+    let editor = time("part: make_code_editor(large)", || {
+        make_code_editor(large, "json")
+    });
+    time("part: wrap pass on the large body (first draw)", || {
+        editor.visual_line_count_for_test(BODY_WIDTH)
+    });
+    time("part: wrap pass again (cached)", || {
+        editor.visual_line_count_for_test(BODY_WIDTH)
+    });
     for run in 1..=2 {
-        time(&format!("part: RequestTabState::new, call {run}"), RequestTabState::new);
+        time(
+            &format!("part: RequestTabState::new, call {run}"),
+            RequestTabState::new,
+        );
     }
 }
 
@@ -135,7 +183,9 @@ fn bench_history_open() {
     let dir = crate::test_support::TempDir::new("bench-history");
     copy_dir(&data, dir.path());
     time("font registration", load_fonts);
-    let mut state = time("boot::load", || crate::app::boot::load(dir.path().to_path_buf()));
+    let mut state = time("boot::load", || {
+        crate::app::boot::load(dir.path().to_path_buf())
+    });
     state.sidebar.panel = SidebarPanel::History;
     let mut frames = Frames::new();
     frames.frame("frame 1 (cold)", &state);
@@ -143,31 +193,61 @@ fn bench_history_open() {
     time("history summaries (the boot read)", || {
         storage::history_summaries(&state.db(), crate::state::sidebar::HISTORY_LISTED).unwrap()
     });
-    let full = time("all entries with requests (the old boot read)", || storage::get_history(&state.db()).unwrap());
+    let full = time("all entries with requests (the old boot read)", || {
+        storage::get_history(&state.db()).unwrap()
+    });
     let mut by_size: Vec<(usize, &HistoryEntry)> = full
         .iter()
-        .map(|e| (e.request.body.len() + e.request.form_data_fields.iter().map(|f| f.value.len()).sum::<usize>(), e))
+        .map(|e| {
+            (
+                e.request.body.len()
+                    + e.request
+                        .form_data_fields
+                        .iter()
+                        .map(|f| f.value.len())
+                        .sum::<usize>(),
+                e,
+            )
+        })
         .collect();
     by_size.sort_unstable_by_key(|(size, _)| *size);
     let (small, large) = (by_size[0].1, by_size[by_size.len() - 1].1);
-    eprintln!("BENCH entries: {}, largest body {} bytes, {} lines", by_size.len(), large.request.body.len(), large.request.body.lines().count());
+    eprintln!(
+        "BENCH entries: {}, largest body {} bytes, {} lines",
+        by_size.len(),
+        large.request.body.len(),
+        large.request.body.lines().count()
+    );
     editor_parts(&large.request.body);
     for run in 1..=2 {
-        time(&format!("from_saved(large), call {run}"), || RequestTabState::from_saved(&large.request));
+        time(&format!("from_saved(large), call {run}"), || {
+            RequestTabState::from_saved(&large.request)
+        });
     }
     for (label, entry) in [("small", small), ("large", large)] {
-        time(&format!("open {label}: update (schedules the load)"), || {
-            let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::HistoryEntryOpened(entry.id.clone())));
-        });
+        time(
+            &format!("open {label}: update (schedules the load)"),
+            || {
+                let _ = crate::app::update::update(
+                    &mut state,
+                    Message::Sidebar(SidebarMsg::HistoryEntryOpened(entry.id.clone())),
+                );
+            },
+        );
         let loaded = time(&format!("open {label}: background load"), || {
             let conn = storage::open(dir.path()).unwrap();
             storage::history_entry(&conn, &entry.id).unwrap()
         });
         time(&format!("open {label}: update (opens the tab)"), || {
-            let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(loaded.map(Box::new)))));
+            let _ = crate::app::update::update(
+                &mut state,
+                Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(loaded.map(Box::new)))),
+            );
         });
         frames.frame(&format!("open {label}: first frame"), &state);
         frames.frame(&format!("open {label}: second frame"), &state);
-        time(&format!("open {label}: autosave"), || crate::app::session::persist_session(&mut state));
+        time(&format!("open {label}: autosave"), || {
+            crate::app::session::persist_session(&mut state)
+        });
     }
 }

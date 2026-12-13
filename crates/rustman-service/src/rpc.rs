@@ -390,6 +390,10 @@ struct DraftParams {
     pre_request_script: Option<String>,
     #[serde(default)]
     test_script: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<Option<u64>>,
+    #[serde(default)]
+    follow_redirects: Option<bool>,
 }
 
 impl TryFrom<DraftParams> for RequestDraft {
@@ -448,6 +452,8 @@ impl TryFrom<DraftParams> for RequestDraft {
             jwt_subject: params.jwt_subject,
             pre_request_script: params.pre_request_script,
             test_script: params.test_script,
+            timeout_ms: params.timeout_ms,
+            follow_redirects: params.follow_redirects,
         })
     }
 }
@@ -564,6 +570,8 @@ struct SendParams {
     #[serde(default)]
     timeout_ms: Option<u64>,
     #[serde(default)]
+    follow_redirects: Option<bool>,
+    #[serde(default)]
     body_limit: Option<usize>,
     #[serde(default = "yes")]
     record_history: bool,
@@ -585,9 +593,11 @@ async fn send_request(service: &Service, params: Value) -> Result<Value, Service
             SendRequestOptions {
                 environment_id: params.environment_id,
                 timeout: params.timeout_ms.map(Duration::from_millis),
+                follow_redirects: params.follow_redirects,
                 body_limit: params.body_limit,
                 record_history: params.record_history,
                 persist_environment: true,
+                include_secrets: params.include_secrets,
                 variable_overrides: rustman_core::variables::Variables::from_pairs(
                     params.variables,
                 ),
@@ -690,6 +700,8 @@ struct SendRawParams {
     #[serde(default)]
     timeout_ms: Option<u64>,
     #[serde(default)]
+    follow_redirects: Option<bool>,
+    #[serde(default)]
     body_limit: Option<usize>,
     #[serde(default)]
     max_response_bytes: Option<usize>,
@@ -747,9 +759,11 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
             SendRequestOptions {
                 environment_id: params.environment_id,
                 timeout: params.timeout_ms.map(Duration::from_millis),
+                follow_redirects: params.follow_redirects,
                 body_limit: params.body_limit,
                 record_history: false,
                 persist_environment: true,
+                include_secrets: params.include_secrets,
                 variable_overrides: rustman_core::variables::Variables::from_pairs(
                     params.variables,
                 ),
@@ -833,7 +847,13 @@ async fn capture_response_value(service: &Service, params: Value) -> Result<Valu
             })?,
     };
     let environment = service
-        .set_environment_variable(&environment_id, &params.variable_name, &value, Origin::Mcp)
+        .set_environment_variable(
+            &environment_id,
+            &params.variable_name,
+            &value,
+            params.secret,
+            Origin::Mcp,
+        )
         .await?;
     to_value(&json!({
         "captured": true,
@@ -968,6 +988,8 @@ struct VariableParams {
     #[serde(default)]
     value: String,
     #[serde(default)]
+    secret: bool,
+    #[serde(default)]
     confirm: bool,
 }
 
@@ -978,6 +1000,7 @@ async fn set_variable(service: &Service, params: Value) -> Result<Value, Service
             &params.environment_id,
             &params.name,
             &params.value,
+            params.secret,
             Origin::Mcp,
         )
         .await?;
@@ -1700,6 +1723,47 @@ mod tests {
                 .variables
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn a_variable_set_as_secret_stays_masked_by_default() {
+        let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
+        let environment = dispatch(
+            &service,
+            "environments.create",
+            json!({"name": "test", "variables": {}}),
+        )
+        .await
+        .unwrap();
+        let environment_id = environment["id"].as_str().unwrap();
+        dispatch(
+            &service,
+            "environments.set_variable",
+            json!({
+                "environment_id": environment_id,
+                "name": "login",
+                "value": "opaque-login-value",
+                "secret": true
+            }),
+        )
+        .await
+        .unwrap();
+
+        let stored = service.get_environment(environment_id).unwrap();
+        assert_eq!(
+            stored.variables.get("login").map(String::as_str),
+            Some("opaque-login-value")
+        );
+        assert!(stored.secret_keys.contains("login"));
+
+        let listed = dispatch(
+            &service,
+            "environments.variables",
+            json!({"id": environment_id, "include_secrets": false}),
+        )
+        .await
+        .unwrap();
+        assert!(!listed.to_string().contains("opaque-login-value"));
     }
 
     #[test]

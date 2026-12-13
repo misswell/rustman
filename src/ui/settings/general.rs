@@ -3,8 +3,8 @@ use iced::{Background, Border, Element, Length};
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg, WindowMsg};
+use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::{Surface, field};
-use crate::ui::components::button::{button_on, Size, Variant};
 use crate::ui::i18n::Language;
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_MD, SPACE_XL, SPACE_XS,
@@ -24,20 +24,25 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .width(TIMEOUT_FIELD)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let scripts = column![
-        script(t, t.tr("Pre-request", "请求前"), text_editor(&state.global_pre_request_editor).on_action(|a| {
-            Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a))
-        })),
-        script(t, t.tr("Test", "测试"), text_editor(&state.global_test_editor).on_action(|a| {
-            Message::Settings(SettingsMsg::GlobalTestScriptEdited(a))
-        })),
+        script(
+            t,
+            t.tr("Pre-request", "请求前"),
+            text_editor(&state.global_pre_request_editor)
+                .on_action(|a| { Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a)) })
+        ),
+        script(
+            t,
+            t.tr("Test", "测试"),
+            text_editor(&state.global_test_editor)
+                .on_action(|a| { Message::Settings(SettingsMsg::GlobalTestScriptEdited(a)) })
+        ),
     ]
     .spacing(SPACE_XL);
     let globals = script(
         t,
         t.tr("Variables", "变量"),
-        text_editor(&state.global_variables_editor).on_action(|action| {
-            Message::Settings(SettingsMsg::GlobalVariablesEdited(action))
-        }),
+        text_editor(&state.global_variables_editor)
+            .on_action(|action| Message::Settings(SettingsMsg::GlobalVariablesEdited(action))),
     );
     column![
         rows(
@@ -112,7 +117,14 @@ fn script<'a>(
         .style(move |_, status| text_editor::Style {
             background: Background::Color(t.surface),
             border: Border {
-                color: field::field_border(t, Surface::Raised, !matches!(status, text_editor::Status::Active | text_editor::Status::Disabled)),
+                color: field::field_border(
+                    t,
+                    Surface::Raised,
+                    !matches!(
+                        status,
+                        text_editor::Status::Active | text_editor::Status::Disabled
+                    ),
+                ),
                 width: HAIRLINE,
                 radius: RADIUS_SM.into(),
             },
@@ -121,7 +133,11 @@ fn script<'a>(
             selection: field::selection(t),
         });
     column![
-        text(label).size(TEXT_SM).line_height(line(LINE_SM)).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted),
+        text(label)
+            .size(TEXT_SM)
+            .line_height(line(LINE_SM))
+            .font(UI_FONT_MEDIUM)
+            .color(t.on_raised.text_muted),
         container(editor).height(SCRIPT_HEIGHT),
     ]
     .spacing(SPACE_XS + 2.0)

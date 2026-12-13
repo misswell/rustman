@@ -7,7 +7,9 @@ use crate::app::AppState;
 use crate::message::{AppMsg, Message};
 use crate::ui::components::tooltip::tooltip_at;
 use crate::ui::icons;
-use crate::ui::theme::{HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, TEXT_SM, Tokens};
+use crate::ui::theme::{
+    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, TEXT_SM, Tokens,
+};
 use crate::ui::widgets::toast_timer::toast_timer;
 
 /// Messages longer than this also get the full text on hover.
@@ -69,7 +71,12 @@ fn status_message<'a>(msg: &'a str, t: &'a Tokens) -> Element<'a, Message> {
     let tone = tone_of(msg);
     let content = status_line(msg, tone, t);
     match ttl(tone) {
-        Some(ttl) => toast_timer(content, msg, ttl, Message::App(AppMsg::DismissStatus(msg.to_owned()))),
+        Some(ttl) => toast_timer(
+            content,
+            msg,
+            ttl,
+            Message::App(AppMsg::DismissStatus(msg.to_owned())),
+        ),
         None => content,
     }
 }
@@ -87,7 +94,10 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
     let multi_line = msg.lines().nth(1).is_some();
     let mut line = row![
         glyph.size(TEXT_SM).color(color),
-        text(first_line).size(TEXT_SM).color(color).wrapping(iced_core::text::Wrapping::None),
+        text(first_line)
+            .size(TEXT_SM)
+            .color(color)
+            .wrapping(iced_core::text::Wrapping::None),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -124,7 +134,11 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
     if let Some(error) = &state.storage_error {
         left = left.push(status_line(error, Tone::Error, t));
     }
-    if let Some(msg) = state.status_message.as_deref().filter(|m| !m.trim().is_empty()) {
+    if let Some(msg) = state
+        .status_message
+        .as_deref()
+        .filter(|m| !m.trim().is_empty())
+    {
         left = left.push(status_message(msg, t));
     }
     let bar = row![container(left).width(Length::Fill).clip(true)]
@@ -136,7 +150,11 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
             ..Padding::ZERO
         });
     #[cfg(feature = "self-update")]
-    let bar = bar.push(crate::ui::update_chip::chip(&state.update, &state.update_progress, t));
+    let bar = bar.push(crate::ui::update_chip::chip(
+        &state.update,
+        &state.update_progress,
+        t,
+    ));
     let bar = bar.push(crate::ui::settings::network::tls_chip(state, t));
     container(bar)
         .style(move |_| container::Style {
@@ -170,8 +188,14 @@ mod tests {
             ("Git error: authentication required", Tone::Error),
             ("Import error: bad json", Tone::Error),
             ("Could not save response: permission denied", Tone::Error),
-            ("That isn't a curl or HTTPie command — nothing imported.", Tone::Error),
-            ("big.txt is 40 MB — past the 32 MB import limit.", Tone::Error),
+            (
+                "That isn't a curl or HTTPie command — nothing imported.",
+                Tone::Error,
+            ),
+            (
+                "big.txt is 40 MB — past the 32 MB import limit.",
+                Tone::Error,
+            ),
         ] {
             assert_eq!(tone_of(msg), tone, "{msg:?}");
         }

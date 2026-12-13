@@ -4,9 +4,9 @@ use iced::widget::{column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::message::Message;
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::Surface;
 use crate::ui::components::kbd::{KeyCap, kbd};
+use crate::ui::components::tooltip::shortcut;
 use crate::ui::theme::{CONTROL_LG, TEXT_MD, Tokens};
 
 use super::rule;
@@ -21,7 +21,12 @@ const SHORTCUTS: [(&str, &str, &str, bool); 13] = [
     ("Focus the URL", "聚焦网址", "L", true),
     ("Find in the response", "在响应中查找", "F", true),
     ("Copy as cURL", "复制为 cURL", "E", true),
-    ("Import cURL from the clipboard", "从剪贴板导入 cURL", "I", true),
+    (
+        "Import cURL from the clipboard",
+        "从剪贴板导入 cURL",
+        "I",
+        true,
+    ),
     ("Next tab", "下一个标签页", "Tab", true),
     ("Switch to tab 1–9", "切换到标签页 1–9", "Alt 1–9", false),
     ("Zoom in, out, reset", "放大、缩小、重置", "= − 0", true),
@@ -32,7 +37,13 @@ const SHORTCUTS: [(&str, &str, &str, bool); 13] = [
 static KEYS: LazyLock<Vec<String>> = LazyLock::new(|| {
     SHORTCUTS
         .iter()
-        .map(|&(_, _, keys, with_modifier)| if with_modifier { shortcut(keys) } else { keys.to_owned() })
+        .map(|&(_, _, keys, with_modifier)| {
+            if with_modifier {
+                shortcut(keys)
+            } else {
+                keys.to_owned()
+            }
+        })
         .collect()
 });
 
@@ -45,7 +56,10 @@ pub fn view<'a>(t: &'static Tokens) -> Element<'a, Message> {
         list = list.push(
             container(
                 row![
-                    text(t.tr(action, chinese)).size(TEXT_MD).color(t.text).width(Length::Fill),
+                    text(t.tr(action, chinese))
+                        .size(TEXT_MD)
+                        .color(t.text)
+                        .width(Length::Fill),
                     kbd(t, KeyCap::Text(keys), Surface::Raised),
                 ]
                 .align_y(Alignment::Center),
