@@ -39,6 +39,10 @@ const TOOL_NAMES: &[&str] = &[
     "get_environment_variables",
     "set_environment_variable",
     "delete_environment_variable",
+    "list_cookies",
+    "set_cookie",
+    "delete_cookie",
+    "clear_cookies",
     "run_collection",
     "run_group",
     "run_requests",
@@ -111,6 +115,8 @@ async fn all_tools_are_discoverable_with_schemas() {
         "delete_group",
         "delete_environment",
         "delete_environment_variable",
+        "delete_cookie",
+        "clear_cookies",
         "clear_history",
         "benchmark_request",
         "run_load_test",
@@ -208,6 +214,107 @@ async fn crud_and_environment_tools_reach_the_service() {
         .await
         .expect("delete_collection");
     assert_eq!(deleted.is_error, Some(false));
+
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn cookie_tools_share_the_persistent_jar_and_mask_by_default() {
+    let (client, task) = connect_with(ServiceSettings {
+        permission: PermissionMode::FullAccess,
+        ..ServiceSettings::default()
+    })
+    .await;
+    let set = client
+        .call_tool(
+            CallToolRequestParams::new("set_cookie").with_arguments(
+                json!({
+                    "origin_url": "https://api.example.test/login",
+                    "set_cookie": concat!(
+                        "sid=",
+                        "opaque-cookie-value",
+                        "; Path=/; Secure; HttpOnly; Max-Age=3600"
+                    )
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("set_cookie");
+    assert_ne!(set.is_error, Some(true), "{set:?}");
+    let cookie = set.structured_content.expect("cookie");
+    assert_eq!(cookie["value"], "***");
+    assert!(!cookie.to_string().contains("opaque-cookie-value"));
+
+    let listed = client
+        .call_tool(
+            CallToolRequestParams::new("list_cookies")
+                .with_arguments(json!({}).as_object().unwrap().clone()),
+        )
+        .await
+        .expect("list_cookies");
+    let listed = listed.structured_content.expect("cookies");
+    assert_eq!(listed["cookies"][0]["value"], "***");
+    assert!(!listed.to_string().contains("opaque-cookie-value"));
+
+    let revealed = client
+        .call_tool(
+            CallToolRequestParams::new("list_cookies").with_arguments(
+                json!({"include_secrets": true})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("list_cookies reveal");
+    assert_eq!(
+        revealed.structured_content.unwrap()["cookies"][0]["value"],
+        "opaque-cookie-value"
+    );
+
+    let unconfirmed = client
+        .call_tool(
+            CallToolRequestParams::new("delete_cookie").with_arguments(
+                json!({
+                    "domain": "api.example.test",
+                    "path": "/",
+                    "name": "sid",
+                    "confirm": false
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("delete_cookie without confirmation");
+    assert_eq!(unconfirmed.is_error, Some(true));
+    assert_eq!(
+        unconfirmed.structured_content.unwrap()["error"]["code"],
+        "confirmation_required"
+    );
+
+    let deleted = client
+        .call_tool(
+            CallToolRequestParams::new("delete_cookie").with_arguments(
+                json!({
+                    "domain": "api.example.test",
+                    "path": "/",
+                    "name": "sid",
+                    "confirm": true
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("delete_cookie");
+    assert_eq!(deleted.structured_content.unwrap()["deleted"], json!(true));
 
     client.cancel().await.expect("cancel");
     task.await.expect("server task");

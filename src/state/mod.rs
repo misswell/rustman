@@ -1,4 +1,5 @@
 pub mod console;
+pub mod cookies;
 pub mod git;
 pub(crate) mod oauth;
 pub(crate) mod postman;

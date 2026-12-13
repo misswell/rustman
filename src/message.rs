@@ -405,6 +405,7 @@ pub enum ResponseMsg {
     SearchPrev,
     /// Show or hide the raw error on the failure card.
     FailureDetailsToggled,
+    Cookies(crate::state::cookies::CookieMsg),
 }
 
 /// A cell of a key-value table's placeholder row.

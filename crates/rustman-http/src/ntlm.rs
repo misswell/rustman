@@ -13,7 +13,7 @@ use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri, Version};
 use hyper::body::Incoming;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
-use reqwest::cookie::{CookieStore as _, Jar};
+use reqwest::cookie::CookieStore as _;
 use reqwest::{Body, Url};
 use rustls::ClientConfig;
 use rustls::crypto::aws_lc_rs::default_provider;
@@ -78,7 +78,7 @@ pub(crate) struct Credentials {
 pub(crate) async fn send(
     request: reqwest::Request,
     credentials: Credentials,
-    cookies: &Jar,
+    cookies: &reqwest_cookie_store::CookieStoreRwLock,
     pin: TlsPin,
     address: Option<SocketAddr>,
     body_limit: usize,
@@ -226,7 +226,7 @@ struct Exchange<'a, 'file, 'target> {
     request: Request<Body>,
     url: &'a Url,
     credentials: Credentials,
-    cookies: &'a Jar,
+    cookies: &'a reqwest_cookie_store::CookieStoreRwLock,
     body_limit: usize,
     download: Option<&'file mut crate::download::DownloadFile<'target>>,
 }
@@ -315,7 +315,7 @@ async fn send_one(
     sender: &mut http1::SendRequest<Body>,
     mut request: Request<Body>,
     url: &Url,
-    cookies: &Jar,
+    cookies: &reqwest_cookie_store::CookieStoreRwLock,
 ) -> Result<http::Response<Incoming>, NtlmError> {
     if let Some(cookie) = cookies.cookies(url) {
         request.headers_mut().entry(COOKIE).or_insert(cookie);

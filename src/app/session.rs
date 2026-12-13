@@ -84,6 +84,10 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         mcp_allow_public: state.mcp_allow_public,
         mcp_denied_hosts: denied_hosts(&state.mcp_denied_hosts_text),
         oauth_profiles: state.oauth.profiles.clone(),
+        http_cookies_json: state
+            .service
+            .as_ref()
+            .and_then(|service| service.cookie_jar_json().ok()),
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
@@ -326,6 +330,16 @@ mod round_trip_tests {
             state.service.as_ref().unwrap().settings().body_limit,
             4 * 1_000_000
         );
+        state
+            .service
+            .as_ref()
+            .unwrap()
+            .upsert_cookie(
+                "sid=persisted-cookie; Path=/; Secure; HttpOnly; Max-Age=3600",
+                "https://api.example.test/",
+            )
+            .unwrap();
+        state.cookies = state.service.as_ref().unwrap().cookie_records();
 
         // What autosave / window close do.
         persist_session(&mut state);
@@ -354,6 +368,13 @@ mod round_trip_tests {
         );
         assert_eq!(restored.default_timeout_ms, 4500);
         assert_eq!(restored.default_timeout_text, "4500");
+        assert_eq!(
+            restored.cookies.len(),
+            1,
+            "the persistent cookie jar survives restart"
+        );
+        assert_eq!(restored.cookies[0].name, "sid");
+        assert_eq!(restored.cookies[0].value, "persisted-cookie");
         assert_eq!(restored.git_user_name, "Ada Lovelace");
         assert!(restored.tls_options.accept_invalid_certs);
         assert!(restored.tls_options.http1_only);

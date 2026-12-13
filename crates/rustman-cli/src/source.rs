@@ -28,6 +28,7 @@ pub(crate) struct Loaded {
     /// Saved globals, below collection and environment scope.
     pub(crate) globals: Variables,
     pub(crate) local_settings: ServiceSettings,
+    pub(crate) cookies_json: Option<String>,
     pub(crate) data_dir: PathBuf,
 }
 
@@ -35,17 +36,22 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     let file = Path::new(&options.source);
     let from_file = file.is_file();
     let data_dir = data_dir(options);
-    let (saved, local_settings) = if !from_file || options.env.is_some() {
-        let (workspace, global, globals, settings) = saved_data(&data_dir)?;
-        (Some((workspace, global, globals)), settings)
+    let (saved, local_settings, cookies_json) = if !from_file || options.env.is_some() {
+        let (workspace, global, globals, settings, cookies_json) = saved_data(&data_dir)?;
+        (Some((workspace, global, globals)), settings, cookies_json)
     } else {
         // A collection file can run without a saved workspace.
-        let settings = open_read_only(&data_dir)
+        let (settings, cookies_json) = open_read_only(&data_dir)
             .ok()
             .map(SqliteStore::from_connection)
-            .and_then(|store| ServiceSettings::load_session(&store).ok())
+            .map(|store| {
+                (
+                    ServiceSettings::load_session(&store).unwrap_or_default(),
+                    saved_cookie_json(&store),
+                )
+            })
             .unwrap_or_default();
-        (None, settings)
+        (None, settings, cookies_json)
     };
     let workspace = saved.as_ref().map(|(ws, _, _)| ws);
     let (outcome, global, globals) = match &saved {
@@ -85,6 +91,7 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         overrides,
         globals,
         local_settings,
+        cookies_json,
         data_dir,
     })
 }
@@ -109,7 +116,18 @@ fn data_dir(options: &RunOptions) -> PathBuf {
 
 /// The app's saved workspace and global scripts. A directory without the
 /// app's database is an error rather than a new, empty one.
-fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables, ServiceSettings), String> {
+fn saved_data(
+    data_dir: &Path,
+) -> Result<
+    (
+        Workspace,
+        Scripts,
+        Variables,
+        ServiceSettings,
+        Option<String>,
+    ),
+    String,
+> {
     /// The session fields that hold the global scripts.
     #[derive(Deserialize)]
     struct Session {
@@ -119,6 +137,8 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables, Service
         global_test_script: String,
         #[serde(default)]
         global_variables_text: String,
+        #[serde(default)]
+        http_cookies_json: Option<String>,
     }
     if !data_dir.join("rustman.db").is_file() {
         return Err(format!(
@@ -129,7 +149,7 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables, Service
     let data = open_app_data(data_dir).map_err(|e| e.to_string())?;
     let store = SqliteStore::from_connection(data.conn);
     let workspace = store.load_workspace().map_err(|e| e.to_string())?;
-    let (global, globals) = match store.load_session::<Session>() {
+    let (global, globals, cookies_json) = match store.load_session::<Session>() {
         Ok(Some(session)) => {
             let (globals, errors) = Variables::parse_lines(&session.global_variables_text);
             if !errors.is_empty() {
@@ -141,16 +161,30 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts, Variables, Service
                     test: session.global_test_script,
                 },
                 globals,
+                session.http_cookies_json,
             )
         }
-        Ok(None) => (Scripts::default(), Variables::default()),
+        Ok(None) => (Scripts::default(), Variables::default(), None),
         Err(e) => {
             eprintln!("rustman-cli: running without the app's global scripts: {e}");
-            (Scripts::default(), Variables::default())
+            (Scripts::default(), Variables::default(), None)
         }
     };
     let settings = ServiceSettings::load_session(&store).unwrap_or_default();
-    Ok((workspace, global, globals, settings))
+    Ok((workspace, global, globals, settings, cookies_json))
+}
+
+fn saved_cookie_json(store: &impl SessionStore) -> Option<String> {
+    store
+        .load_session::<serde_json::Value>()
+        .ok()
+        .flatten()
+        .and_then(|session| {
+            session
+                .get("http_cookies_json")?
+                .as_str()
+                .map(str::to_owned)
+        })
 }
 
 fn saved_collection(ws: &Workspace, name: &str) -> Result<ImportedCollection, String> {

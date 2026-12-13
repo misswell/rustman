@@ -384,6 +384,49 @@ impl RustmanServer {
         self.dispatch("environments.delete_variable", &input).await
     }
 
+    // -- Cookies ------------------------------------------------------------
+
+    #[tool(
+        name = "list_cookies",
+        description = "List the shared persistent cookie jar. Values are masked unless include_secrets is true in full_access mode."
+    )]
+    async fn list_cookies(
+        &self,
+        Parameters(input): Parameters<ListCookiesInput>,
+    ) -> CallToolResult {
+        self.dispatch("cookies.list", &input).await
+    }
+
+    #[tool(
+        name = "set_cookie",
+        description = "Store or replace one cookie from a Set-Cookie value for an HTTP or HTTPS origin."
+    )]
+    async fn set_cookie(&self, Parameters(input): Parameters<SetCookieInput>) -> CallToolResult {
+        self.dispatch("cookies.set", &input).await
+    }
+
+    #[tool(
+        name = "delete_cookie",
+        description = "Delete one cookie by domain, path and name. Requires confirm=true."
+    )]
+    async fn delete_cookie(
+        &self,
+        Parameters(input): Parameters<DeleteCookieInput>,
+    ) -> CallToolResult {
+        self.dispatch("cookies.delete", &input).await
+    }
+
+    #[tool(
+        name = "clear_cookies",
+        description = "Delete every stored cookie. Requires confirm=true."
+    )]
+    async fn clear_cookies(
+        &self,
+        Parameters(input): Parameters<ClearCookiesInput>,
+    ) -> CallToolResult {
+        self.dispatch("cookies.clear", &input).await
+    }
+
     // -- Runs ---------------------------------------------------------------
 
     #[tool(

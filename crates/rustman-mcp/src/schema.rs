@@ -432,6 +432,41 @@ pub struct DeleteEnvironmentVariableInput {
     pub confirm: bool,
 }
 
+// -- Cookies ----------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListCookiesInput {
+    /// Return real cookie values. Needs `full_access` mode.
+    #[serde(default)]
+    pub include_secrets: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SetCookieInput {
+    /// The HTTP or HTTPS URL whose origin receives the cookie.
+    pub origin_url: String,
+    /// A `Set-Cookie` header value, such as `sid=abc; Path=/; Secure`.
+    pub set_cookie: String,
+    /// Full access only: return the stored cookie value unmasked.
+    #[serde(default)]
+    pub include_secrets: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeleteCookieInput {
+    pub domain: String,
+    pub path: String,
+    pub name: String,
+    /// Deleting needs an explicit confirmation.
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClearCookiesInput {
+    /// Deleting needs an explicit confirmation.
+    pub confirm: bool,
+}
+
 // -- Runs -------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

@@ -436,10 +436,15 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         };
         let extent = pane_extent(saved, default, total);
         let request = container(request_pane(state, t)).style(canvas_style);
-        let response = container(response::pane(tab, t))
-            .style(canvas_style)
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let response = container(response::pane(
+            tab,
+            &state.cookies,
+            state.cookie_editor.as_ref(),
+            t,
+        ))
+        .style(canvas_style)
+        .width(Length::Fill)
+        .height(Length::Fill);
         let split: Element<Message> = if side_by_side {
             row![
                 request.width(extent - HAIRLINE).height(Length::Fill),

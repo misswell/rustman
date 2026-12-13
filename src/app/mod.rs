@@ -113,6 +113,9 @@ pub struct AppState {
     pub requests: HashMap<String, Vec<SavedRequest>>,
     pub history: Vec<HistorySummary>,
     pub environments: Vec<AppEnvironment>,
+    /// Persistent and live cookies from the shared HTTP service.
+    pub cookies: Vec<rustman_http::CookieRecord>,
+    pub cookie_editor: Option<crate::state::cookies::CookieEditor>,
     pub http_client: OnceCell<reqwest::Client>,
     /// The storage thread; `None` when the database couldn't be opened.
     pub store: Option<store::Store>,

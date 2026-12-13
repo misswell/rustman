@@ -8,7 +8,7 @@
 | 1 | M1 Postman 导入与导出 | 先保存请求级迁移数据，验证原生存储和脱敏，再扩展集合及文件夹、认证继承、环境和详细报告。 |
 | 2 | M2 变量引擎 | 已完成单一 `VariableContext`、GUI/CLI/MCP 接线、作用域优先级、递归/循环/未定义诊断、直接动态变量、发送前阻断和敏感值传递脱敏；本地 HTTP 测试验证共享发送管线。脚本写入新作用域留给 M7，Runner 的 Iteration 编辑留给 M8。 |
 | 3 | M3 Auth | 已完成。第一批包含 Digest、OAuth 2.0 和 mTLS；第二批包含 OAuth 1.0、AWS SigV4 和 NTLM。GUI、CLI、MCP、原生存储、Git、Postman 与本地协议测试共同验收。 |
-| 4 | M4 请求及响应 | Partial。自定义 HTTP Method、Raw Binary、多文件流式选择和上传、64 KiB 分块进度/取消、请求级超时与重定向开关已实现。响应支持 JSON/XML 格式化、JSON Tree/Diff、原文/格式化切换和完整正文流式保存。GraphQL Explorer 仍待完成。 |
+| 4 | M4 请求及响应 | Partial。自定义 HTTP Method、Raw Binary、多文件流式选择和上传、64 KiB 分块进度/取消、请求级超时与重定向开关已实现。共享持久 Cookie jar 贯通 GUI、CLI、MCP 与 TLS 客户端重建，并提供 GUI 管理及确认式 MCP 写入接口。响应支持 JSON/XML 格式化、JSON Tree/Diff、原文/格式化切换和完整正文流式保存。GraphQL Explorer 仍待完成。 |
 | 5 | M5 HTTP/2 和 SSE | Partial。真实 TLS ALPN 和本地 HTTP/2 请求/响应已通过；SSE 支持增量解析、事件字段、多行 Data、注释、原文、时间、计数、有界缓存和取消，OpenAI/Anthropic 事件已验证。自动重连与 MCP 实时流仍待完成。 |
 | 6 | M7 JavaScript | 依赖 M1 脚本、M2 作用域、M5 传输。QuickJS 与 Boa 的独立体积、内存、Promise、限制能力和构建条件已完成 ADR，QuickJS 作为候选；完整 `pm.*`、`pm.sendRequest` 和沙箱尚未实现。 |
 | 7 | M8 GUI Runner | 复用 service 执行模型。验证数据迭代、分支、暂停恢复、报告、结束状态。 |

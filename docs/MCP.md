@@ -209,7 +209,7 @@ connection counts.
 
 ### 7.1 Tools
 
-There are 54 tools, all discoverable through `tools/list`:
+There are 58 tools, all discoverable through `tools/list`:
 
 - requests: `list_requests`, `get_request`, `create_request`, `update_request`,
   `delete_request`, `duplicate_request`, `search_requests`, `send_request`,
@@ -221,6 +221,7 @@ There are 54 tools, all discoverable through `tools/list`:
   `update_environment`, `delete_environment`, `activate_environment`,
   `get_environment_variables`, `set_environment_variable`,
   `delete_environment_variable`;
+- cookies: `list_cookies`, `set_cookie`, `delete_cookie`, `clear_cookies`;
 - runs: `run_collection`, `run_group`, `run_requests`, `run_test`,
   `get_test_results`, `get_run_report`, `cancel_run`;
 - history: `list_history`, `get_history_detail`, `compare_responses`,
@@ -421,7 +422,7 @@ Automated suites cover:
 - open-owned and shared-store-thread behavior, plus refusal of a second writer
   process;
 - IPC round trip, wrong token, wrong protocol, oversized frame and closed peer;
-- 54-tool discovery, representative tool calls, resources, prompts and
+- 58-tool discovery, representative tool calls, resources, prompts and
   structured errors via an in-memory rmcp client;
 - secret checks on every read path, JSON/body/script/response redaction,
   metadata blocking and permission modes;
@@ -467,7 +468,7 @@ Automated evidence:
 
 | Acceptance item | Evidence |
 |---|---|
-| Tools and schemas | `all_tools_are_discoverable_with_schemas` checks all 54 names, input schemas, boolean `confirm` fields and destructive required lists |
+| Tools and schemas | `all_tools_are_discoverable_with_schemas` checks all 58 names, input schemas, boolean `confirm` fields and destructive required lists |
 | Resources and prompts | `resources_and_prompts_are_advertised` reads resources and gets a prompt |
 | GUI/MCP one workspace | `the_gui_and_mcp_share_one_writer_and_one_workspace` creates from each side and reads from the other |
 | GUI open: no second writer | `a_second_writer_is_refused` and the shared-writer test both refuse another owner |

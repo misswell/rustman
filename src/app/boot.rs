@@ -181,15 +181,22 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         .as_ref()
         .filter(|store| store.writable())
         .map(|store| {
-            rustman_service::Service::from_store_thread(
+            rustman_service::Service::from_store_thread_with_cookies(
                 store.thread(),
                 service_workspace,
                 Default::default(),
                 &data_dir,
                 true,
+                session
+                    .as_ref()
+                    .and_then(|session| session.http_cookies_json.as_deref()),
             )
         })
         .or_else(|| rustman_service::Service::ephemeral(Default::default()).ok());
+    let cookies = service
+        .as_ref()
+        .map(rustman_service::Service::cookie_records)
+        .unwrap_or_default();
 
     // The theme must be live before any editor is built below: editors take
     // their colors at construction. `restore_settings` applies the rest.
@@ -230,6 +237,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         requests,
         history,
         environments,
+        cookies,
+        cookie_editor: None,
         http_client: std::cell::OnceCell::new(),
         store,
         service,

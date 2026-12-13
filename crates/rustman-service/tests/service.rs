@@ -1182,6 +1182,11 @@ async fn session_cookies_from_one_send_are_replayed_to_the_same_origin() {
         wires
     });
     for index in 0..2 {
+        if index == 1 {
+            let mut changed = settings();
+            changed.tls.accept_invalid_certs = true;
+            service.set_settings(changed);
+        }
         let request = service
             .create_request(
                 &collection.id,

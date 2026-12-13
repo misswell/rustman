@@ -1,6 +1,3 @@
-use std::sync::Arc;
-
-use reqwest::cookie::Jar;
 use reqwest::redirect::Policy;
 use reqwest::tls::Version;
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy};
@@ -115,7 +112,7 @@ pub fn build_client_with(options: TlsOptions) -> Result<Client, String> {
 
 pub(crate) fn build_with_shared_cookies(
     options: TlsOptions,
-    cookies: &Arc<Jar>,
+    cookies: &crate::SharedCookieJar,
 ) -> Result<Client, String> {
     ordinary_client_builder(options)
         .cookie_provider(cookies.clone())

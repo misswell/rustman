@@ -13,6 +13,7 @@ rustman-core.workspace = true
 async-compression.workspace = true
 aws-lc-rs = { version = "1", default-features = false }
 base64.workspace = true
+cookie_store.workspace = true
 form_urlencoded = "1"
 futures-util.workspace = true
 hex = "0.4"
@@ -23,6 +24,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 log.workspace = true
 md-5 = "0.11"
 reqwest = { workspace = true, features = ["http2"] }
+reqwest_cookie_store.workspace = true
 rustls.workspace = true
 rustls-platform-verifier = "0.6"
 serde.workspace = true

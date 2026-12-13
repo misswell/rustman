@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ServiceError;
+use crate::policy::Action;
 use crate::service::{
     Origin, RawRequest, RequestDraft, RequestFilter, SendRequestOptions, Service,
 };
@@ -59,6 +60,10 @@ pub async fn dispatch(
         "environments.variables" => environment_variables(service, params),
         "environments.set_variable" => set_variable(service, params).await,
         "environments.delete_variable" => delete_variable(service, params).await,
+        "cookies.list" => list_cookies(service, params),
+        "cookies.set" => set_cookie(service, params).await,
+        "cookies.delete" => delete_cookie(service, params).await,
+        "cookies.clear" => clear_cookies(service, params).await,
         "history.list" => list_history(service, params).await,
         "history.detail" => history_detail(service, params).await,
         "history.compare" => compare_responses(service, params).await,
@@ -1114,6 +1119,100 @@ fn environment_variables(service: &Service, params: Value) -> Result<Value, Serv
     }))
 }
 
+// -- Cookies ----------------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+struct CookieListParams {
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+fn list_cookies(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: CookieListParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    let cookies = service
+        .cookie_records()
+        .into_iter()
+        .map(|mut cookie| {
+            if !params.include_secrets {
+                cookie.raw = redact_cookie_raw(&cookie.raw, &cookie.value);
+                "***".clone_into(&mut cookie.value);
+            }
+            cookie
+        })
+        .collect::<Vec<_>>();
+    to_value(&json!({"cookies": cookies}))
+}
+
+#[derive(Debug, Deserialize)]
+struct SetCookieParams {
+    origin_url: String,
+    set_cookie: String,
+    #[serde(default)]
+    include_secrets: bool,
+}
+
+async fn set_cookie(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: SetCookieParams = from_params(params)?;
+    service.authorize(Action::Write, false)?;
+    service.allow_secrets(params.include_secrets)?;
+    let mut cookie = service.upsert_cookie(&params.set_cookie, &params.origin_url)?;
+    service.persist_cookie_jar().await?;
+    if !params.include_secrets {
+        cookie.raw = redact_cookie_raw(&cookie.raw, &cookie.value);
+        "***".clone_into(&mut cookie.value);
+    }
+    to_value(&cookie)
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteCookieParams {
+    domain: String,
+    path: String,
+    name: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn delete_cookie(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: DeleteCookieParams = from_params(params)?;
+    service.authorize(Action::Delete, params.confirm)?;
+    let deleted = service.delete_cookie(&params.domain, &params.path, &params.name);
+    service.persist_cookie_jar().await?;
+    Ok(json!({"deleted": deleted}))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ClearCookiesParams {
+    #[serde(default)]
+    confirm: bool,
+}
+
+async fn clear_cookies(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ClearCookiesParams = from_params(params)?;
+    service.authorize(Action::Delete, params.confirm)?;
+    service.clear_cookies();
+    service.persist_cookie_jar().await?;
+    Ok(json!({"cleared": true}))
+}
+
+fn redact_cookie_raw(raw: &str, value: &str) -> String {
+    if value.is_empty() {
+        return raw.to_owned();
+    }
+    let Some(name_end) = raw.find('=') else {
+        return raw.to_owned();
+    };
+    let value_start = name_end + 1;
+    let Some(value_end) = raw[value_start..]
+        .starts_with(value)
+        .then_some(value_start + value.len())
+    else {
+        return raw.to_owned();
+    };
+    format!("{}***{}", &raw[..value_start], &raw[value_end..])
+}
+
 // -- Runs -------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -1764,6 +1863,73 @@ mod tests {
         .await
         .unwrap();
         assert!(!listed.to_string().contains("opaque-login-value"));
+    }
+
+    #[tokio::test]
+    async fn cookie_tools_mask_values_and_require_confirmation_to_delete() {
+        let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
+        let cookie = dispatch(
+            &service,
+            "cookies.set",
+            json!({
+                "origin_url": "https://api.example.test/login",
+                "set_cookie": concat!(
+                    "sid=",
+                    "opaque-cookie-value",
+                    "; Path=/; Secure; HttpOnly; Max-Age=3600"
+                )
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cookie["value"], "***");
+        assert!(!cookie.to_string().contains("opaque-cookie-value"));
+        assert_eq!(service.cookie_records()[0].value, "opaque-cookie-value");
+
+        let listed = dispatch(&service, "cookies.list", json!({})).await.unwrap();
+        assert_eq!(listed["cookies"][0]["value"], "***");
+        assert!(!listed.to_string().contains("opaque-cookie-value"));
+
+        let delete = json!({
+            "domain": "api.example.test",
+            "path": "/",
+            "name": "sid"
+        });
+        let error = dispatch(&service, "cookies.delete", delete.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "confirmation_required");
+        let mut confirmed = delete;
+        confirmed["confirm"] = json!(true);
+        assert_eq!(
+            dispatch(&service, "cookies.delete", confirmed)
+                .await
+                .unwrap(),
+            json!({"deleted": true})
+        );
+        assert!(service.cookie_records().is_empty());
+
+        dispatch(
+            &service,
+            "cookies.set",
+            json!({
+                "origin_url": "https://api.example.test/",
+                "set_cookie": "other=value; Path=/; Max-Age=3600"
+            }),
+        )
+        .await
+        .unwrap();
+        let error = dispatch(&service, "cookies.clear", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "confirmation_required");
+        assert_eq!(
+            dispatch(&service, "cookies.clear", json!({"confirm": true}))
+                .await
+                .unwrap(),
+            json!({"cleared": true})
+        );
+        assert!(service.cookie_records().is_empty());
     }
 
     #[test]

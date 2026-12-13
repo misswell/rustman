@@ -18,7 +18,12 @@ pub mod tabs;
 pub mod tests;
 
 /// The whole pane: response tabs only once there is a response to show.
-pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+pub fn pane<'a>(
+    tab: &'a RequestTabState,
+    cookies: &'a [rustman_http::CookieRecord],
+    cookie_editor: Option<&'a crate::state::cookies::CookieEditor>,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     if !matches!(
         tab.sse.status,
         crate::state::sse::Status::Inactive | crate::state::sse::Status::Unsupported { .. }
@@ -44,7 +49,7 @@ pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     let content = match tab.active_response_tab {
         ResponseTab::Body => body::view(tab),
         ResponseTab::Headers => headers::view(tab),
-        ResponseTab::Cookies => cookies::view(tab),
+        ResponseTab::Cookies => cookies::view(tab, cookies, cookie_editor, t),
         ResponseTab::Tests => tests::view(tab, t),
     };
     let mut pane = column![bar];

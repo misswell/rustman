@@ -41,6 +41,7 @@ rustman-engine = { git = "https://github.com/rust-man-org/rustman-engine", tag =
 # survive and the size cap applies to the decoded body.
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
 base64 = "0.23"
+cookie_store = { version = "0.22", features = ["serde_json"] }
 dirs = "6"
 flate2 = "1"
 futures-util = "0.3"
@@ -60,6 +61,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "rustls",
     "rustls-native-certs",
 ] }
+reqwest_cookie_store = "0.10"
 # aws-lc is the one crypto provider linked in; reqwest and tungstenite share it.
 rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs"] }
 rusqlite = { version = "0.39", features = ["bundled"] }

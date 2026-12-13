@@ -1,131 +1,169 @@
 use iced::{
-    Background, Border, Element, Length,
-    widget::{column, container, row, text},
+    Element, Length,
+    widget::{Space, button, column, container, row, text, text_input},
 };
 
 use crate::{
-    message::Message,
-    state::tabs::RequestTabState,
-    ui::{theme::Palette, widgets::kv_table},
+    message::{Message, ResponseMsg},
+    state::{
+        cookies::{CookieEditor, CookieMsg},
+        tabs::RequestTabState,
+    },
+    ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens},
 };
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
-    let Some(resp) = &tab.response else {
-        return kv_table::empty_state(Palette::tokens().tr("No response yet.", "暂无响应。"));
-    };
-
-    let cookies = set_cookies(&resp.headers);
-
-    if cookies.is_empty() {
-        return kv_table::empty_state(Palette::tokens().tr(
-            "No Set-Cookie headers in this response.",
-            "此响应没有 Set-Cookie 头。",
-        ));
-    }
-
-    let mut col = column![].spacing(0);
-    let header_bg = Palette::surface_high();
-    col = col.push(
-        container(
-            row![
-                container(
-                    text("#")
-                        .size(10)
-                        .color(Palette::text_subtle())
-                        .font(crate::ui::theme::MONO),
-                )
-                .width(32)
-                .padding([3, 4]),
-                container(
-                    text(Palette::tokens().tr("Name", "名称"))
-                        .size(10)
-                        .color(Palette::text_subtle())
-                        .font(crate::ui::theme::MONO),
-                )
-                .width(180)
-                .padding([3, 4]),
-                container(
-                    text(Palette::tokens().tr("Value", "值"))
-                        .size(10)
-                        .color(Palette::text_subtle())
-                        .font(crate::ui::theme::MONO),
-                )
-                .width(Length::Fill)
-                .padding([3, 4]),
-            ]
-            .align_y(iced::Alignment::Center),
-        )
-        .style(move |_| iced::widget::container::Style {
-            background: Some(Background::Color(header_bg)),
-            border: Border {
-                color: Palette::border_subtle(),
-                width: 0.0,
-                radius: 0.0.into(),
-            },
-            ..Default::default()
-        })
-        .padding([0, 4])
-        .width(Length::Fill),
+pub fn view<'a>(
+    tab: &'a RequestTabState,
+    cookies: &'a [rustman_http::CookieRecord],
+    editor: Option<&'a CookieEditor>,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
+    let mut content = column![].spacing(SPACE_MD);
+    content = content.push(
+        row![
+            text(t.tr("Cookie Jar", "Cookie 管理")).size(TEXT_SM),
+            Space::new().width(Length::Fill),
+            button(text(t.tr("Add", "添加")).size(TEXT_CAPTION))
+                .style(crate::ui::styles::ghost_button)
+                .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Open(
+                    None
+                ),))),
+            button(text(t.tr("Clear", "清空")).size(TEXT_CAPTION))
+                .style(crate::ui::styles::ghost_button)
+                .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Clear))),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(iced::Alignment::Center),
     );
 
-    for (i, (name, value)) in cookies.iter().enumerate() {
-        let bg = if i % 2 == 0 {
-            Some(Background::Color(Palette::row_odd()))
-        } else {
-            None
-        };
-        let name = name.to_string();
-        let value = value.to_string();
+    if let Some(editor) = editor {
+        content = content.push(editor_panel(editor, t));
+    }
 
-        col = col.push(
+    if cookies.is_empty() {
+        content = content.push(
+            text(t.tr(
+                "No cookies are stored. Cookies set by responses appear here.",
+                "暂无 Cookie。响应设置的 Cookie 会显示在这里。",
+            ))
+            .size(TEXT_CAPTION)
+            .color(t.text_muted),
+        );
+    }
+    for cookie in cookies {
+        let edit = CookieMsg::Open(Some(cookie.clone()));
+        let delete = CookieMsg::Delete {
+            domain: cookie.domain.clone(),
+            path: cookie.path.clone(),
+            name: cookie.name.clone(),
+        };
+        content = content.push(
             container(
-                row![
-                    container(
-                        text(format!("{}", i + 1))
-                            .size(10)
-                            .color(Palette::text_subtle())
-                            .font(crate::ui::theme::MONO),
-                    )
-                    .width(32)
-                    .padding([2, 4]),
-                    container(
-                        text(name)
-                            .size(11)
-                            .color(Palette::accent())
-                            .font(crate::ui::theme::MONO),
-                    )
-                    .width(180)
-                    .padding([2, 4]),
-                    container(
-                        text(value)
-                            .size(11)
-                            .color(Palette::text())
-                            .font(crate::ui::theme::MONO),
-                    )
-                    .width(Length::Fill)
-                    .padding([2, 4]),
+                column![
+                    row![
+                        text(&cookie.name)
+                            .size(TEXT_SM)
+                            .font(MONO)
+                            .color(t.accent_text),
+                        Space::new().width(Length::Fill),
+                        button(text(t.tr("Edit", "编辑")).size(TEXT_CAPTION))
+                            .style(crate::ui::styles::ghost_button)
+                            .on_press(Message::Response(ResponseMsg::Cookies(edit))),
+                        button(text(t.tr("Delete", "删除")).size(TEXT_CAPTION))
+                            .style(crate::ui::styles::ghost_button)
+                            .on_press(Message::Response(ResponseMsg::Cookies(delete))),
+                    ]
+                    .spacing(SPACE_XS)
+                    .align_y(iced::Alignment::Center),
+                    text(&cookie.value)
+                        .size(TEXT_CAPTION)
+                        .font(MONO)
+                        .color(t.text),
+                    text(format!(
+                        "{}{}  ·  {}{}{}",
+                        cookie.domain,
+                        cookie.path,
+                        if cookie.secure { " Secure" } else { "" },
+                        if cookie.http_only { " HttpOnly" } else { "" },
+                        match &cookie.expires {
+                            Some(expires) if cookie.session => format!("  ·  expires {expires}"),
+                            Some(expires) => format!("  ·  expires {expires}"),
+                            None => "  ·  session".to_owned(),
+                        },
+                    ))
+                    .size(TEXT_CAPTION)
+                    .color(t.text_muted),
                 ]
-                .align_y(iced::Alignment::Center)
-                .width(Length::Fill),
+                .spacing(4),
             )
-            .style(move |_| iced::widget::container::Style {
-                background: bg,
-                border: Border {
-                    color: Palette::border_subtle(),
-                    width: 0.0,
-                    radius: 0.0.into(),
-                },
-                ..Default::default()
-            })
-            .padding([1, 4])
+            .padding([8, 12])
             .width(Length::Fill),
         );
     }
 
-    crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
+    if let Some(response) = &tab.response {
+        let set_cookies = set_cookies(&response.headers);
+        if !set_cookies.is_empty() {
+            content = content.push(
+                column![
+                    text(t.tr("Set by this response", "本响应设置")).size(TEXT_SM),
+                    text(
+                        set_cookies
+                            .iter()
+                            .map(|(name, value)| format!("{name}={value}"))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    )
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(t.text_muted),
+                ]
+                .spacing(SPACE_XS),
+            );
+        }
+    }
+
+    crate::ui::components::scroll::vertical(t, content)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+fn editor_panel<'a>(editor: &'a CookieEditor, t: &'a Tokens) -> Element<'a, Message> {
+    let mut panel = column![
+        text(t.tr("Set-Cookie value", "Set-Cookie 内容")).size(TEXT_CAPTION),
+        text_input("session=abc; Path=/; Secure; HttpOnly", &editor.set_cookie,)
+            .font(MONO)
+            .size(TEXT_CAPTION)
+            .on_input(|value| Message::Response(ResponseMsg::Cookies(
+                CookieMsg::SetCookieChanged(value),
+            ))),
+        text(t.tr("Cookie origin URL", "Cookie 来源 URL")).size(TEXT_CAPTION),
+        text_input("https://api.example.test/", &editor.origin)
+            .font(MONO)
+            .size(TEXT_CAPTION)
+            .on_input(
+                |value| Message::Response(ResponseMsg::Cookies(CookieMsg::OriginChanged(value),))
+            ),
+    ]
+    .spacing(SPACE_XS);
+    if let Some(error) = &editor.error {
+        panel = panel.push(text(error).size(TEXT_CAPTION).color(t.status.error));
+    }
+    panel = panel.push(
+        row![
+            Space::new().width(Length::Fill),
+            button(text(t.tr("Cancel", "取消")).size(TEXT_CAPTION))
+                .style(crate::ui::styles::ghost_button)
+                .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Close))),
+            button(text(t.tr("Save cookie", "保存 Cookie")).size(TEXT_CAPTION))
+                .style(crate::ui::styles::ghost_button)
+                .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Save))),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(iced::Alignment::Center),
+    );
+    container(panel).padding([8, 12]).width(Length::Fill).into()
 }
 
 /// Name and value of every cookie a response sets. Repeated `Set-Cookie`
@@ -133,10 +171,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 fn set_cookies(headers: &std::collections::HashMap<String, String>) -> Vec<(&str, &str)> {
     headers
         .iter()
-        .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
-        .flat_map(|(_, v)| v.lines())
+        .filter(|(key, _)| key.eq_ignore_ascii_case("set-cookie"))
+        .flat_map(|(_, value)| value.lines())
         .filter_map(|line| {
-            // "name=value" comes first; `Path=…`, `HttpOnly` etc. follow `;`.
             let pair = line.split(';').next()?.trim();
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             (!name.trim().is_empty()).then(|| (name.trim(), value.trim()))

@@ -148,6 +148,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if !tab.jobs.is_current(JobKind::Request, generation) {
                 return Task::none();
             }
+            state.cookies = state
+                .service
+                .as_ref()
+                .map(rustman_service::Service::cookie_records)
+                .unwrap_or_default();
             tab.is_loading = false;
             tab.download_progress = None;
             tab.upload_progress = None;
@@ -353,6 +358,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         }
         AppMsg::WorkspaceReloaded(Ok(workspace)) => {
             state.replace_workspace(workspace);
+            state.cookies = state
+                .service
+                .as_ref()
+                .map(rustman_service::Service::cookie_records)
+                .unwrap_or_default();
         }
         AppMsg::WorkspaceReloaded(Err(error)) => {
             log::warn!("couldn't re-read the workspace after an MCP change: {error}");

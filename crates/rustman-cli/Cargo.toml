@@ -21,6 +21,7 @@ tokio = { workspace = true, features = ["rt"] }
 tokio-util.workspace = true
 
 [dev-dependencies]
+rustman-http.workspace = true
 rustman-testkit.workspace = true
 
 [lints]

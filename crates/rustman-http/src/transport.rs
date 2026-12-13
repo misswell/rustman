@@ -1,7 +1,5 @@
-use std::sync::Arc;
 use std::time::Instant;
 
-use reqwest::cookie::Jar;
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Client, StatusCode};
 use rustman_core::domain::resolved::ResolvedRequest;
@@ -11,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::client::{TlsOptions, build_with_shared_cookies};
 use crate::client_certificate::{self, ClientCertificate};
+use crate::cookies::{SharedCookieJar, new_shared_cookie_jar};
 use crate::download::{DownloadFile, ResponseDownload};
 use crate::error::SendError;
 use crate::request::Built;
@@ -22,7 +21,7 @@ use crate::{digest, oauth1, redirect, request, response};
 #[derive(Debug, Clone)]
 pub struct ReqwestTransport {
     client: Client,
-    cookies: Arc<Jar>,
+    cookies: SharedCookieJar,
     tls: TlsOptions,
     client_certificates: Vec<ClientCertificate>,
     download: Option<(ResponseDownload, CancellationToken)>,
@@ -36,7 +35,7 @@ impl ReqwestTransport {
     pub fn new(client: Client) -> Self {
         Self {
             client,
-            cookies: Arc::default(),
+            cookies: new_shared_cookie_jar(None).expect("an empty cookie jar always builds"),
             tls: TlsOptions::default(),
             client_certificates: Vec::new(),
             download: None,
@@ -48,7 +47,12 @@ impl ReqwestTransport {
     /// Builds the shared send transport with a cookie jar used by both
     /// ordinary and client-certificate connections.
     pub fn with_tls(tls: TlsOptions) -> Result<Self, String> {
-        let cookies = Arc::default();
+        Self::with_tls_and_cookies(tls, new_shared_cookie_jar(None)?)
+    }
+
+    /// Reuses one persistent jar across clients rebuilt for different TLS
+    /// settings.
+    pub fn with_tls_and_cookies(tls: TlsOptions, cookies: SharedCookieJar) -> Result<Self, String> {
         let client = build_with_shared_cookies(tls, &cookies)?;
         Ok(Self {
             client,

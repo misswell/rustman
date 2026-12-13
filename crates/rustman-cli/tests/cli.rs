@@ -14,6 +14,7 @@ use rustman_core::domain::group::ImportedCollection;
 use rustman_core::domain::request::{AuthType, HttpMethod, KeyValue};
 use rustman_core::store::{Change, SessionStore, WorkspaceStore};
 use rustman_formats::import::{ExportOptions, native_export};
+use rustman_http::{cookie_jar_json, new_shared_cookie_jar, upsert_cookie};
 use rustman_store::SqliteStore;
 use rustman_testkit::{TempDir, serve_ntlm};
 
@@ -329,6 +330,42 @@ fn a_saved_collection_runs_with_a_saved_environment() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
         heads[0].to_ascii_lowercase().contains("x-token: from-env"),
+        "{heads:?}"
+    );
+}
+
+#[test]
+fn a_saved_collection_sends_the_persistent_cookie_jar() {
+    let dir = TempDir::new("cli-cookie-jar");
+    let (base, server) = serve();
+    saved_workspace(dir.path(), &base);
+    let jar = new_shared_cookie_jar(None).unwrap();
+    upsert_cookie(&jar, "session=from-saved-jar; Path=/; Max-Age=3600", &base).unwrap();
+    let cookie_json = cookie_jar_json(&jar).unwrap();
+    let mut store = SqliteStore::open(dir.path()).unwrap();
+    store
+        .save_session(&serde_json::json!({ "http_cookies_json": cookie_json }))
+        .unwrap();
+    drop(store);
+    let data_dir = dir.path().to_string_lossy().into_owned();
+
+    let output = cli(&[
+        "run",
+        "Shop",
+        "--data-dir",
+        &data_dir,
+        "--env",
+        "Staging",
+        "--request",
+        "Healthy",
+    ]);
+
+    let heads = heads(&server);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        heads[0]
+            .to_ascii_lowercase()
+            .contains("cookie: session=from-saved-jar"),
         "{heads:?}"
     );
 }

@@ -13,8 +13,11 @@ use rustman_core::domain::model::OAuth1Credentials;
 use rustman_core::domain::request::{
     ApiKeyLocation, AuthType, AwsSigV4, BodyType, HttpMethod, KeyValue,
 };
-use rustman_core::store::{Change, StoreError, Workspace, WorkspaceStore};
-use rustman_http::{ReqwestTransport, TlsOptions};
+use rustman_core::store::{Change, SessionStore, StoreError, Workspace, WorkspaceStore};
+use rustman_http::{
+    CookieRecord, ReqwestTransport, SharedCookieJar, TlsOptions, clear_cookies, cookie_jar_json,
+    cookie_records, delete_cookie, new_shared_cookie_jar, upsert_cookie,
+};
 use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
 use tokio::sync::broadcast;
 
@@ -292,6 +295,7 @@ pub(crate) struct Inner {
     pub(crate) workspace: RwLock<Workspace>,
     pub(crate) revision: AtomicU64,
     pub(crate) settings: RwLock<ServiceSettings>,
+    cookies: SharedCookieJar,
     client: RwLock<Option<(TlsOptions, ReqwestTransport)>>,
     pub(crate) oauth: crate::oauth_profiles::OAuthState,
     pub(crate) events: broadcast::Sender<ServiceEvent>,
@@ -319,6 +323,7 @@ impl Service {
         }
         let store = SqliteStore::from_connection(data.conn);
         let settings = ServiceSettings::load_session(&store).unwrap_or_default();
+        let cookie_json = saved_cookie_json(&store);
         let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
         let workspace = thread
@@ -332,6 +337,7 @@ impl Service {
             Some(data.lock),
             true,
             Some(data_dir),
+            cookie_json.as_deref(),
         ))
     }
 
@@ -344,7 +350,9 @@ impl Service {
         data_dir: &Path,
     ) -> Result<Self, ServiceError> {
         let writable = data.read_only.is_none();
-        let thread = StoreThread::spawn(SqliteStore::from_connection(data.conn))
+        let store = SqliteStore::from_connection(data.conn);
+        let cookie_json = saved_cookie_json(&store);
+        let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
         Ok(Self::build(
             thread,
@@ -353,12 +361,13 @@ impl Service {
             Some(data.lock),
             writable,
             Some(data_dir),
+            cookie_json.as_deref(),
         ))
     }
 
     /// An empty in-memory workspace, for tests and dry runs.
     pub fn in_memory(settings: ServiceSettings) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, true, None)
+        Self::in_memory_with_writable(settings, true, None, None)
     }
 
     /// CLI runs use an in-memory database but coordinate OAuth refresh with
@@ -367,20 +376,31 @@ impl Service {
         settings: ServiceSettings,
         data_dir: &Path,
     ) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, true, Some(data_dir))
+        Self::in_memory_for_workspace_with_cookies(settings, data_dir, None)
+    }
+
+    /// CLI runs use the saved persistent cookie jar alongside the desktop
+    /// process, while keeping workspace writes in memory for this run.
+    pub fn in_memory_for_workspace_with_cookies(
+        settings: ServiceSettings,
+        data_dir: &Path,
+        cookie_json: Option<&str>,
+    ) -> Result<Self, ServiceError> {
+        Self::in_memory_with_writable(settings, true, Some(data_dir), cookie_json)
     }
 
     /// An in-memory workspace that can send but cannot persist. The GUI uses
     /// this when its database is unavailable, so Send still works without
     /// pretending a second workspace is the durable one.
     pub fn ephemeral(settings: ServiceSettings) -> Result<Self, ServiceError> {
-        Self::in_memory_with_writable(settings, false, None)
+        Self::in_memory_with_writable(settings, false, None, None)
     }
 
     fn in_memory_with_writable(
         settings: ServiceSettings,
         writable: bool,
         data_dir: Option<&Path>,
+        cookie_json: Option<&str>,
     ) -> Result<Self, ServiceError> {
         let store =
             SqliteStore::open_in_memory().map_err(|e| ServiceError::Store(e.to_string()))?;
@@ -393,6 +413,7 @@ impl Service {
             None,
             writable,
             data_dir,
+            cookie_json,
         ))
     }
 
@@ -406,7 +427,26 @@ impl Service {
         data_dir: &Path,
         writable: bool,
     ) -> Self {
-        Self::build(store, workspace, settings, None, writable, Some(data_dir))
+        Self::from_store_thread_with_cookies(store, workspace, settings, data_dir, writable, None)
+    }
+
+    pub fn from_store_thread_with_cookies(
+        store: StoreThread,
+        workspace: Workspace,
+        settings: ServiceSettings,
+        data_dir: &Path,
+        writable: bool,
+        cookie_json: Option<&str>,
+    ) -> Self {
+        Self::build(
+            store,
+            workspace,
+            settings,
+            None,
+            writable,
+            Some(data_dir),
+            cookie_json,
+        )
     }
 
     /// The store thread this service writes through, for the process that
@@ -422,7 +462,12 @@ impl Service {
         lock: Option<DataDirLock>,
         writable: bool,
         data_dir: Option<&Path>,
+        cookie_json: Option<&str>,
     ) -> Self {
+        let cookies = new_shared_cookie_jar(cookie_json).unwrap_or_else(|error| {
+            log::error!("{error}; starting with an empty cookie jar");
+            new_shared_cookie_jar(None).expect("an empty cookie jar always builds")
+        });
         let (events, _) = broadcast::channel(64);
         Self {
             inner: Arc::new(Inner {
@@ -430,6 +475,7 @@ impl Service {
                 workspace: RwLock::new(workspace),
                 revision: AtomicU64::new(0),
                 settings: RwLock::new(settings),
+                cookies,
                 client: RwLock::new(None),
                 oauth: crate::oauth_profiles::OAuthState::default(),
                 events,
@@ -452,6 +498,56 @@ impl Service {
             .data_dir
             .as_deref()
             .unwrap_or_else(|| Path::new("."))
+    }
+
+    pub fn cookie_records(&self) -> Vec<CookieRecord> {
+        cookie_records(&self.inner.cookies)
+    }
+
+    pub fn cookie_jar_json(&self) -> Result<String, ServiceError> {
+        cookie_jar_json(&self.inner.cookies).map_err(ServiceError::Invalid)
+    }
+
+    pub fn upsert_cookie(
+        &self,
+        set_cookie: &str,
+        request_url: &str,
+    ) -> Result<CookieRecord, ServiceError> {
+        upsert_cookie(&self.inner.cookies, set_cookie, request_url).map_err(ServiceError::Invalid)
+    }
+
+    pub fn delete_cookie(&self, domain: &str, path: &str, name: &str) -> bool {
+        delete_cookie(&self.inner.cookies, domain, path, name)
+    }
+
+    pub fn clear_cookies(&self) {
+        clear_cookies(&self.inner.cookies);
+    }
+
+    pub async fn persist_cookie_jar(&self) -> Result<(), ServiceError> {
+        if !self.inner.writable {
+            return Err(ServiceError::WorkspaceInUse(
+                "cookies can't be saved in the read-only workspace".to_owned(),
+            ));
+        }
+        let cookie_json = self.cookie_jar_json()?;
+        let store = self.inner.store.clone();
+        store
+            .run(move |store| {
+                let mut session = store
+                    .load_session::<serde_json::Value>()?
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let object = session
+                    .as_object_mut()
+                    .ok_or_else(|| StoreError::new("the saved session isn't a JSON object"))?;
+                object.insert(
+                    "http_cookies_json".to_owned(),
+                    serde_json::Value::String(cookie_json),
+                );
+                store.save_session(&session)
+            })
+            .await
+            .map_err(Into::into)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServiceEvent> {
@@ -535,8 +631,11 @@ impl Service {
         let transport = match transport {
             Some(transport) => transport,
             None => {
-                let transport =
-                    ReqwestTransport::with_tls(settings.tls).map_err(ServiceError::Transport)?;
+                let transport = ReqwestTransport::with_tls_and_cookies(
+                    settings.tls,
+                    self.inner.cookies.clone(),
+                )
+                .map_err(ServiceError::Transport)?;
                 let mut cached = self
                     .inner
                     .client
@@ -1262,6 +1361,19 @@ impl Service {
             .get(request_id)
             .cloned()
     }
+}
+
+fn saved_cookie_json(store: &impl SessionStore) -> Option<String> {
+    store
+        .load_session::<serde_json::Value>()
+        .ok()
+        .flatten()
+        .and_then(|session| {
+            session
+                .get("http_cookies_json")?
+                .as_str()
+                .map(str::to_owned)
+        })
 }
 
 fn matches_query(request: &SavedRequest, query: &str) -> bool {

@@ -8,6 +8,7 @@ use crate::state::tabs::{RequestTabState, editor_message_edits_content};
 
 pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
     match msg {
+        ResponseMsg::Cookies(msg) => return cookies(state, msg),
         ResponseMsg::SseRaw(raw) => state.tabs.active_tab_mut().sse_raw = raw,
         ResponseMsg::Inspect(action) => return inspect(state, action),
         ResponseMsg::TabSelected(t) => {
@@ -254,6 +255,93 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
         ResponseMsg::ClearConsole => state.tabs.active_tab_mut().set_script_logs(Vec::new()),
     }
     Task::none()
+}
+
+fn cookies(state: &mut AppState, msg: crate::state::cookies::CookieMsg) -> Task<Message> {
+    use crate::state::cookies::{CookieEditor, CookieMsg};
+
+    match msg {
+        CookieMsg::Open(record) => {
+            let fallback = cookie_origin(&state.tabs.active_tab().url);
+            state.cookie_editor = Some(CookieEditor::open(record.as_ref(), fallback));
+        }
+        CookieMsg::OriginChanged(value) => {
+            if let Some(editor) = &mut state.cookie_editor {
+                editor.origin = value;
+                editor.error = None;
+            }
+        }
+        CookieMsg::SetCookieChanged(value) => {
+            if let Some(editor) = &mut state.cookie_editor {
+                editor.set_cookie = value;
+                editor.error = None;
+            }
+        }
+        CookieMsg::Save => {
+            let Some(mut editor) = state.cookie_editor.take() else {
+                return Task::none();
+            };
+            let Some(service) = &state.service else {
+                editor.error = Some("Cookies need the local service.".to_owned());
+                state.cookie_editor = Some(editor);
+                return Task::none();
+            };
+            match service.upsert_cookie(&editor.set_cookie, &editor.origin) {
+                Ok(cookie) => {
+                    if let Some((domain, path, name)) = editor.existing
+                        && (domain != cookie.domain || path != cookie.path || name != cookie.name)
+                    {
+                        service.delete_cookie(&domain, &path, &name);
+                    }
+                    refresh_cookies(state);
+                    state.status_message = Some("Cookie saved.".to_owned());
+                }
+                Err(error) => {
+                    editor.error = Some(error.to_string());
+                    state.cookie_editor = Some(editor);
+                }
+            }
+        }
+        CookieMsg::Close => state.cookie_editor = None,
+        CookieMsg::Delete { domain, path, name } => {
+            if let Some(service) = &state.service {
+                service.delete_cookie(&domain, &path, &name);
+                refresh_cookies(state);
+                state.status_message = Some("Cookie deleted.".to_owned());
+            }
+        }
+        CookieMsg::Clear => {
+            if let Some(service) = &state.service {
+                service.clear_cookies();
+                refresh_cookies(state);
+                state.status_message = Some("Cookies cleared.".to_owned());
+            }
+        }
+    }
+    Task::none()
+}
+
+fn refresh_cookies(state: &mut AppState) {
+    state.cookies = state
+        .service
+        .as_ref()
+        .map(rustman_service::Service::cookie_records)
+        .unwrap_or_default();
+}
+
+fn cookie_origin(url: &str) -> String {
+    let candidate = if url.contains("://") {
+        url.to_owned()
+    } else {
+        format!("https://{url}")
+    };
+    reqwest::Url::parse(&candidate)
+        .ok()
+        .and_then(|url| {
+            let host = url.host_str()?;
+            Some(format!("{}://{host}/", url.scheme()))
+        })
+        .unwrap_or_else(|| "https://example.test/".to_owned())
 }
 
 fn inspect(

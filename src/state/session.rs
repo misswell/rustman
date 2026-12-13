@@ -122,6 +122,9 @@ pub struct AppSession {
     /// Local OAuth configuration. Credentials are managed separately by the service.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oauth_profiles: Vec<rustman_service::OAuthProfile>,
+    /// Serialized persistent cookies from the shared HTTP jar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_cookies_json: Option<String>,
 }
 
 #[derive(Default)]

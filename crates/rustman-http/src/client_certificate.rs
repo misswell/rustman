@@ -2,9 +2,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use reqwest::cookie::Jar;
 use reqwest::{Certificate, Client, Identity, Url};
 use rustls::pki_types::{PrivateKeyDer, pem::PemObject as _};
 use serde::{Deserialize, Serialize};
@@ -131,7 +129,7 @@ pub(crate) async fn for_request(
     configured: &[ClientCertificate],
     url: &Url,
     tls: TlsOptions,
-    cookies: Arc<Jar>,
+    cookies: crate::SharedCookieJar,
 ) -> Result<Option<Client>, ClientCertificateError> {
     if url.scheme() != "https" || configured.is_empty() {
         return Ok(None);
@@ -162,7 +160,7 @@ pub(crate) fn has_for_request(configured: &[ClientCertificate], url: &Url) -> bo
 fn build(
     configured: &ClientCertificate,
     tls: TlsOptions,
-    cookies: Arc<Jar>,
+    cookies: crate::SharedCookieJar,
 ) -> Result<Client, ClientCertificateError> {
     let mut pem = read_file(&configured.certificate, "client certificate")?;
     if !Certificate::from_pem_bundle(&pem).is_ok_and(|certs| !certs.is_empty()) {

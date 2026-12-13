@@ -155,8 +155,12 @@ async fn service_for(loaded: &source::Loaded, options: &RunOptions) -> Result<Se
         ..ServiceSettings::default()
     };
     settings.tls.accept_invalid_certs = options.insecure;
-    let service = Service::in_memory_for_workspace(settings, &loaded.data_dir)
-        .map_err(|error| error.to_string())?;
+    let service = Service::in_memory_for_workspace_with_cookies(
+        settings,
+        &loaded.data_dir,
+        loaded.cookies_json.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
 
     let mut changes = Vec::new();
     for imported in &loaded.collections {

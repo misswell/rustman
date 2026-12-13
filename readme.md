@@ -82,6 +82,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Client certificates (mTLS).** In Settings → Network & TLS, save an HTTPS origin such as `https://api.example.com:8443` with absolute paths to a client certificate chain and an unencrypted private key in PEM format. An optional PEM root CA bundle adds trust for internal servers. Client-certificate connections always verify the server and connect directly. The same local settings apply to GUI, CLI and MCP sends alongside the request's HTTP authentication.
 - **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.
 - **Auth.** Bearer, Basic, Digest, NTLM, API key (header or query), Cookie, and JWT (HS256). The Headers table mirrors preemptive auth headers. Select **Digest** on the Auth tab for servers that challenge with SHA-256 or MD5 and `qop=auth` or no `qop`. Saved and imported Digest requests run through the same transport in the desktop app, CLI, and MCP.
+- **Cookie jar.** The Cookies response tab lists the shared jar used by GUI, CLI and MCP sends, with domain, path, Secure/HttpOnly and expiry state. Add or replace cookies from a `Set-Cookie` value, edit or delete individual entries, or clear the jar. Persistent cookies are saved in the local session and survive restart. MCP exposes `list_cookies`, `set_cookie`, `delete_cookie` and `clear_cookies`, masks values by default and requires `confirm: true` to delete.
 - **OAuth 2.0.** Create a profile in Settings → OAuth 2.0, enter the API's resource origin and the provider's endpoints, then authorize in the system browser or get a token with client credentials. Select the profile on a request's Auth tab. The desktop app, CLI, and MCP reuse the local profile and refresh expired tokens when a refresh grant is available. Client secrets and refresh tokens use the operating system's credential store. Access tokens stay in memory.
 - **OAuth 1.0.** Select OAuth 1.0 in the Auth tab and enter an existing consumer key and secret, plus a token and token secret if the API uses them. These fields accept variables. The desktop app, CLI, and MCP sign the initial request with HMAC-SHA1 and follow redirects without the OAuth header.
 - **AWS Signature V4.** Select AWS Signature V4, then enter the access key, secret key, optional session token, region and service. Requests are signed over their final buffered URL, headers and body. S3 payload hashes are included. Signed redirects are returned instead of replayed.
@@ -189,7 +190,7 @@ Each release ships the CLI and MCP server as separate archives beside the app.
 
 - **Transports.** STDIO is the default. `--http` serves Streamable HTTP at `/mcp` on loopback only; non-loopback binds are refused.
 - **Shared data.** When Rustman is open, the MCP server connects to its local Unix socket or Windows named pipe. The GUI keeps the data-directory lock and refreshes itself after agent writes. When Rustman is closed, `--headless` opens SQLite through the same single-writer lock; it never starts a second writer.
-- **Surface.** 54 tools cover requests, collections and folders, environments, scripts, runs, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
+- **Surface.** 58 tools cover requests, collections and folders, environments, cookies, scripts, runs, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
 - **Permissions.** Settings → MCP offers Read only, Read write and Full access. Secrets are masked by default and are only revealed in Full access with `include_secrets: true`. Every delete requires `confirm: true`, including in Full access.
 - **Safety.** Cloud metadata addresses are blocked before sends and on redirects. Response previews, batch runs, load tests and timeouts have hard caps. STDIO logs go to stderr, never stdout.
 
@@ -208,7 +209,7 @@ A few things are still missing.
 - **Variable mutation in scripts is still limited.** Scripts can change the active environment, but mutation of Postman Collection and Global scopes waits for the JavaScript host.
 - **Git commits are manual.** Nothing commits on save. Merge conflicts aren't resolved in the app: resolve them with git, and Rustman reads the result back.
 - **Query params are not treated as secrets.** Git commits and exports blank auth fields, cookies and credential headers, but a key typed into a query param stays in the file.
-- **No per-request timeout.** The one timeout in Settings → General applies to every request.
+- **No JavaScript `pm.*` compatibility layer yet.** Native scripts cover the documented helper set, while the full Postman runtime remains an M7 follow-up.
 - **The CLI doesn't save what scripts change.** `set_env` in a `rustman-cli` run lasts for that run only.
 
 ## Download
