@@ -371,6 +371,110 @@ fn a_saved_collection_sends_the_persistent_cookie_jar() {
 }
 
 #[test]
+fn persistent_cookies_from_one_cli_run_are_sent_by_the_next() {
+    let dir = TempDir::new("cli-cookie-persist");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let mut heads = Vec::new();
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0; 4096];
+            while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buf).unwrap();
+                assert!(read > 0);
+                raw.extend_from_slice(&buf[..read]);
+            }
+            heads.push(String::from_utf8_lossy(&raw).into_owned());
+            let set_cookie = if index == 0 {
+                "Set-Cookie: sid=cli-cookie; Path=/; Max-Age=3600\r\n"
+            } else {
+                ""
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\n{set_cookie}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+        heads
+    });
+    saved_workspace(dir.path(), &base);
+    let data_dir = dir.path().to_string_lossy().into_owned();
+
+    for _ in 0..2 {
+        let output = cli(&[
+            "run",
+            "Shop",
+            "--data-dir",
+            &data_dir,
+            "--env",
+            "Staging",
+            "--request",
+            "Healthy",
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    }
+
+    let heads = server.join().unwrap();
+    assert!(
+        !heads[0]
+            .to_ascii_lowercase()
+            .contains("cookie: sid=cli-cookie")
+    );
+    assert!(
+        heads[1]
+            .to_ascii_lowercase()
+            .contains("cookie: sid=cli-cookie"),
+        "{heads:?}"
+    );
+}
+
+#[test]
+fn a_cookie_does_not_create_a_database_for_a_plain_collection_file() {
+    let dir = TempDir::new("cli-cookie-no-db");
+    let file = collection_file(&dir);
+    let workspace = dir.path().join("not-created");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut raw = Vec::new();
+        let mut buf = [0; 4096];
+        while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut buf).unwrap();
+            assert!(read > 0);
+            raw.extend_from_slice(&buf[..read]);
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nSet-Cookie: sid=run-only; Path=/; Max-Age=3600\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            )
+            .unwrap();
+        String::from_utf8_lossy(&raw).into_owned()
+    });
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--data-dir",
+        &workspace.to_string_lossy(),
+        "--request",
+        "Healthy",
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "token=t1",
+    ]);
+
+    let head = server.join().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(head.to_ascii_lowercase().contains("get /ok "));
+    assert!(!workspace.join("rustman.db").exists());
+    assert!(stderr(&output).contains("cookies from this run were not saved"));
+}
+
+#[test]
 fn nothing_to_run_is_a_usage_error() {
     let dir = TempDir::new("cli-errors");
     let data_dir = dir.path().to_string_lossy().into_owned();

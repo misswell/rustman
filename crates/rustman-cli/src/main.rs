@@ -91,7 +91,7 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
 
     let output_error = |e: io::Error| format!("cannot write the results: {e}");
-    let outcomes = runtime.block_on(async {
+    let (outcomes, cookies_json) = runtime.block_on(async {
         let service = service_for(&loaded, options).await?;
         let mut out = io::stdout().lock();
         let mut outcomes = Vec::with_capacity(requests.len());
@@ -126,8 +126,19 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         }
         .map_err(output_error)?;
         out.flush().map_err(output_error)?;
-        Ok::<_, String>(outcomes)
+        Ok::<_, String>((outcomes, service.cookie_jar_json().ok()))
     })?;
+    if let Some(cookies_json) = cookies_json
+        && loaded.cookies_json.as_deref().unwrap_or("[]") != cookies_json
+    {
+        match source::persist_cookie_jar(&loaded.data_dir, &cookies_json) {
+            Ok(true) => {}
+            Ok(false) => eprintln!(
+                "rustman-cli: cookies from this run were not saved because no writable Rustman data directory is available"
+            ),
+            Err(error) => eprintln!("rustman-cli: cookies from this run were not saved: {error}"),
+        }
+    }
     Ok(report::failures(&outcomes))
 }
 

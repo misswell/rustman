@@ -187,6 +187,35 @@ fn saved_cookie_json(store: &impl SessionStore) -> Option<String> {
         })
 }
 
+/// Saves cookies received during a CLI run only when this process can take
+/// the data-directory writer. `false` means there is no saved workspace or
+/// the GUI/another writer owns it.
+pub(crate) fn persist_cookie_jar(data_dir: &Path, cookie_json: &str) -> Result<bool, String> {
+    if !data_dir.join("rustman.db").is_file() {
+        return Ok(false);
+    }
+    let data = open_app_data(data_dir).map_err(|error| error.to_string())?;
+    if data.read_only.is_some() {
+        return Ok(false);
+    }
+    let mut store = SqliteStore::from_connection(data.conn);
+    let mut session = store
+        .load_session::<serde_json::Value>()
+        .map_err(|error| error.to_string())?
+        .unwrap_or_else(|| serde_json::json!({}));
+    let object = session
+        .as_object_mut()
+        .ok_or_else(|| "the saved session isn't a JSON object".to_owned())?;
+    object.insert(
+        "http_cookies_json".to_owned(),
+        serde_json::Value::String(cookie_json.to_owned()),
+    );
+    store
+        .save_session(&session)
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 fn saved_collection(ws: &Workspace, name: &str) -> Result<ImportedCollection, String> {
     let collection = unique(&ws.collections, name, |c| (&c.id, &c.name), "collection")?;
     let requests: Vec<_> = ws

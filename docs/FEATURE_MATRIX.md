@@ -15,7 +15,7 @@
 | GraphQL | Partial | `Body::GraphQl`、`resolved.rs` 编译 query 和 variables，Postman 转换测试保留二者。 | Introspection、schema 文档、完成提示和错误定位。 |
 | WebSocket | Partial | `rustman-http/src/websocket.rs`、GUI 的 `src/app/subscription.rs`；`rustman-http/tests/websocket.rs`。 | 完整认证、重连、帧交互、过滤、导出。 |
 | History | Implemented | `rustman-store` 的 `HistoryStore`，`tests/storage.rs`；`rustman-service/tests/service.rs::history_keeps_response_snapshots_for_diffing`。 | 大响应按大小策略只保留预览或略去正文。 |
-| CLI | Partial | `rustman-cli/src/source.rs` 加载集合和环境，`tests/cli.rs` 用实际二进制发送并检查退出码。 | 数据驱动 Runner 配置、报告和重试完整工作流。 |
+| CLI | Partial | `rustman-cli/src/source.rs` 加载集合、环境、本地设置和持久 Cookie jar；无 GUI 占用数据目录时安全写回运行中收到的持久 Cookie，GUI 占用时保持只读并明确提示。`tests/cli.rs` 用实际二进制发送并检查退出码。 | 数据驱动 Runner 配置、报告和重试完整工作流。 |
 | MCP Server | Partial | `rustman-mcp/src/server.rs` 通过 service RPC；`tests/protocol.rs` 检查真实工具和传输协议。保存请求与 raw 请求都支持超时和重定向策略，环境写入可显式标记 secret；持久 Cookie jar 支持列举、写入、单条删除和清空，值默认脱敏且删除需确认。文件上传能力仍只属于 GUI 本地宿主。 | MCP 实时 SSE、CLI/MCP 文件能力契约及后续功能覆盖。 |
 | Git | Partial | `rustman-git/src/vcs/`，GUI Source Control；`rustman-git/tests/vcs.rs` 验证 diff、工作树、秘密保留和文件完整性。 | 结构化冲突检测与合并解决界面。 |
 | GUI | Partial | `src/ui/` 展示请求、响应与工作区；Raw Binary 和多文件选择、上传进度/取消、请求级超时/重定向、持久 Cookie jar 管理、SSE 实时事件与原文、JSON Tree/Diff、响应原文/格式化切换及 Postman 私有元数据编辑均有操作入口。 | 专业 Runner、SSE 自动重连和后续协议编辑交互。 |
@@ -23,6 +23,6 @@
 
 ## 验证记录
 
-基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。当前阶段在 33 个测试目标上执行默认和无默认特性两套 `cargo test --workspace --all-targets`，分别有 1164 和 1157 项通过、0 项失败、14 项忽略。变量上下文、HTTP/2、SSE、上传、Cookie 持久化和更新安全测试均在全量测试中执行。库 crate 的 `cargo fmt --check` 与 Clippy `-D warnings` 通过。CPU-only 性能门禁由 CI 执行 Postman 2,000 请求解析和 10 MiB JSON 准备；本机本轮分别为 69.76 ms 和 726.36 ms。JavaScript 运行时技术验证记录在 [ADR](ADR-JAVASCRIPT-RUNTIME.md)，尚未加入产品二进制。
+基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。当前阶段在 33 个测试目标上执行默认和无默认特性两套 `cargo test --workspace --all-targets`，分别有 1166 和 1159 项通过、0 项失败、14 项忽略。变量上下文、HTTP/2、SSE、上传、Cookie 持久化和更新安全测试均在全量测试中执行。库 crate 的 `cargo fmt --check` 与 Clippy `-D warnings` 通过。CPU-only 性能门禁由 CI 执行 Postman 2,000 请求解析和 10 MiB JSON 准备；本机上一轮分别为 69.76 ms 和 726.36 ms。JavaScript 运行时技术验证记录在 [ADR](ADR-JAVASCRIPT-RUNTIME.md)，尚未加入产品二进制。
 
 旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。
