@@ -250,3 +250,61 @@ async fn live_sse_updates_reuse_sensitive_variable_redaction() {
     );
     assert!(server.join().unwrap().contains("via-private+value"));
 }
+
+#[tokio::test]
+async fn imported_collection_variables_resolve_with_environment_overrides() {
+    let service = Service::in_memory(ServiceSettings::default()).unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let outcome = rustman_formats::import::postman::import(
+        r#"{"info":{"name":"Scoped","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "variable":[
+          {"key":"scope","value":"collection"},
+          {"key":"fallback","value":"collection-secret","type":"secret"},
+          {"key":"disabled","value":"not-used","disabled":true}
+        ],"item":[]}"#,
+    )
+    .unwrap();
+    assert!(outcome.environments.is_empty());
+    let collection = outcome.collections[0].collection.clone();
+    let collection_id = collection.id.clone();
+    let mut request = SavedRequest::new_in(collection_id.clone(), "scoped".into());
+    request.url = format!("{url}/{{{{scope}}}}/{{{{fallback}}}}");
+    let request_id = request.id.clone();
+    let environment = AppEnvironment {
+        id: "environment".into(),
+        name: "Environment".into(),
+        variables: [("scope".into(), "environment".into())].into(),
+        secret_keys: Default::default(),
+        is_active: true,
+    };
+    service
+        .apply(
+            vec![
+                Change::PutCollection(collection),
+                Change::PutEnvironment(environment),
+                Change::PutRequest(Box::new(request)),
+            ],
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+
+    let outcome = service
+        .send_request(
+            &request_id,
+            SendRequestOptions::recording(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.response.status, 200, "{:?}", outcome.response.error);
+    assert!(outcome.variable_issues.is_empty());
+    assert!(!outcome.url.contains("collection-secret"));
+    let wire = server.join().unwrap();
+    assert!(
+        wire.starts_with("GET /environment/collection-secret "),
+        "{wire}"
+    );
+}

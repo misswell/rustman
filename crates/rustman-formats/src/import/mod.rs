@@ -20,13 +20,13 @@ use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
 use rustman_core::secrets::strip_collection_secrets;
 use serde::{Deserialize, Serialize};
 
-/// The collections an import produced, the environments holding the
-/// variables they use, and what it couldn't carry over, phrased for the
-/// user.
+/// The collections an import produced, any standalone environments it
+/// carried, and what it couldn't carry over, phrased for the user.
 #[derive(Debug, Clone, Default)]
 pub struct ImportOutcome {
     pub collections: Vec<ImportedCollection>,
-    /// New and inactive, e.g. a Postman collection's own variables.
+    /// Standalone Postman environments. Collection variables stay in the
+    /// collection's preserved Postman document.
     pub environments: Vec<AppEnvironment>,
     pub warnings: Vec<String>,
     pub postman_report: Option<PostmanReport>,

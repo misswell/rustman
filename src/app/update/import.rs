@@ -409,38 +409,45 @@ mod tests {
     }
 
     #[test]
-    fn a_postman_file_s_variables_arrive_as_an_environment_once() {
+    fn postman_collection_variables_stay_in_collection_scope() {
         let dir = TempDir::new("postman-variables");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        for url in ["https://shop.example", "https://other.example"] {
-            let postman = POSTMAN_WITH_DEFAULTS.replace("https://shop.example", url);
-            let outcome = crate::services::import::import_collection(&postman).unwrap();
-            super::add(&mut state, outcome);
-        }
-        let [env] = state.environments.as_slice() else {
-            panic!("{:?}", state.environments)
-        };
-        assert_eq!(
-            (env.name.as_str(), env.is_active),
-            ("Shop", true),
-            "the only environment is the active one"
+        let outcome = crate::services::import::import_collection(POSTMAN_WITH_DEFAULTS).unwrap();
+        super::add(&mut state, outcome);
+        assert!(state.environments.is_empty());
+        let variables = rustman_core::variables::Variables::from_postman(
+            state.collections[0].postman.as_deref(),
         );
         assert_eq!(
-            env.variables.get("base").map(String::as_str),
-            Some("https://shop.example")
+            variables.iter().collect::<Vec<_>>(),
+            [("base", "https://shop.example", false)]
         );
         let (summary, warnings) = state.sidebar.postman_report.as_ref().unwrap();
         assert!(summary.contains("0 environments added"));
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("environment named \"Shop\" already exists"));
+        assert!(warnings.is_empty());
         let _ = state.db();
         let reloaded = crate::app::boot::load(dir.path().to_path_buf());
-        assert_eq!(reloaded.environments.len(), 1, "saved, and not added twice");
-        assert!(reloaded.environments[0].is_active);
+        assert!(reloaded.environments.is_empty());
+        let variables = rustman_core::variables::Variables::from_postman(
+            reloaded.collections[0].postman.as_deref(),
+        );
+        assert_eq!(
+            variables.iter().collect::<Vec<_>>(),
+            [("base", "https://shop.example", false)]
+        );
+        let mut context = rustman_core::variables::VariableContext::new(
+            None,
+            Some(&reloaded.collections[0]),
+            &rustman_core::variables::Variables::default(),
+        );
+        assert_eq!(
+            context.resolve("{{base}}/items").0,
+            "https://shop.example/items"
+        );
     }
 
     #[test]
-    fn postman_defaults_roll_back_when_a_collection_request_fails_to_save() {
+    fn a_failed_postman_collection_import_rolls_back_the_tree() {
         let dir = TempDir::new("postman-atomic-import");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         state
@@ -463,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn postman_defaults_wait_for_the_collection_clash_choice() {
+    fn postman_collection_clash_keeps_variables_in_each_copy() {
         use crate::message::ClashChoice;
 
         let dir = TempDir::new("postman-clash-defaults");
@@ -479,8 +486,16 @@ mod tests {
 
         super::add(&mut state, outcome);
         super::clash::resolve(&mut state, ClashChoice::Copy);
-        assert_eq!(state.environments.len(), 1);
+        assert!(state.environments.is_empty());
         assert_eq!(state.collections.len(), 2);
+        for collection in &state.collections {
+            let variables =
+                rustman_core::variables::Variables::from_postman(collection.postman.as_deref());
+            assert_eq!(
+                variables.iter().collect::<Vec<_>>(),
+                [("base", "https://shop.example", false)]
+            );
+        }
     }
 
     #[test]

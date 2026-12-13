@@ -442,10 +442,11 @@ async fn postman_migration_survives_reopening_and_respects_export_permissions() 
         .unwrap();
     assert_eq!(
         (summary.requests, summary.groups, summary.environments),
-        (3, 2, 1)
+        (3, 2, 0)
     );
     assert_eq!(summary.postman_report.unwrap().scripts_preserved, 4);
     let id = service.list_collections().remove(0).id;
+    assert!(service.list_environments().is_empty());
     drop(service);
 
     let service = Service::open_owned(dir.path()).await.unwrap();
@@ -460,6 +461,7 @@ async fn postman_migration_survives_reopening_and_respects_export_permissions() 
     let exported = service.export_postman(&id, true).unwrap();
     let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
     let original: serde_json::Value = serde_json::from_str(document).unwrap();
+    assert_eq!(original["variable"], exported["variable"]);
     assert_eq!(original["event"], exported["event"]);
     assert_eq!(original["item"][1]["event"], exported["item"][1]["event"]);
     assert_eq!(

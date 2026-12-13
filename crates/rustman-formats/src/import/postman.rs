@@ -11,7 +11,6 @@ use serde_json::{Map, Value, json};
 
 use rustman_core::domain::{
     collection::{Collection, PostmanCollectionMetadata, PostmanRequestMetadata, SavedRequest},
-    environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
         ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, FormFieldType, HttpMethod,
@@ -455,26 +454,12 @@ fn variables(list: Option<&Value>) -> Vec<(String, String)> {
 // ── Import ────────────────────────────────────────────────────────────────────
 
 /// A v2.0 or v2.1 collection file, with warnings for what it held that
-/// Rustman can't represent. The collection's variables come as an
-/// environment named after it.
+/// Rustman can't represent. Collection variables stay in the preserved
+/// collection document and are resolved from Collection scope.
 pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let file: PostmanCollection =
         serde_json::from_str(json).map_err(|e| format!("Invalid Postman JSON: {e}"))?;
     let variables = variables(file.variable.as_ref());
-    let secret_keys = file
-        .variable
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("type").and_then(Value::as_str) == Some("secret"))
-        .filter_map(|row| {
-            row.get("key")
-                .or_else(|| row.get("id"))
-                .and_then(Value::as_str)
-        })
-        .map(str::to_owned)
-        .collect();
     let (collection, mut warnings) = convert(file)?;
     validate_metadata_depth(&collection)?;
     let variables: std::collections::HashMap<_, _> = variables.into_iter().collect();
@@ -525,19 +510,9 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
             PostmanCompatibility::Partial
         };
     }
-    let environments = (!variables.is_empty())
-        .then(|| AppEnvironment {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: collection.collection.name.clone(),
-            variables,
-            secret_keys,
-            is_active: false,
-        })
-        .into_iter()
-        .collect();
     Ok(ImportOutcome {
         collections: vec![collection],
-        environments,
+        environments: Vec::new(),
         warnings,
         postman_report: Some(report),
         ..ImportOutcome::default()
@@ -625,7 +600,11 @@ fn convert(file: PostmanCollection) -> Result<(ImportedCollection, Vec<String>),
             keys.len() == rows.len()
         });
         if !valid {
-            importer.warnings.push("Collection variables include disabled, duplicate, or invalid entries that Rustman cannot import as environment values".to_owned());
+            importer.warnings.push(
+                "Collection variables include disabled, duplicate, or invalid entries that \
+                 Rustman preserves but cannot resolve as Collection values"
+                    .to_owned(),
+            );
         }
     }
     let parsed_auth = file
@@ -1850,34 +1829,47 @@ mod import_export_tests {
     }
 
     #[test]
-    fn collection_variables_import_as_an_environment() {
+    fn collection_variables_stay_in_collection_scope() {
         let outcome = import(&fixture("postman-v2.1-storefront.json")).unwrap();
-        let [env] = outcome.environments.as_slice() else {
-            panic!("{:?}", outcome.environments);
-        };
-        assert_eq!(env.name, outcome.collections[0].collection.name);
-        assert!(!env.is_active);
-        let mut vars: Vec<(&str, &str)> = env
-            .variables
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        vars.sort_unstable();
+        assert!(outcome.environments.is_empty());
+        let variables = rustman_core::variables::Variables::from_postman(
+            outcome.collections[0].collection.postman.as_deref(),
+        );
+        let mut vars: Vec<_> = variables.iter().collect();
+        vars.sort_unstable_by_key(|(name, _, _)| *name);
         assert_eq!(
             vars,
-            [("base_url", "https://api.example.com/v1"), ("token", "")]
+            [
+                ("base_url", "https://api.example.com/v1", false),
+                ("token", "", false)
+            ]
         );
 
         let outcome = import(
             r#"{"info": {"name": "c"}, "item": [], "variable": [
-                {"key": "n", "value": 3}, {"key": "off", "value": "x", "disabled": true},
+                {"key": "n", "value": 3}, {"key": "token", "value": "hidden", "type": "secret"},
+                {"key": "off", "value": "x", "disabled": true},
                 {"value": "keyless"}, "junk"]}"#,
         )
         .unwrap();
-        assert_eq!(
-            outcome.environments[0].variables,
-            [("n".to_owned(), "3".to_owned())].into()
+        assert!(outcome.environments.is_empty());
+        let variables = rustman_core::variables::Variables::from_postman(
+            outcome.collections[0].collection.postman.as_deref(),
         );
+        let values: Vec<_> = variables.iter().collect();
+        assert_eq!(values, [("n", "3", false), ("token", "hidden", true)]);
+
+        let exported = export(
+            &outcome.collections[0],
+            ExportOptions {
+                include_secrets: true,
+            },
+        );
+        let round_trip: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(round_trip["variable"][0]["key"], "n");
+        assert_eq!(round_trip["variable"][1]["type"], "secret");
+        assert_eq!(round_trip["variable"][2]["disabled"], true);
+
         let outcome = import(r#"{"info": {"name": "c"}, "item": [], "variable": {}}"#).unwrap();
         assert!(outcome.environments.is_empty());
     }
