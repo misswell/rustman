@@ -47,9 +47,18 @@ large increase while changing editor or response code.
   the bounded preview in memory.
 - Multipart and Raw Binary uploads read 64 KiB at a time. Progress callbacks
   report selected-file bytes, and cancellation is checked between chunks.
-- SSE retains at most 4,096 events and 8 MiB of raw event text per tab. The
-  event view builds at most 200 recent widgets and raw text is displayed in a
-  256 KiB page.
+- SSE network consumption is independent of the ordinary response preview.
+  The parser bounds each pending line, event field accumulator, comment
+  accumulator, event count and delivered bytes before storing them. The app
+  retains at most 4,096 events and 8 MiB of raw event text per tab, builds at
+  most 200 recent widgets and displays raw text in a 256 KiB page. Reaching
+  either cache stops further event storage while the network stream continues
+  to be consumed.
+- MCP sends serialize the persistent Cookie jar before and after the complete
+  exchange. An unchanged jar performs no SQLite write. A changed jar performs
+  one session write, including changes from redirects and authentication
+  retries. Read-only workspaces keep the in-memory jar and return a non-fatal
+  warning with the send result.
 - History stores at most 10 MiB of a response body and omits larger request
   bodies or form files.
 
@@ -61,6 +70,11 @@ deliberately generous five-second and fifteen-second ceilings for the
 order-of-magnitude regressions on shared runners without treating cross-machine
 milliseconds as equivalent. The local measurements and procedures below remain
 the source of detailed comparison data.
+
+The P1 acceptance run on 2026-12-13 measured 68.40 ms for the 2,000-request
+Postman parse and 714.92 ms for 10 MiB JSON preparation. The preceding local
+gate measured 69.76 ms and 726.36 ms. These changes are within normal run-to-run
+variation and do not claim a performance improvement.
 
 ## Regression procedure
 
