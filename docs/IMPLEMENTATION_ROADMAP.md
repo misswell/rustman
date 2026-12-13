@@ -10,7 +10,7 @@
 | 3 | M3 Auth | 已完成。第一批包含 Digest、OAuth 2.0 和 mTLS；第二批包含 OAuth 1.0、AWS SigV4 和 NTLM。GUI、CLI、MCP、原生存储、Git、Postman 与本地协议测试共同验收。 |
 | 4 | M4 请求及响应 | Partial。自定义 HTTP Method、Raw Binary、多文件流式选择和上传、64 KiB 分块进度/取消、请求级超时与重定向开关已实现。Cookie Jar 已迁移为 AES-256-GCM secure blob，密钥在 OS 凭据库；Session 不再写明文。响应支持 JSON/XML 格式化、JSON Tree/Diff、原文/格式化切换和完整正文流式保存。GraphQL Explorer 已具备 Schema 加载、类型/字段浏览、补全、文档和错误定位。 |
 | 5 | M5 HTTP/2 和 SSE | Partial。真实 TLS ALPN 和本地 HTTP/2 已通过。SSE 支持增量解析、原始事件、有界缓存、取消和 MCP 轮询。自动重连默认关闭，仅无请求体 GET 可安全启用 Last-Event-ID 并抑制重复 ID。 |
-| 6 | M7 JavaScript | Partial。QuickJS 已有变量、事件顺序、真实 `pm.sendRequest`、`pm.cookies`、同步/异步测试、Promise/async-await、资源和 hostile 夹具。Collection/Global 写入可持久化。完整 Chai 与独立进程级 FFI 隔离仍未完成。 |
+| 6 | M7 JavaScript | Partial。QuickJS 已有变量、事件顺序、真实 `pm.sendRequest`、完整 URL-scoped Cookie Jar 操作、同步/异步测试、Promise/async-await 和资源夹具。常用 Chai 断言已覆盖且未知断言会显式失败，Cookie 日志已脱敏。Collection/Global 写入可持久化。独立进程级 FFI 隔离及 Cookie 创建属性仍待完成。 |
 | 7 | M8 GUI Runner | Partial。GUI 已使用共享 Runner Engine，可选择 Collection、嵌套 Folder、Environment、CSV/JSON 数据、Iterations、Delay、Concurrency 和 Stop-on-error，支持开始、暂停、恢复、取消与实时结果。持久运行历史和拖拽式测试控制器仍未完成。 |
 | 8 | M9 CLI Testing | Implemented。CLI 复用 Runner，支持 CSV/JSON、Iterations、Delay、Concurrency、Stop-on-error 与 JSON/HTML/JUnit 报告，集成测试覆盖字段内容。 |
 | 9 | M10 WebSocket | 复用帧传输和 GUI 订阅，补足监测及重连。 |

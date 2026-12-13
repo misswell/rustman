@@ -42,10 +42,10 @@ desktop process without claiming a universal-binary size:
 
 | Final release artefact or process | Measurement |
 | --- | ---: |
-| Desktop `rustman` binary | 28,358,624 bytes |
-| `rustman-cli` binary | 9,066,896 bytes |
-| `rustman-mcp` binary | 14,178,608 bytes |
-| Empty-profile desktop process, peak RSS over six seconds after launch | 108,199,936 bytes |
+| Desktop `rustman` binary | 28,391,664 bytes |
+| `rustman-cli` binary | 9,099,936 bytes |
+| `rustman-mcp` binary | 14,211,632 bytes |
+| Empty-profile desktop process, peak RSS over six seconds after launch | 107,872,256 bytes |
 | `rustman-cli --help`, cold-start peak RSS | 6,356,992 bytes |
 
 The desktop figure includes wgpu/window/font initialisation. QuickJS is absent

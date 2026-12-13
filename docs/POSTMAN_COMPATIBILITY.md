@@ -27,16 +27,18 @@ The SQLite migration adds optional metadata for collections, folders and environ
 
 The runtime is created on demand for each event, with a 32 MiB heap, 512 KiB stack, 2-second deadline and 256 KiB source cap. It has no file, process, module, `fetch`, `require` or ambient network API. A script exception becomes a visible script error and does not abort the application. Promise and `async`/`await` work when the work settles through JavaScript microtasks.
 
-Supported APIs include `pm.environment`, `pm.collectionVariables`, `pm.globals`, `pm.variables`, `pm.iterationData`, `pm.request`, `pm.response`, `pm.info`, `pm.cookies`, `pm.sendRequest`, `pm.test`, common `pm.expect` assertions and a bounded `console`. `pm.response` exposes status, code, headers, text and JSON. Both synchronous and Promise-returning `pm.test` callbacks are awaited.
+Supported APIs include `pm.environment`, `pm.collectionVariables`, `pm.globals`, `pm.variables`, `pm.iterationData`, `pm.request`, `pm.response`, `pm.info`, `pm.cookies`, `pm.cookies.jar()`, `pm.sendRequest`, `pm.test`, common `pm.expect` assertions and a bounded `console`. `pm.response` exposes status, code, headers, text and JSON. Both synchronous and Promise-returning `pm.test` callbacks are awaited.
 
 `pm.sendRequest` returns a real Promise and resolves with a Postman response view. Nested sends use Rustman's existing variable resolver, inherited request authentication, collection authentication, TLS, proxy, timeout, cancellation and Cookie Jar. They do not run user pre-request or test scripts recursively and do not create history rows. If the host service is absent, the Promise rejects explicitly.
 
 Collection and Global writes are applied to the live workspace so later requests and iterations see them. Collection writes are stored in the collection's preserved Postman variable metadata and carry secret classification. Environment writes use the existing environment persistence path.
 
+`pm.cookies.jar()` supports `get`, `getAll`, `set`, `unset` and `clear` with either callbacks or returned Promises. URL domain and path matching are applied before a cookie is returned or removed. Jar writes are applied to the same encrypted Cookie Jar used by GUI, CLI and MCP sends. Cookie values present in the jar, including values set by the script, are masked from script logs and test names.
+
 ## Current execution limits
 
-- Chai support is intentionally limited to common equality, existence, inclusion, property and response-status assertions. Unknown assertion syntax must be treated as a compatibility gap rather than assumed support.
-- `pm.cookies` supports value operations for the current request origin. Cookie attributes and the richer `pm.cookies.jar()` API are still incomplete.
+- Chai support covers common equality/deep equality, property/nested/own property, inclusion, length, numeric comparisons, type, regex, keys, members, one-of, predicate, throw, negation and response status/header/body assertions. Unsupported assertion properties fail explicitly as a compatibility gap rather than being skipped.
+- `pm.cookies` supports value operations for the current request origin. `pm.cookies.jar()` adds URL-scoped Cookie objects and attributes, but cookie creation attributes such as expiry, SameSite and explicit path/domain cannot yet be supplied by the script API.
 - QuickJS runs in a bounded worker thread. QuickJS exceptions, cancellation, timers and resource limits are contained. A dedicated process boundary for a native QuickJS FFI crash remains a release-hardening item.
 - Digest imports the username and password and uses the server’s challenge to select the algorithm and nonce. The import report identifies extra Postman Digest settings. Unsupported authentication types and HTTP methods also appear in the report.
 - NTLM imports the username, password and domain, survives native storage and exports back as Postman `ntlm` auth. Default exports omit the literal password.

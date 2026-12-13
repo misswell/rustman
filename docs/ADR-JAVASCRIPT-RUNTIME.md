@@ -43,6 +43,8 @@ Promise-deadlock and console bounds. `pm.sendRequest` now returns a real
 Promise through the shared service send path, including inherited variables,
 authentication, TLS, proxy, cookies, timeout and cancellation, without recursive
 script execution. Collection and Global writes flow back to the workspace.
+Cookie Jar reads and writes are URL-scoped, support callbacks and Promises,
+and report Cookie values as redactions before script logs leave the runtime.
 
 The worker runs on a dedicated blocking thread with QuickJS memory, stack,
 interrupt and wall-clock limits. QuickJS exceptions and Rust task failures are
