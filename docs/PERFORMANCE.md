@@ -70,7 +70,9 @@ large increase while changing editor or response code.
   retains at most 4,096 events and 8 MiB of raw event text per tab, builds at
   most 200 recent widgets and displays raw text in a 256 KiB page. MCP uses a
   separate bounded session with a caller-selected retained event count. The
-  network stream continues after either cache stops accepting events.
+  registry retains at most 64 streams, removes finished sessions to make room,
+  and rejects a new stream if all slots are still active. The network stream
+  continues after either event cache stops accepting events.
 - MCP sends compare the encrypted Cookie jar before and after the complete
   exchange. An unchanged jar performs no SQLite write. A changed jar writes one
   secure envelope, including changes from redirects and authentication retries.

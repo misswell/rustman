@@ -134,18 +134,25 @@ impl Service {
             error: None,
         };
         self.prune_streams();
-        self.inner
+        let mut sessions = self
+            .inner
             .streams
             .sessions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                id.clone(),
-                StreamSession {
-                    state: state.clone(),
-                    max_events,
-                },
-            );
+            .unwrap_or_else(PoisonError::into_inner);
+        if sessions.len() >= MAX_RETAINED_SESSIONS {
+            return Err(ServiceError::Invalid(format!(
+                "the limit of {MAX_RETAINED_SESSIONS} retained SSE streams has been reached"
+            )));
+        }
+        sessions.insert(
+            id.clone(),
+            StreamSession {
+                state: state.clone(),
+                max_events,
+            },
+        );
+        drop(sessions);
         self.inner
             .streams
             .cancels
@@ -434,12 +441,95 @@ impl Service {
                 .filter(|(_, session)| session.state.status != "running")
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
-            for id in finished
-                .into_iter()
-                .take(sessions.len().saturating_sub(MAX_RETAINED_SESSIONS))
-            {
+            let remove_count = sessions.len() - MAX_RETAINED_SESSIONS + 1;
+            for id in finished.into_iter().take(remove_count) {
                 sessions.remove(&id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::PoisonError;
+
+    fn session(id: &str, status: &str, finished_at_ms: Option<u64>) -> StreamSession {
+        StreamSession {
+            state: StreamState {
+                id: id.to_owned(),
+                status: status.to_owned(),
+                http_status: None,
+                content_type: None,
+                started_at_ms: 1,
+                finished_at_ms,
+                events: Vec::new(),
+                next_sequence: 1,
+                truncated: false,
+                last_event_id: None,
+                error: None,
+            },
+            max_events: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn active_streams_are_capped_and_finished_streams_make_room() {
+        let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
+        {
+            let mut sessions = service
+                .inner
+                .streams
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            sessions.clear();
+            for index in 0..MAX_RETAINED_SESSIONS {
+                sessions.insert(
+                    format!("active-{index}"),
+                    session(&format!("active-{index}"), "running", None),
+                );
+            }
+        }
+        let error = service
+            .start_stream(
+                RawRequest {
+                    method: rustman_core::domain::request::HttpMethod::Get,
+                    url: "http://127.0.0.1:9/events".to_owned(),
+                    ..RawRequest::default()
+                },
+                SendRequestOptions::default(),
+                StreamStartOptions::default(),
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&MAX_RETAINED_SESSIONS.to_string())
+        );
+
+        {
+            let mut sessions = service
+                .inner
+                .streams
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            sessions.clear();
+            for index in 0..MAX_RETAINED_SESSIONS {
+                sessions.insert(
+                    format!("finished-{index}"),
+                    session(&format!("finished-{index}"), "completed", Some(now_ms())),
+                );
+            }
+        }
+        service.prune_streams();
+        let sessions = service
+            .inner
+            .streams
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(sessions.len(), MAX_RETAINED_SESSIONS - 1);
     }
 }

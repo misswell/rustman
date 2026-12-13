@@ -16,13 +16,13 @@
 | WebSocket | Partial | `rustman-http/src/websocket.rs`、GUI 的 `src/app/subscription.rs`；`rustman-http/tests/websocket.rs`。 | 完整认证、重连、帧交互、过滤、导出。 |
 | History | Implemented | `rustman-store` 的 `HistoryStore`，`tests/storage.rs`；`rustman-service/tests/service.rs::history_keeps_response_snapshots_for_diffing`。 | 大响应按大小策略只保留预览或略去正文。 |
 | CLI | Implemented | `rustman-cli` 使用共享 Runner Engine，自身不再维护发送循环。保留旧参数，并支持 Iterations、CSV/JSON Data、Delay、Concurrency、Stop-on-error、JSON/HTML/JUnit 报告和 Output。测试覆盖 iteration、日志、断言和三类报告内容。 | Pause/Resume 保持 GUI 交互能力，CLI 支持取消和失败停止。 |
-| MCP Server | Implemented | 通过 service RPC 提供请求、Cookie、Runner 与报告工具。新增 `start_sse_stream`、`poll_sse_stream`、`cancel_sse_stream`，立即返回 stream_id，轮询 parsed/raw 事件、连接状态、截断与 Last-Event-ID。自动重连默认关闭，仅无请求体 GET 可显式启用一次安全重放，POST 被拒绝。 | MCP 使用有界轮询，不依赖客户端支持 server-initiated progress notification。 |
+| MCP Server | Implemented | 通过 service RPC 提供请求、Cookie、Runner 与报告工具。新增 `start_sse_stream`、`poll_sse_stream`、`cancel_sse_stream`，立即返回 stream_id，轮询 parsed/raw 事件、连接状态、截断与 Last-Event-ID。事件缓存与保留会话注册表有界，最多保留 64 个会话；活跃槽位占满时显式拒绝新流。自动重连默认关闭，仅无请求体 GET 可显式启用一次安全重放，POST 被拒绝。 | MCP 使用有界轮询，不依赖客户端支持 server-initiated progress notification。 |
 | Git | Partial | `rustman-git/src/vcs/`，GUI Source Control；`rustman-git/tests/vcs.rs` 验证 diff、工作树、秘密保留和文件完整性。 | 结构化冲突检测与合并解决界面。 |
 | GUI | Partial | Collection Runner 可选择 Collection、嵌套 Folder、Environment、CSV/JSON 数据文件、Iterations、Delay、Concurrency 和 Stop-on-error，支持开始、暂停、恢复和取消，并显示共享 Runner 的实时进度、逐请求测试、日志、错误与摘要。Cookie 编辑异步加密落库，GraphQL Explorer 与 Postman 私有元数据有操作入口。 | 运行历史持久化、拖拽式 If/Else/Loop 测试控制器和断言筛选。 |
 | gRPC / MQTT / Socket.IO / MCP Client | Missing | 现有 HTTP transport 和 WebSocket 订阅，MCP 仅提供服务端入口。 | 各自协议实现与本地服务验收。 |
 
 ## 验证记录
 
-基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。本轮最终门禁为 36 个测试套件，默认特性 1231 通过，无默认特性 1224 通过，两者均 0 失败、15 忽略。Workspace 严格 Clippy `-D warnings` 与全部包 fmt check 通过。macOS Keychain 往返测试另行执行通过。JavaScript 运行时决策和剩余隔离工作见 [ADR](ADR-JAVASCRIPT-RUNTIME.md)。
+基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。本轮最终门禁为 36 个测试套件，默认特性 1232 通过，无默认特性 1225 通过，两者均 0 失败、15 忽略。Workspace 严格 Clippy `-D warnings` 与全部包 fmt check 通过。macOS Keychain 往返测试另行执行通过。JavaScript 运行时决策和剩余隔离工作见 [ADR](ADR-JAVASCRIPT-RUNTIME.md)。
 
 旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。
