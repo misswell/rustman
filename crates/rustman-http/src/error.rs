@@ -31,6 +31,8 @@ pub(crate) enum SendError {
     UploadCancelled,
     #[error("Event stream ended by user")]
     StreamCancelled,
+    #[error("Could not allocate memory for the event stream")]
+    SseMemory,
     #[error("Request timed out while preparing uploads")]
     UploadTimeout,
     #[error("Base64 decode: {0}")]

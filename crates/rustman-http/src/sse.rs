@@ -111,6 +111,8 @@ impl SseOptions {
 pub(crate) struct SseReader {
     options: SseOptions,
     pending: Vec<u8>,
+    pending_cr: bool,
+    line_overflowed: bool,
     raw: String,
     data: String,
     data_lines: usize,
@@ -136,6 +138,8 @@ impl SseReader {
         Self {
             options,
             pending: Vec::new(),
+            pending_cr: false,
+            line_overflowed: false,
             raw: String::new(),
             data: String::new(),
             data_lines: 0,
@@ -154,33 +158,44 @@ impl SseReader {
     }
 
     pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<(), SendError> {
-        self.pending.extend_from_slice(bytes);
-        while let Some((line_end, next_start)) = self.next_line() {
-            let line = self.pending[..line_end].to_vec();
-            self.pending.drain(..next_start);
-            let line = String::from_utf8_lossy(&line);
-            self.line(&line)?;
-        }
-        if self.pending.len() > self.options.max_line_bytes {
-            let dropped = self.pending.len() - self.options.max_line_bytes;
-            self.pending.drain(..dropped);
-            self.truncated = true;
+        for &byte in bytes {
+            if self.pending_cr {
+                self.pending_cr = false;
+                self.complete_line()?;
+                if byte == b'\n' {
+                    continue;
+                }
+            }
+            match byte {
+                b'\r' => self.pending_cr = true,
+                b'\n' => self.complete_line()?,
+                _ if self.pending.len() < self.options.max_line_bytes => {
+                    if self.pending.len() == self.pending.capacity() {
+                        let target = self
+                            .pending
+                            .capacity()
+                            .saturating_mul(2)
+                            .max(8)
+                            .min(self.options.max_line_bytes);
+                        self.pending
+                            .try_reserve_exact(target - self.pending.len())
+                            .map_err(|_| SendError::SseMemory)?;
+                    }
+                    self.pending.push(byte);
+                }
+                _ => self.line_overflowed = true,
+            }
         }
         Ok(())
     }
 
     pub(crate) fn finish(&mut self) -> Result<(), SendError> {
-        if !self.pending.is_empty() {
-            let ends_with_cr = self.pending.last() == Some(&b'\r');
-            if ends_with_cr {
-                self.pending.pop();
-            }
-            let line = self.pending.split_off(0);
-            let line = String::from_utf8_lossy(&line);
-            self.line(&line)?;
-            if ends_with_cr {
-                self.line("")?;
-            }
+        if self.pending_cr {
+            self.pending_cr = false;
+            self.complete_line()?;
+            self.line("")?;
+        } else if !self.pending.is_empty() || self.line_overflowed {
+            self.complete_line()?;
         }
         if self.has_fields {
             self.dispatch();
@@ -192,20 +207,33 @@ impl SseReader {
         Ok(())
     }
 
-    /// Find a LF, or a CR that is not the last buffered byte. Waiting on a
-    /// trailing CR lets `push` combine CRLF split across network chunks.
-    fn next_line(&self) -> Option<(usize, usize)> {
-        for (index, byte) in self.pending.iter().copied().enumerate() {
-            match byte {
-                b'\n' => return Some((index, index + 1)),
-                b'\r' if index + 1 < self.pending.len() => {
-                    let next = index + 1 + usize::from(self.pending[index + 1] == b'\n');
-                    return Some((index, next));
+    fn complete_line(&mut self) -> Result<(), SendError> {
+        let mut bytes = std::mem::take(&mut self.pending);
+        if self.line_overflowed {
+            // A truncated UTF-8 character must not become a replacement character.
+            let mut offset = 0;
+            while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
+                offset += error.valid_up_to();
+                if let Some(len) = error.error_len() {
+                    offset += len;
+                } else {
+                    bytes.truncate(offset);
+                    break;
                 }
-                _ => {}
             }
+            self.truncated = true;
         }
-        None
+        let result = if self.line_overflowed && bytes.is_empty() {
+            // A zero-byte limit must not turn a nonempty line into a delimiter.
+            self.has_fields = true;
+            Ok(())
+        } else {
+            self.line(&String::from_utf8_lossy(&bytes))
+        };
+        bytes.clear();
+        self.pending = bytes;
+        self.line_overflowed = false;
+        result
     }
 
     fn line(&mut self, line: &str) -> Result<(), SendError> {
@@ -393,6 +421,113 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+
+    fn bounded_reader(limit: usize) -> (SseReader, Arc<Mutex<Vec<SseUpdate>>>) {
+        let updates = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&updates);
+        let mut options = SseOptions::new(move |update| sink.lock().unwrap().push(update));
+        options.max_line_bytes = limit;
+        (
+            SseReader::new(options, 200, "text/event-stream".into()),
+            updates,
+        )
+    }
+
+    fn assert_pending_bounded(reader: &SseReader, limit: usize) {
+        assert!(reader.pending.len() <= limit);
+        assert!(reader.pending.capacity() <= limit);
+    }
+
+    #[test]
+    fn zero_line_limit_does_not_turn_data_into_a_blank_line() {
+        let (mut reader, updates) = bounded_reader(0);
+        reader.push(b"data: ignored\n\n").unwrap();
+        assert_pending_bounded(&reader, 0);
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        assert!(matches!(&updates[1], SseUpdate::Event(event) if event.truncated));
+        assert!(matches!(
+            updates.last(),
+            Some(SseUpdate::Ended { events: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn huge_single_chunk_and_unterminated_line_stay_bounded() {
+        let (mut reader, updates) = bounded_reader(31);
+        let mut chunk = b"data: ".to_vec();
+        chunk.extend(std::iter::repeat_n(b'x', 2 * 1024 * 1024));
+        reader.push(&chunk).unwrap();
+        assert_pending_bounded(&reader, 31);
+        assert_eq!(reader.pending.len(), 31);
+        reader.push(b"\n\ndata: next\n\n").unwrap();
+        assert_pending_bounded(&reader, 31);
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(first) = &updates[1] else {
+            panic!("expected event")
+        };
+        assert_eq!(first.data, "x".repeat(25));
+        assert!(first.truncated);
+        let SseUpdate::Event(second) = &updates[2] else {
+            panic!("expected event")
+        };
+        assert_eq!(second.data, "next");
+        assert!(!second.truncated);
+    }
+
+    #[test]
+    fn split_crlf_and_multiline_fields_preserve_semantics() {
+        let (mut reader, updates) = bounded_reader(32);
+        for chunk in [
+            b"id: 7\r".as_slice(),
+            b"\n: note\r",
+            b"\nevent: message\r",
+            b"\ndata: one\r",
+            b"\ndata: two\r",
+            b"\n\r",
+            b"\n",
+        ] {
+            reader.push(chunk).unwrap();
+            assert_pending_bounded(&reader, 32);
+        }
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(event) = &updates[1] else {
+            panic!("expected event")
+        };
+        assert_eq!(event.id.as_deref(), Some("7"));
+        assert_eq!(event.event.as_deref(), Some("message"));
+        assert_eq!(event.comments, ["note"]);
+        assert_eq!(event.data, "one\ntwo");
+        assert_eq!(
+            event.raw,
+            "id: 7\n: note\nevent: message\ndata: one\ndata: two\n\n"
+        );
+    }
+
+    #[test]
+    fn oversized_event_and_split_utf8_are_truncated_safely() {
+        let (mut reader, updates) = bounded_reader(10);
+        reader.push(b"event: ").unwrap();
+        reader.push("ééé".as_bytes()).unwrap();
+        assert_pending_bounded(&reader, 10);
+        reader.push(b"\ndata: ").unwrap();
+        let value = "ééé".as_bytes();
+        reader.push(&value[..1]).unwrap();
+        reader.push(&value[1..]).unwrap();
+        assert_pending_bounded(&reader, 10);
+        reader.push(b"\n\n").unwrap();
+        reader.finish().unwrap();
+        let updates = updates.lock().unwrap();
+        let SseUpdate::Event(event) = &updates[1] else {
+            panic!("expected event")
+        };
+        assert_eq!(event.event.as_deref(), Some("é"));
+        assert_eq!(event.data, "éé");
+        assert!(event.truncated);
+        assert!(!event.raw.contains('\u{fffd}'));
+    }
 
     #[test]
     fn events_are_emitted_across_split_chunks() {
