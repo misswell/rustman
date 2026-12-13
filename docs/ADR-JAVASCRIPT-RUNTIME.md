@@ -1,9 +1,11 @@
 # ADR: JavaScript runtime for Postman compatibility
 
-**Status:** technical validation complete, implementation not started.
+**Status:** implemented for the Postman compatibility MVP. Process-level FFI
+crash isolation remains a release-hardening item.
 
-The native script engine remains the default. Imported Postman JavaScript is
-still inert until the sandbox, host API and release cost are accepted.
+The native script engine remains the default for locally authored scripts.
+Imported Postman JavaScript now runs through an explicit, bounded compatibility
+host.
 
 A disposable release-mode test on 2026-12-13 compared `boa_engine 0.22.0` with
 `rquickjs 0.15.0` on macOS arm64 with Rust 1.95. Both test binaries created a
@@ -36,9 +38,15 @@ inherit its cancellation and credential-redaction rules. Timers and reconnect
 callbacks must be driven explicitly rather than exposed as unrestricted browser
 globals.
 
-Acceptance before shipping requires an upstream audit of the pinned
-`rquickjs-sys` source, hostile-script tests, real async `pm.sendRequest` and
-variable tests, deterministic timeout and memory-exhaustion tests, release-size
-comparison, and an explicit fallback when the native sandbox cannot guarantee
-failure containment. A context panic cannot be tolerated because release builds
-abort the process.
+Implemented evidence includes hostile loop, memory, recursion, source-size,
+Promise-deadlock and console bounds. `pm.sendRequest` now returns a real
+Promise through the shared service send path, including inherited variables,
+authentication, TLS, proxy, cookies, timeout and cancellation, without recursive
+script execution. Collection and Global writes flow back to the workspace.
+
+The worker runs on a dedicated blocking thread with QuickJS memory, stack,
+interrupt and wall-clock limits. QuickJS exceptions and Rust task failures are
+reported to the application. A native FFI abort or segmentation fault would
+still affect the process, so the remaining hardening work is a separate worker
+process with an authenticated framed protocol. That requirement must stay
+visible in the feature matrix until implemented and measured in release builds.

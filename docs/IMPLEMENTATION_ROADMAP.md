@@ -6,15 +6,15 @@
 | --- | --- | --- |
 | 0 | P0 基线审计 | 锁定远端提交、架构和测试证据，保留运行记录。 |
 | 1 | M1 Postman 导入与导出 | 先保存请求级迁移数据，验证原生存储和脱敏，再扩展集合及文件夹、认证继承、环境和详细报告。 |
-| 2 | M2 变量引擎 | 已完成单一 `VariableContext`、GUI/CLI/MCP 接线、作用域优先级、递归/循环/未定义诊断、直接动态变量、发送前阻断和敏感值传递脱敏；本地 HTTP 测试验证共享发送管线。脚本写入新作用域留给 M7，Runner 的 Iteration 编辑留给 M8。 |
+| 2 | M2 变量引擎 | 已完成单一 `VariableContext`、GUI/CLI/MCP 接线、作用域优先级、递归/循环/未定义诊断、直接动态变量、发送前阻断和敏感值传递脱敏。Postman Collection 与 Global 写入可跨请求持久化，Runner 支持 Iteration 数据文件。 |
 | 3 | M3 Auth | 已完成。第一批包含 Digest、OAuth 2.0 和 mTLS；第二批包含 OAuth 1.0、AWS SigV4 和 NTLM。GUI、CLI、MCP、原生存储、Git、Postman 与本地协议测试共同验收。 |
-| 4 | M4 请求及响应 | Partial。自定义 HTTP Method、Raw Binary、多文件流式选择和上传、64 KiB 分块进度/取消、请求级超时与重定向开关已实现。共享持久 Cookie jar 贯通 GUI、CLI、MCP 与 TLS 客户端重建；MCP 请求、Runner 和 raw 请求在整套网络交换后做 dirty tracking，只在 Cookie 变化时持久化，并提供 GUI 管理及确认式 MCP 写入接口。响应支持 JSON/XML 格式化、JSON Tree/Diff、原文/格式化切换和完整正文流式保存。GraphQL Explorer 仍待完成。 |
-| 5 | M5 HTTP/2 和 SSE | Partial。真实 TLS ALPN 和本地 HTTP/2 请求/响应已通过；SSE 支持增量解析、事件字段、多行 Data、注释、原文、时间、计数、独立有界缓存和取消，并在 Body Preview 达到上限后继续读取网络，OpenAI/Anthropic 事件及 11 MiB 末尾标记事件已验证。自动重连与 MCP 实时流仍待完成。 |
-| 6 | M7 JavaScript | 依赖 M1 脚本、M2 作用域、M5 传输。QuickJS 与 Boa 的独立体积、内存、Promise、限制能力和构建条件已完成 ADR，QuickJS 作为候选；完整 `pm.*`、`pm.sendRequest` 和沙箱尚未实现。 |
-| 7 | M8 GUI Runner | 复用 service 执行模型。验证数据迭代、分支、暂停恢复、报告、结束状态。 |
-| 8 | M9 CLI Testing | 复用 Runner。验证退出码、数据文件与 JUnit。 |
+| 4 | M4 请求及响应 | Partial。自定义 HTTP Method、Raw Binary、多文件流式选择和上传、64 KiB 分块进度/取消、请求级超时与重定向开关已实现。Cookie Jar 已迁移为 AES-256-GCM secure blob，密钥在 OS 凭据库；Session 不再写明文。响应支持 JSON/XML 格式化、JSON Tree/Diff、原文/格式化切换和完整正文流式保存。GraphQL Explorer 已具备 Schema 加载、类型/字段浏览、补全、文档和错误定位。 |
+| 5 | M5 HTTP/2 和 SSE | Partial。真实 TLS ALPN 和本地 HTTP/2 已通过。SSE 支持增量解析、原始事件、有界缓存、取消和 MCP 轮询。自动重连默认关闭，仅无请求体 GET 可安全启用 Last-Event-ID 并抑制重复 ID。 |
+| 6 | M7 JavaScript | Partial。QuickJS 已有变量、事件顺序、真实 `pm.sendRequest`、`pm.cookies`、同步/异步测试、Promise/async-await、资源和 hostile 夹具。Collection/Global 写入可持久化。完整 Chai 与独立进程级 FFI 隔离仍未完成。 |
+| 7 | M8 GUI Runner | Partial。GUI 已使用共享 Runner Engine，可选择 Collection、嵌套 Folder、Environment、CSV/JSON 数据、Iterations、Delay、Concurrency 和 Stop-on-error，支持开始、暂停、恢复、取消与实时结果。持久运行历史和拖拽式测试控制器仍未完成。 |
+| 8 | M9 CLI Testing | Implemented。CLI 复用 Runner，支持 CSV/JSON、Iterations、Delay、Concurrency、Stop-on-error 与 JSON/HTML/JUnit 报告，集成测试覆盖字段内容。 |
 | 9 | M10 WebSocket | 复用帧传输和 GUI 订阅，补足监测及重连。 |
-| 10 | M6 GraphQL Explorer | 复用 Query、Variables 编辑及 transport，补 Schema Introspection 与导航。 |
+| 10 | M6 GraphQL Explorer | 已完成 Schema Introspection、浏览、补全、诊断、错误定位和身份失效。Query Builder 属于增强项。 |
 | 11 | M12 gRPC | 评估依赖，验收四种 RPC 模式和 TLS。 |
 | 12 | M14 OpenAPI | 复用已有导入，增加 schema、校验、引用、示例和请求关联。 |
 | 13 | M17 Git 协作 | 在单写者存储、Git 工作树及脱敏基础上处理结构化差异和冲突。 |

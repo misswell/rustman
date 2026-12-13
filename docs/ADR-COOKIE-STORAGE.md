@@ -1,0 +1,62 @@
+# ADR: Encrypted Cookie Jar storage
+
+**Status:** accepted and implemented for the shared HTTP Cookie Jar.
+
+## Context
+
+Rustman previously serialized its Cookie Jar to the session JSON field
+`http_cookies_json`. Cookie values could therefore appear in clear text in
+SQLite pages, WAL files, backups and logs that copied the session. The GUI,
+CLI and MCP all need to read and update the same jar, and a failed key-store
+lookup must not silently turn a saved jar into an empty one.
+
+## Decision
+
+Cookie Jar contents use a versioned AES-256-GCM envelope. Rustman generates a
+random 32-byte key once and stores it only in the operating system credential
+store. Every encryption generates a fresh random 96-bit nonce. The envelope
+records its version, algorithm, random key identifier, nonce and authenticated
+ciphertext, with the Rustman Cookie Jar namespace and key identifier bound as
+associated data.
+
+The encrypted envelope lives in a separate SQLite `secure_blobs` row. Session
+autosaves stop writing Cookie plaintext. Normal saves update the secure row
+without rewriting unrelated session data. Schema migration 7 creates the row,
+so older builds open the workspace read-only rather than overwriting it.
+
+The operating-system stores are macOS Keychain, Windows Credential Manager and
+the existing keyring backends available on Linux. Native keyring tests are
+ignored by default. Automated tests use an injected in-memory secret-store.
+
+Legacy `http_cookies_json` values remain readable. When a writable workspace,
+the OS key store and encryption are all available, Rustman encrypts the legacy
+jar, writes the secure row and removes the legacy session field in one SQLite
+transaction. A failed migration leaves the old value untouched. After migration
+the app requests a WAL checkpoint and bounded `VACUUM` so the old plaintext does
+not remain in ordinary SQLite free pages or the active WAL. External backups
+and storage-layer copies remain outside that guarantee.
+
+Encrypted data fails closed when its key is missing, the credential store is
+unavailable, authentication fails or the envelope is unsupported. A new
+workspace may use an explicit memory-only jar when secure storage is
+unavailable, but this mode never writes Cookie plaintext. An explicit reset
+operation may delete the key and encrypted row. Ordinary “clear cookies”
+writes an encrypted empty jar and retains the key.
+
+## Consequences
+
+The database, its backups and an offline copy no longer expose Cookie values
+directly. A process running as the unlocked desktop user can still request the
+key from the OS store, so this protects data at rest rather than isolating
+against a fully compromised account.
+
+Keyring access and cryptography run outside the Iced update loop. GUI, CLI and
+MCP consume the same service-level loader and persistence path. CLI headless
+environments without a usable key store must say that Cookies are memory-only
+or refuse to open an existing encrypted jar.
+
+Automated tests cover envelope tampering, unsupported versions, missing keys,
+legacy migration, failed migration rollback and plaintext absence from the
+session and database bytes. Read-only and restart behavior are exercised
+through the CLI and service paths. Native credential-store round trips remain
+ignored tests because they require an unlocked desktop session.

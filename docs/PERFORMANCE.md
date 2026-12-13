@@ -35,6 +35,23 @@ RM_BENCH_DATA="$benchdir" cargo +1.95 test -p rustman --bin rustman \
 | macOS universal DMG, Beta 16 | 43,471,860 bytes |
 | Beta 16 DMG SHA-256 | `555775e83cb0abab7c59205192f65cc2e04767c005b2c6916b84915955b9792a` |
 
+The Phase 2 release build captured on 2026-12-14 used the final QuickJS,
+Cookie Vault and Runner implementation. It was a stripped, LTO macOS arm64
+build, so these figures establish the cost of the optional runtime in the
+desktop process without claiming a universal-binary size:
+
+| Final release artefact or process | Measurement |
+| --- | ---: |
+| Desktop `rustman` binary | 28,358,624 bytes |
+| `rustman-cli` binary | 9,066,896 bytes |
+| `rustman-mcp` binary | 14,178,608 bytes |
+| Empty-profile desktop process, peak RSS over six seconds after launch | 108,199,936 bytes |
+| `rustman-cli --help`, cold-start peak RSS | 6,356,992 bytes |
+
+The desktop figure includes wgpu/window/font initialisation. QuickJS is absent
+from an idle workspace because the service creates no interpreter until an
+imported Postman event is dispatched.
+
 The 5 MiB request-body editor remains expensive: opening or switching to it
 measured about 840–887 ms of CPU draw, and formatting it measured 2,849 ms on
 the following frame. Treat this as a known baseline defect and do not allow a
@@ -51,14 +68,17 @@ large increase while changing editor or response code.
   The parser bounds each pending line, event field accumulator, comment
   accumulator, event count and delivered bytes before storing them. The app
   retains at most 4,096 events and 8 MiB of raw event text per tab, builds at
-  most 200 recent widgets and displays raw text in a 256 KiB page. Reaching
-  either cache stops further event storage while the network stream continues
-  to be consumed.
-- MCP sends serialize the persistent Cookie jar before and after the complete
-  exchange. An unchanged jar performs no SQLite write. A changed jar performs
-  one session write, including changes from redirects and authentication
-  retries. Read-only workspaces keep the in-memory jar and return a non-fatal
-  warning with the send result.
+  most 200 recent widgets and displays raw text in a 256 KiB page. MCP uses a
+  separate bounded session with a caller-selected retained event count. The
+  network stream continues after either cache stops accepting events.
+- MCP sends compare the encrypted Cookie jar before and after the complete
+  exchange. An unchanged jar performs no SQLite write. A changed jar writes one
+  secure envelope, including changes from redirects and authentication retries.
+  Read-only workspaces keep the in-memory jar and return a non-fatal warning.
+- QuickJS is created only when an imported Postman event runs. Each call has a
+  32 MiB heap, 512 KiB stack, 256 KiB source, two-second deadline and at most
+  256 console rows of 64 KiB each. Collection and Global writes involve one
+  store write and are not kept in an idle workspace.
 - History stores at most 10 MiB of a response body and omits larger request
   bodies or form files.
 

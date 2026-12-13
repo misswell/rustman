@@ -12,7 +12,7 @@ rustman-cli run api.postman_collection.json --env-file staging.postman_environme
 
 ## Preserved data
 
-- Collection, folder and request events stay at their original scope. Scripts remain inert. An imported JavaScript event does not become a Rustman pre-request or test script.
+- Collection, folder and request events stay at their original Postman metadata. During a send they run through the sandboxed QuickJS host in Postman order: Collection pre-request, root-to-leaf Folder pre-request, Request pre-request, then Request test, leaf-to-root Folder test and Collection test.
 - Request descriptions, saved response examples, external metadata and original values for URL path variables, disabled rows and file references survive local save and reopen. Postman export reuses an original request field while its editable value still matches the import. Editing a field in Rustman causes the export to use the edited field.
 - Collection and folder auth are applied from the current collection tree when a request is sent. A private export retains the inheritance structure where it still matches the saved request. Unsupported auth and methods retain the original Postman data for export and produce a warning about the send behavior.
 - Postman collection variables stay in the collection's preserved document and resolve from Collection scope. A collection import does not create or activate a same-named Environment. Standalone environment files remain a separate import and resolve from Environment scope.
@@ -23,13 +23,27 @@ Use **Include secrets** only for a private handoff or backup that needs the orig
 
 The SQLite migration adds optional metadata for collections, folders and environment secrets. Existing data opens with its original contents. Builds that recognize an older schema version open a migrated workspace read-only.
 
+## JavaScript execution
+
+The runtime is created on demand for each event, with a 32 MiB heap, 512 KiB stack, 2-second deadline and 256 KiB source cap. It has no file, process, module, `fetch`, `require` or ambient network API. A script exception becomes a visible script error and does not abort the application. Promise and `async`/`await` work when the work settles through JavaScript microtasks.
+
+Supported APIs include `pm.environment`, `pm.collectionVariables`, `pm.globals`, `pm.variables`, `pm.iterationData`, `pm.request`, `pm.response`, `pm.info`, `pm.cookies`, `pm.sendRequest`, `pm.test`, common `pm.expect` assertions and a bounded `console`. `pm.response` exposes status, code, headers, text and JSON. Both synchronous and Promise-returning `pm.test` callbacks are awaited.
+
+`pm.sendRequest` returns a real Promise and resolves with a Postman response view. Nested sends use Rustman's existing variable resolver, inherited request authentication, collection authentication, TLS, proxy, timeout, cancellation and Cookie Jar. They do not run user pre-request or test scripts recursively and do not create history rows. If the host service is absent, the Promise rejects explicitly.
+
+Collection and Global writes are applied to the live workspace so later requests and iterations see them. Collection writes are stored in the collection's preserved Postman variable metadata and carry secret classification. Environment writes use the existing environment persistence path.
+
 ## Current execution limits
 
-- JavaScript events, response examples and request descriptions are preserved locally and can be viewed and edited through the request's private Postman metadata. Scripts remain inert until the native JavaScript host is implemented.
+- Chai support is intentionally limited to common equality, existence, inclusion, property and response-status assertions. Unknown assertion syntax must be treated as a compatibility gap rather than assumed support.
+- `pm.cookies` supports value operations for the current request origin. Cookie attributes and the richer `pm.cookies.jar()` API are still incomplete.
+- QuickJS runs in a bounded worker thread. QuickJS exceptions, cancellation, timers and resource limits are contained. A dedicated process boundary for a native QuickJS FFI crash remains a release-hardening item.
 - Digest imports the username and password and uses the server’s challenge to select the algorithm and nonce. The import report identifies extra Postman Digest settings. Unsupported authentication types and HTTP methods also appear in the report.
 - NTLM imports the username, password and domain, survives native storage and exports back as Postman `ntlm` auth. Default exports omit the literal password.
 - Raw `xml` and `html` body languages survive import and export instead of being collapsed into plain text. They keep their editor syntax and implied request Content-Type.
 - Imported file fields contain paths only. Select the local file in the body editor before sending. A field with multiple source paths preserves the array for export and exposes its first path to the current editor.
-- Collection variables are read from the preserved original document at Collection scope. Environment values override matching names, missing Environment names fall back to Collection, and disabled or `type: secret` rows retain their Postman semantics. Scripts that mutate collection or global scopes still need the JavaScript host planned for M7.
+- Collection variables are read from the preserved original document at Collection scope. Environment values override matching names, missing Environment names fall back to Collection, and disabled or `type: secret` rows retain their Postman semantics.
+
+Rustman does not claim full Postman compatibility. The limitations above remain open and are tracked in [FEATURE_MATRIX.md](FEATURE_MATRIX.md).
 
 Regression coverage includes the nested [migration fixture](../tests/fixtures/postman/migration.postman_collection.json), the independent environment fixture, local CLI wire tests, SQLite reopen, and replica-safe Git and MCP redaction checks. The [Postman collection reference](https://learning.postman.com/api-docs/api-reference/collections/create-collection) describes the source format.

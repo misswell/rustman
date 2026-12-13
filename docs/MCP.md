@@ -209,7 +209,7 @@ connection counts.
 
 ### 7.1 Tools
 
-There are 58 tools, all discoverable through `tools/list`:
+There are 61 tools, all discoverable through `tools/list`:
 
 - requests: `list_requests`, `get_request`, `create_request`, `update_request`,
   `delete_request`, `duplicate_request`, `search_requests`, `send_request`,
@@ -224,6 +224,7 @@ There are 58 tools, all discoverable through `tools/list`:
 - cookies: `list_cookies`, `set_cookie`, `delete_cookie`, `clear_cookies`;
 - runs: `run_collection`, `run_group`, `run_requests`, `run_test`,
   `get_test_results`, `get_run_report`, `cancel_run`;
+- SSE: `start_sse_stream`, `poll_sse_stream`, `cancel_sse_stream`;
 - history: `list_history`, `get_history_detail`, `compare_responses`,
   `clear_history`;
 - import/export: `import_curl`, `export_curl`, `import_postman_collection` (collections and standalone environments, with a compatibility report),
@@ -235,6 +236,15 @@ There are 58 tools, all discoverable through `tools/list`:
 Tool inputs use `schemars` generated schemas and serde validation at the service
 boundary. Results use `structuredContent`; failures use a stable `{code,
 message}` object.
+
+`start_sse_stream` accepts the raw request shape and returns a `stream_id`
+immediately. `poll_sse_stream` returns parsed and raw events after a cursor,
+plus HTTP status, content type, truncation, Last-Event-ID and terminal state.
+`cancel_sse_stream` releases the network connection. Event buffers are bounded.
+Automatic reconnect is disabled by default. A bodyless GET may explicitly
+enable one safe Last-Event-ID retry, while POST is rejected. Duplicate event IDs
+are suppressed. Stream events are always redacted and cannot request
+`include_secrets`.
 
 ### 7.2 Resources
 
