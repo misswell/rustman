@@ -8,6 +8,6 @@ intended only for bounded-runtime tests.
 - `promise-async.js` covers Promise, `then` and `async`/`await`.
 - `async-test.js` covers Promise-returning `pm.test` callbacks.
 - `send-request.js` uses the host's `NESTED_URL` placeholder.
-- `cookies.js` covers origin-scoped Cookie reads and writes.
+- `cookies.js` covers origin-scoped Cookie reads, writes and the Cookie Jar.
 - `hostile-loop.js`, `hostile-memory.js` and `hostile-recursion.js` must
   terminate through the runtime deadline, heap or stack limits.

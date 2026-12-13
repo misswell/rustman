@@ -86,6 +86,22 @@ pub struct CookieView {
     pub http_only: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CookieJarAction {
+    Set,
+    Unset,
+    Clear,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CookieJarMutation {
+    pub action: CookieJarAction,
+    pub url: String,
+    pub name: Option<String>,
+    pub value: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScriptInput {
     pub scopes: VariableScopes,
@@ -120,6 +136,7 @@ pub struct ScriptOutput {
     pub variables_unset: Vec<String>,
     pub cookies_set: BTreeMap<String, String>,
     pub cookies_unset: Vec<String>,
+    pub cookie_jar_mutations: Vec<CookieJarMutation>,
     pub request_method: Option<String>,
     pub request_url: Option<String>,
     pub request_headers: Option<Vec<Header>>,
@@ -456,7 +473,7 @@ globalThis.__rustmanState = {{
   collection_set: {{}}, collection_unset: [],
   globals_set: {{}}, globals_unset: [],
   variables_set: {{}}, variables_unset: [],
-  cookies_set: {{}}, cookies_unset: [],
+  cookies_set: {{}}, cookies_unset: [], cookie_jar_mutations: [],
   request_method: null, request_url: null, request_headers: null, request_body: null,
   tests: [], logs: [], error: null
 }};
@@ -514,6 +531,153 @@ function __cookieMatches(cookie) {{
 const __cookieValues = Object.assign({{}}, __input.cookies
   .filter(__cookieMatches)
   .reduce((all, cookie) => {{ all[cookie.name] = cookie.value; return all; }}, {{}}));
+const __cookieJarState = __input.cookies.map(cookie => Object.assign({{}}, cookie));
+function __parseCookieUrl(url) {{
+  const match = String(url || "").match(/^(https?):\/\/([^/?#]+)([^?#]*)/i);
+  if (!match) return null;
+  const authority = match[2].replace(/^.*@/, "");
+  const host = authority.startsWith("[")
+    ? authority.slice(1, authority.indexOf("]"))
+    : authority.split(":")[0];
+  return {{
+    secure: match[1].toLowerCase() === "https",
+    host: host.toLowerCase(),
+    path: match[3] || "/"
+  }};
+}}
+function __cookieDomainMatches(cookie, parsed) {{
+  const domain = String(cookie.domain || "").replace(/^\./, "").toLowerCase();
+  return !!parsed && !!domain && (parsed.host === domain || parsed.host.endsWith("." + domain));
+}}
+function __cookiePathMatches(cookiePath, requestPath) {{
+  const path = String(cookiePath || "/");
+  if (!path.startsWith("/")) return false;
+  if (requestPath === path) return true;
+  if (!requestPath.startsWith(path)) return false;
+  return path.endsWith("/") || requestPath.charAt(path.length) === "/";
+}}
+function __cookieMatchesUrl(cookie, parsed) {{
+  return __cookieDomainMatches(cookie, parsed)
+    && __cookiePathMatches(cookie.path, parsed.path)
+    && (!cookie.secure || parsed.secure);
+}}
+function __cookiePublic(cookie) {{
+  return {{
+    name: cookie.name,
+    value: cookie.value,
+    domain: cookie.domain,
+    path: cookie.path,
+    secure: !!cookie.secure,
+    httpOnly: !!cookie.http_only,
+    hostOnly: !String(cookie.domain || "").startsWith(".")
+  }};
+}}
+function __jarCookies(url) {{
+  const parsed = __parseCookieUrl(url);
+  return __cookieJarState
+    .filter(cookie => __cookieMatchesUrl(cookie, parsed))
+    .sort((left, right) => String(right.path || "/").length - String(left.path || "/").length);
+}}
+function __jarSettle(callback, error, value) {{
+  return Promise.resolve().then(() => {{
+    if (error) {{
+      if (typeof callback === "function") callback(error);
+      throw error;
+    }}
+    if (typeof callback === "function") callback(null, value);
+    return value;
+  }});
+}}
+function __jarError(message) {{
+  const error = new Error(message);
+  error.name = "CookieJarError";
+  return error;
+}}
+const __cookieJar = {{
+  get(url, name, callback) {{
+    const parsed = __parseCookieUrl(url);
+    if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
+    const cookie = __jarCookies(url).find(candidate => candidate.name === String(name));
+    if (!cookie) return __jarSettle(callback, __jarError(`Cookie ${{name}} was not found`), undefined);
+    return __jarSettle(callback, null, __cookiePublic(cookie));
+  }},
+  getAll(url, callback) {{
+    const parsed = __parseCookieUrl(url);
+    if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
+    return __jarSettle(callback, null, __jarCookies(url).map(__cookiePublic));
+  }},
+  set(url, name, value, callback) {{
+    const parsed = __parseCookieUrl(url);
+    if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
+    const cookieName = String(name);
+    const cookieValue = String(value);
+    if (!cookieName) return __jarSettle(callback, __jarError("Cookie name is empty"), undefined);
+    if (/[;=\x00-\x1f\x7f]/.test(cookieName + cookieValue)) {{
+      return __jarSettle(callback, __jarError("Cookie name or value contains an invalid character"), undefined);
+    }}
+    const cookie = {{
+      domain: parsed.host,
+      path: "/",
+      name: cookieName,
+      value: cookieValue,
+      secure: parsed.secure,
+      http_only: false
+    }};
+    __cookieJarState.splice(
+      0,
+      __cookieJarState.length,
+      ...__cookieJarState.filter(existing => !(
+        existing.name === cookie.name
+        && String(existing.domain).replace(/^\./, "").toLowerCase() === cookie.domain
+        && String(existing.path || "/") === cookie.path
+      )),
+      cookie
+    );
+    __rustmanState.cookie_jar_mutations.push({{
+      action: "set",
+      url: String(url),
+      name: cookie.name,
+      value: cookie.value
+    }});
+    return __jarSettle(callback, null, __cookiePublic(cookie));
+  }},
+  unset(url, name, callback) {{
+    const parsed = __parseCookieUrl(url);
+    if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
+    const cookieName = String(name);
+    let removed = false;
+    for (let index = __cookieJarState.length - 1; index >= 0; index--) {{
+      const cookie = __cookieJarState[index];
+      if (cookie.name === cookieName && __cookieMatchesUrl(cookie, parsed)) {{
+        __cookieJarState.splice(index, 1);
+        removed = true;
+      }}
+    }}
+    __rustmanState.cookie_jar_mutations.push({{
+      action: "unset",
+      url: String(url),
+      name: cookieName,
+      value: null
+    }});
+    return __jarSettle(callback, null, removed);
+  }},
+  clear(url, callback) {{
+    const parsed = __parseCookieUrl(url);
+    if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
+    __cookieJarState.splice(
+      0,
+      __cookieJarState.length,
+      ...__cookieJarState.filter(cookie => !__cookieMatchesUrl(cookie, parsed))
+    );
+    __rustmanState.cookie_jar_mutations.push({{
+      action: "clear",
+      url: String(url),
+      name: null,
+      value: null
+    }});
+    return __jarSettle(callback, null, undefined);
+  }}
+}};
 const __allVariables = function() {{
   return Object.assign({{}}, __input.scopes.globals, __input.scopes.collection,
     __input.scopes.environment, __iteration, __input.scopes.variables,
@@ -537,30 +701,241 @@ globalThis.console = {{
   error(...v) {{ __pushLog("error", v); }}
 }};
 function __expect(actual) {{
+  let flags = {{ negate: false, deep: false, own: false, nested: false, ordered: false, any: false, all: false }};
+  let proxy;
+  function reset() {{
+    flags = {{ negate: false, deep: false, own: false, nested: false, ordered: false, any: false, all: false }};
+  }}
+  function verify(condition, message, negativeMessage) {{
+    const failed = flags.negate ? condition : !condition;
+    if (failed) {{
+      const negated = flags.negate;
+      reset();
+      throw new Error((negated ? negativeMessage : null) || message || "assertion failed");
+    }}
+    reset();
+    return proxy;
+  }}
+  function tag(value) {{ return Object.prototype.toString.call(value); }}
+  function isObject(value) {{ return value !== null && (typeof value === "object" || typeof value === "function"); }}
+  function deepEqual(left, right, depth) {{
+    if (depth > 32) return false;
+    if (Object.is(left, right)) return true;
+    if (typeof left !== typeof right || left === null || right === null) return false;
+    if (typeof left !== "object") return false;
+    if (tag(left) !== tag(right)) return false;
+    if (Array.isArray(left)) {{
+      return left.length === right.length
+        && left.every((value, index) => deepEqual(value, right[index], depth + 1));
+    }}
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return leftKeys.length === rightKeys.length
+      && leftKeys.every(key => Object.prototype.hasOwnProperty.call(right, key)
+        && deepEqual(left[key], right[key], depth + 1));
+  }}
+  function containsValue(haystack, needle) {{
+    if (typeof haystack === "string") return haystack.includes(String(needle));
+    if (Array.isArray(haystack)) {{
+      return haystack.some(value => flags.deep ? deepEqual(value, needle, 0) : value === needle);
+    }}
+    if (haystack && typeof haystack === "object") {{
+      if (needle && typeof needle === "object") {{
+        return Object.keys(needle).every(key => Object.prototype.hasOwnProperty.call(haystack, key)
+          && (flags.deep ? deepEqual(haystack[key], needle[key], 0) : haystack[key] === needle[key]));
+      }}
+      return Object.prototype.hasOwnProperty.call(haystack, needle);
+    }}
+    return false;
+  }}
+  function pathValue(root, path) {{
+    if (!flags.nested) return root == null ? undefined : root[path];
+    return String(path).split(/[.[\]]+/).filter(Boolean).reduce(
+      (value, key) => value == null ? undefined : value[key],
+      root
+    );
+  }}
+  function hasPath(root, path) {{
+    if (!flags.nested) {{
+      return root != null && (flags.own
+        ? Object.prototype.hasOwnProperty.call(Object(root), path)
+        : path in Object(root));
+    }}
+    let value = root;
+    for (const key of String(path).split(/[.[\]]+/).filter(Boolean)) {{
+      if (value == null) return false;
+      if (flags.own && !Object.prototype.hasOwnProperty.call(Object(value), key)) return false;
+      value = value[key];
+    }}
+    return true;
+  }}
+  function typeMatches(value, expected) {{
+    switch (String(expected).toLowerCase()) {{
+      case "array": return Array.isArray(value);
+      case "null": return value === null;
+      case "undefined": return value === undefined;
+      case "nan": return typeof value === "number" && Number.isNaN(value);
+      case "object": return value !== null && typeof value === "object" && !Array.isArray(value);
+      case "function": return typeof value === "function";
+      case "string":
+      case "number":
+      case "boolean":
+      case "symbol":
+      case "bigint": return typeof value === String(expected).toLowerCase();
+      default: return false;
+    }}
+  }}
   const api = {{
     equal(expected, message) {{
-      if (actual !== expected) throw new Error(message || `expected ${{actual}} to equal ${{expected}}`);
-      return api;
+      const matches = flags.deep ? deepEqual(actual, expected, 0) : actual === expected;
+      return verify(matches, message || `expected ${{actual}} to equal ${{expected}}`, `expected ${{actual}} not to equal ${{expected}}`);
     }},
     eql(expected, message) {{
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(message || "values are not deeply equal");
-      return api;
+      return verify(deepEqual(actual, expected, 0), message || "values are not deeply equal", "values are unexpectedly deeply equal");
     }},
     include(expected, message) {{
-      if (typeof actual === "string" ? !actual.includes(expected) : !actual.includes(expected)) throw new Error(message || `expected ${{actual}} to include ${{expected}}`);
-      return api;
+      return verify(containsValue(actual, expected), message || `expected ${{actual}} to include ${{expected}}`, `expected ${{actual}} not to include ${{expected}}`);
     }},
-    property(name, message) {{
-      if (actual == null || !(name in Object(actual))) throw new Error(message || `expected property ${{name}}`);
-      return api;
+    property(name, expected, message) {{
+      const exists = hasPath(actual, name);
+      if (arguments.length >= 2) {{
+        const value = pathValue(actual, name);
+        const matches = exists && (flags.deep ? deepEqual(value, expected, 0) : value === expected);
+        return verify(matches, message || `expected property ${{name}} to equal ${{expected}}`, `expected property ${{name}} not to equal ${{expected}}`);
+      }}
+      return verify(exists, message || `expected property ${{name}}`, `expected object not to have property ${{name}}`);
+    }},
+    ownProperty(name, message) {{
+      return verify(actual != null && Object.prototype.hasOwnProperty.call(Object(actual), name), message || `expected own property ${{name}}`);
+    }},
+    lengthOf(expected, message) {{
+      return verify(actual != null && actual.length === expected, message || `expected length ${{expected}}`, `expected length not to be ${{expected}}`);
+    }},
+    above(expected, message) {{
+      return verify(actual > expected, message || `expected ${{actual}} to be above ${{expected}}`, `expected ${{actual}} not to be above ${{expected}}`);
+    }},
+    least(expected, message) {{
+      return verify(actual >= expected, message || `expected ${{actual}} to be at least ${{expected}}`, `expected ${{actual}} not to be at least ${{expected}}`);
+    }},
+    below(expected, message) {{
+      return verify(actual < expected, message || `expected ${{actual}} to be below ${{expected}}`, `expected ${{actual}} not to be below ${{expected}}`);
+    }},
+    most(expected, message) {{
+      return verify(actual <= expected, message || `expected ${{actual}} to be at most ${{expected}}`, `expected ${{actual}} not to be at most ${{expected}}`);
+    }},
+    within(low, high, message) {{
+      return verify(actual >= low && actual <= high, message || `expected ${{actual}} to be within ${{low}}..${{high}}`);
+    }},
+    a(type, message) {{
+      return verify(typeMatches(actual, type), message || `expected ${{actual}} to be a ${{type}}`);
+    }},
+    match(pattern, message) {{
+      const matches = pattern instanceof RegExp ? pattern.test(String(actual)) : String(actual).includes(String(pattern));
+      return verify(matches, message || `expected ${{actual}} to match ${{pattern}}`);
+    }},
+    string(expected, message) {{
+      return verify(String(actual).includes(String(expected)), message || `expected ${{actual}} to contain ${{expected}}`);
+    }},
+    oneOf(values, message) {{
+      return verify(values.some(value => flags.deep ? deepEqual(actual, value, 0) : actual === value), message || `expected ${{actual}} to be one of the supplied values`);
+    }},
+    satisfy(predicate, message) {{
+      return verify(Boolean(predicate(actual)), message || "expected value to satisfy the predicate");
+    }},
+    keys(...names) {{
+      if (names.length === 1 && Array.isArray(names[0])) names = names[0];
+      const own = actual == null ? [] : Object.keys(Object(actual));
+      const matches = flags.any
+        ? names.some(name => own.includes(String(name)))
+        : names.every(name => own.includes(String(name)) && (flags.any || names.length === own.length || names.length < own.length));
+      return verify(matches, `expected keys ${{names}} on ${{own}}`);
+    }},
+    members(values, message) {{
+      if (!Array.isArray(actual) || !Array.isArray(values)) return verify(false, message || "members requires two arrays");
+      if (!flags.ordered && !flags.all && !flags.any) flags.all = true;
+      const matches = values.every((value, index) => {{
+        if (flags.ordered) return flags.deep ? deepEqual(actual[index], value, 0) : actual[index] === value;
+        return actual.some(candidate => flags.deep ? deepEqual(candidate, value, 0) : candidate === value);
+      }});
+      return verify(matches, message || `expected members ${{values}}`);
+    }},
+    throw(error, message) {{
+      let thrown;
+      try {{ actual(); }} catch (caught) {{ thrown = caught; }}
+      const matches = thrown !== undefined
+        && (error === undefined
+          || (typeof error === "string" && String(thrown && (thrown.message || thrown)).includes(error))
+          || (typeof error === "function" && thrown instanceof error));
+      return verify(matches, message || "expected function to throw");
     }}
   }};
-  api.to = api; api.be = api; api.have = api;
-  Object.defineProperty(api, "exist", {{ get() {{ if (actual == null) throw new Error("expected value to exist"); return api; }} }});
-  Object.defineProperty(api, "ok", {{ get() {{ if (!actual) throw new Error("expected value to be truthy"); return api; }} }});
-  Object.defineProperty(api, "true", {{ get() {{ if (actual !== true) throw new Error("expected true"); return api; }} }});
-  Object.defineProperty(api, "false", {{ get() {{ if (actual !== false) throw new Error("expected false"); return api; }} }});
-  return api;
+  if (!("equal" in api)) throw new Error("unreachable");
+  Object.defineProperties(api, {{
+    to: {{ get() {{ return proxy; }} }},
+    be: {{ get() {{ return proxy; }} }},
+    been: {{ get() {{ return proxy; }} }},
+    is: {{ get() {{ return proxy; }} }},
+    that: {{ get() {{ return proxy; }} }},
+    which: {{ get() {{ return proxy; }} }},
+    and: {{ get() {{ return proxy; }} }},
+    has: {{ get() {{ return proxy; }} }},
+    have: {{ get() {{ return proxy; }} }},
+    with: {{ get() {{ return proxy; }} }},
+    at: {{ get() {{ return proxy; }} }},
+    of: {{ get() {{ return proxy; }} }},
+    same: {{ get() {{ return proxy; }} }},
+    not: {{ get() {{ flags.negate = true; return proxy; }} }},
+    deep: {{ get() {{ flags.deep = true; return proxy; }} }},
+    own: {{ get() {{ flags.own = true; return proxy; }} }},
+    nested: {{ get() {{ flags.nested = true; return proxy; }} }},
+    ordered: {{ get() {{ flags.ordered = true; return proxy; }} }},
+    any: {{ get() {{ flags.any = true; return proxy; }} }},
+    all: {{ get() {{ flags.all = true; return proxy; }} }},
+    exist: {{ get() {{ return verify(actual != null, "expected value to exist", "expected value not to exist"); }} }},
+    ok: {{ get() {{ return verify(Boolean(actual), "expected value to be truthy", "expected value to be falsy"); }} }},
+    true: {{ get() {{ return verify(actual === true, "expected true", "expected not to be true"); }} }},
+    false: {{ get() {{ return verify(actual === false, "expected false", "expected not to be false"); }} }},
+    null: {{ get() {{ return verify(actual === null, "expected null", "expected not to be null"); }} }},
+    undefined: {{ get() {{ return verify(actual === undefined, "expected undefined", "expected not to be undefined"); }} }},
+    nan: {{ get() {{ return verify(typeof actual === "number" && Number.isNaN(actual), "expected NaN"); }} }},
+    empty: {{ get() {{
+      const empty = actual == null
+        || (typeof actual === "string" || Array.isArray(actual)) && actual.length === 0
+        || typeof actual === "object" && Object.keys(actual).length === 0;
+      return verify(empty, "expected value to be empty", "expected value not to be empty");
+    }} }},
+    then: {{ value: undefined }}
+  }});
+  api.equals = api.equal;
+  api.eq = api.equal;
+  api.eqls = api.eql;
+  api.contain = api.include;
+  api.includes = api.include;
+  api.contains = api.include;
+  api.ownPropertyDescriptor = api.ownProperty;
+  api.haveOwnProperty = api.ownProperty;
+  api.lengthOf = api.lengthOf;
+  api.gt = api.above;
+  api.greaterThan = api.above;
+  api.gte = api.least;
+  api.greaterThanOrEqual = api.least;
+  api.lt = api.below;
+  api.lessThan = api.below;
+  api.lte = api.most;
+  api.lessThanOrEqual = api.most;
+  api.an = api.a;
+  api.matches = api.match;
+  api.instanceof = function (constructor, message) {{
+    return verify(actual instanceof constructor, message || "expected value to be an instance");
+  }};
+  proxy = new Proxy(api, {{
+    get(target, property, receiver) {{
+      if (property === Symbol.toStringTag) return "ChaiAssertion";
+      if (property in target) return Reflect.get(target, property, receiver);
+      throw new Error(`Unsupported Chai assertion: ${{String(property)}}`);
+    }}
+  }});
+  return proxy;
 }}
 function __headerList(value) {{
   if (!value) return [];
@@ -588,9 +963,35 @@ function __buildResponse(source) {{
     has(name) {{ return this.get(name) !== undefined; }}
   }};
   response.headers = Object.assign(response.headers, headerApi);
-  response.to = {{ have: {{ status(expected) {{
-    if (response.code !== Number(expected)) throw new Error(`expected status ${{expected}} but received ${{response.code}}`);
-  }} }} }};
+  response.to = {{
+    have: {{
+      status(expected) {{
+        if (response.code !== Number(expected)) throw new Error(`expected status ${{expected}} but received ${{response.code}}`);
+      }},
+      header(name, expected) {{
+        const value = headerApi.get(name);
+        if (value === undefined || (expected !== undefined && value !== String(expected))) {{
+          throw new Error(`expected response header ${{name}}`);
+        }}
+      }},
+      body(expected) {{
+        if (response.text() !== String(expected)) throw new Error("response body did not match");
+      }},
+      jsonBody(expected) {{
+        if (JSON.stringify(response.json()) !== JSON.stringify(expected)) throw new Error("response JSON did not match");
+      }}
+    }},
+    get be() {{
+      return {{
+        get ok() {{ if (!(response.code >= 200 && response.code < 300)) throw new Error("expected successful response"); }},
+        get success() {{ if (!(response.code >= 200 && response.code < 300)) throw new Error("expected successful response"); }},
+        get error() {{ if (!(response.code >= 400)) throw new Error("expected error response"); }},
+        get clientError() {{ if (!(response.code >= 400 && response.code < 500)) throw new Error("expected client error response"); }},
+        get serverError() {{ if (!(response.code >= 500 && response.code < 600)) throw new Error("expected server error response"); }},
+        get redirect() {{ if (!(response.code >= 300 && response.code < 400)) throw new Error("expected redirect response"); }}
+      }};
+    }}
+  }};
   return response;
 }}
 const __responseValue = __input.response ? __buildResponse(__input.response) : undefined;
@@ -641,7 +1042,8 @@ const pm = {{
       delete __cookieValues[key];
       delete __rustmanState.cookies_set[key];
       __rustmanState.cookies_unset.push(key);
-    }}
+    }},
+    jar() {{ return __cookieJar; }}
   }},
   sendRequest(request, callback) {{
     let normalized;
@@ -741,6 +1143,50 @@ pm.test("token exists", function () {
         assert_eq!(output.variables_set["local"], "collection-value");
         assert!(output.tests.iter().all(|test| test.passed));
         assert_eq!(output.logs[0].message, "hello 200");
+    }
+
+    #[tokio::test]
+    async fn common_chai_assertions_and_unknown_syntax_are_explicit() {
+        let mut input = input();
+        input.response.as_mut().unwrap().headers = vec![Header {
+            key: "X-Request-Id".into(),
+            value: "abc-123".into(),
+        }];
+        let output = execute(
+            input,
+            r#"
+pm.test("common Chai", function () {
+  const body = { user: { id: 1 }, items: [1, 2, 3] };
+  pm.expect(body).to.deep.equal({ user: { id: 1 }, items: [1, 2, 3] });
+  pm.expect(body).to.have.nested.property("user.id", 1);
+  pm.expect(body).to.have.all.keys("user", "items");
+  pm.expect(body.items).to.have.members([3, 1, 2]);
+  pm.expect(body.items).to.have.lengthOf(3);
+  pm.expect(4).to.be.above(3).and.at.most(4);
+  pm.expect("abc").to.be.a("string").and.match(/b/);
+  pm.expect(2).to.be.oneOf([1, 2, 3]);
+  pm.expect("abc").to.not.include("z");
+  pm.response.to.have.status(200);
+  pm.response.to.have.header("X-Request-Id", "abc-123");
+});
+pm.test("unknown assertion fails visibly", function () {
+  pm.expect(1).to.be.closeTo(1, 0.1);
+});
+"#
+            .into(),
+            CancellationToken::new(),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert!(output.tests[0].passed, "{output:#?}");
+        assert!(!output.tests[1].passed);
+        assert!(
+            output.tests[1]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Unsupported Chai assertion"))
+        );
     }
 
     #[tokio::test]
@@ -1061,6 +1507,83 @@ pm.test("cookies", function () {
     }
 
     #[tokio::test]
+    async fn postman_cookie_jar_supports_promises_callbacks_and_url_specific_clear() {
+        let mut input = input();
+        input.cookies = vec![
+            CookieView {
+                domain: "api.example.test".into(),
+                path: "/".into(),
+                name: "sid".into(),
+                value: "existing".into(),
+                secure: true,
+                http_only: true,
+            },
+            CookieView {
+                domain: "other.example.test".into(),
+                path: "/".into(),
+                name: "other".into(),
+                value: "not-cleared".into(),
+                secure: false,
+                http_only: false,
+            },
+        ];
+        let output = execute(
+            input,
+            r#"
+pm.test("Cookie Jar", async function () {
+  const jar = pm.cookies.jar();
+  await jar.set("https://api.example.test/users/1", "added", "value");
+  const added = await jar.get("https://api.example.test/users/1", "added");
+  pm.expect(added.value).to.equal("value");
+  pm.expect(added.httpOnly).to.be.false;
+  const all = await new Promise((resolve, reject) => {
+    jar.getAll("https://api.example.test/users/1", (error, cookies) => {
+      if (error) reject(error); else resolve(cookies);
+    });
+  });
+  pm.expect(all.map(cookie => cookie.name)).to.include("sid").and.include("added");
+  await jar.unset("https://api.example.test/users/1", "added");
+  const missing = await jar.get("https://api.example.test/users/1", "added")
+    .then(cookie => cookie, error => undefined);
+  pm.expect(missing).to.be.undefined;
+  await jar.clear("http://other.example.test/");
+  const remaining = await jar.getAll("http://other.example.test/");
+  pm.expect(remaining).to.deep.equal([]);
+});
+"#
+            .into(),
+            CancellationToken::new(),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert!(output.tests[0].passed, "{output:#?}");
+        assert_eq!(
+            output.cookie_jar_mutations,
+            [
+                CookieJarMutation {
+                    action: CookieJarAction::Set,
+                    url: "https://api.example.test/users/1".into(),
+                    name: Some("added".into()),
+                    value: Some("value".into()),
+                },
+                CookieJarMutation {
+                    action: CookieJarAction::Unset,
+                    url: "https://api.example.test/users/1".into(),
+                    name: Some("added".into()),
+                    value: None,
+                },
+                CookieJarMutation {
+                    action: CookieJarAction::Clear,
+                    url: "http://other.example.test/".into(),
+                    name: None,
+                    value: None,
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn shared_fixtures_cover_promises_variables_and_hostile_limits() {
         let promise = execute(
             input(),
@@ -1088,6 +1611,18 @@ pm.test("cookies", function () {
         .unwrap();
         assert_eq!(variables.environment_set["environment-value"], "env-token");
         assert_eq!(variables.collection_set["collection-value"], "collection");
+
+        let cookies = execute(
+            input(),
+            include_str!("../../../tests/fixtures/postman-scripts/cookies.js").into(),
+            CancellationToken::new(),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert!(cookies.tests.iter().all(|test| test.passed));
+        assert_eq!(cookies.cookies_set["script_cookie"], "script_value");
+        assert_eq!(cookies.cookie_jar_mutations.len(), 1);
 
         for script in [
             include_str!("../../../tests/fixtures/postman-scripts/hostile-loop.js"),

@@ -395,6 +395,76 @@ pm.environment.set("nested-status", nested.code);"#
 }
 
 #[tokio::test]
+async fn postman_cookie_jar_mutations_reach_the_shared_jar_and_logs_are_redacted() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    service
+        .upsert_cookie(
+            "remove-me=opaque-other-value; Path=/; Max-Age=3600",
+            "http://other.example.test/",
+        )
+        .unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Cookie Jar".into(),
+    );
+    request.url = url;
+    let script = r#"
+const jar = pm.cookies.jar();
+await jar.set("https://api.jar.example/private", "token", "opaque-jar-value");
+const cookie = await jar.get("https://api.jar.example/private", "token");
+console.log("jar cookie " + cookie.value);
+await jar.clear("http://other.example.test/");
+pm.test("Cookie Jar values", function () {
+  pm.expect(cookie.value).to.equal("opaque-jar-value");
+});
+"#;
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [script]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(outcome.response.status, 200);
+    assert!(outcome.tests.iter().all(|test| test.passed));
+    assert!(
+        outcome
+            .logs
+            .iter()
+            .all(|log| !log.text.contains("opaque-jar-value"))
+    );
+    let records = service.cookie_records();
+    assert!(records.iter().any(|cookie| {
+        cookie.domain.eq_ignore_ascii_case("api.jar.example")
+            && cookie.name == "token"
+            && cookie.value == "opaque-jar-value"
+    }));
+    assert!(records.iter().all(|cookie| cookie.name != "remove-me"));
+}
+
+#[tokio::test]
 async fn postman_collection_and_global_writes_flow_to_later_runs() {
     let service = Service::in_memory(settings()).unwrap();
     let (url, server) = serve_many(2, 200);

@@ -12,7 +12,8 @@ use rustman_core::domain::response::HttpResponse;
 use rustman_core::script::{ScriptLog, ScriptSource, ScriptsOutcome, TestResult};
 use rustman_core::variables::{Scope, VariableContext};
 use rustman_postman_js::{
-    CookieView, Header, RequestView, ResponseView, ScriptInfo, ScriptInput, VariableScopes,
+    CookieJarAction, CookieJarMutation, CookieView, Header, RequestView, ResponseView, ScriptInfo,
+    ScriptInput, VariableScopes,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -33,12 +34,17 @@ pub(crate) async fn run(
     };
     let source_kind = phase.script_source();
     let before_headers = request_view(request);
+    let cookie_records = service.cookie_records();
+    let mut cookie_redactions: Vec<_> = cookie_records
+        .iter()
+        .map(|cookie| cookie.value.clone())
+        .filter(|value| !value.is_empty())
+        .collect();
     let input = ScriptInput {
         scopes: variable_scopes(environment.as_ref(), context),
         request: before_headers.clone(),
         response: response.map(to_response),
-        cookies: service
-            .cookie_records()
+        cookies: cookie_records
             .into_iter()
             .map(|cookie| CookieView {
                 domain: cookie.domain,
@@ -115,10 +121,17 @@ pub(crate) async fn run(
             };
         }
     };
+    cookie_redactions.extend(output.cookies_set.values().cloned());
+    cookie_redactions.extend(
+        output
+            .cookie_jar_mutations
+            .iter()
+            .filter_map(|mutation| mutation.value.clone()),
+    );
     let mut outcome = ScriptsOutcome::default();
     if let Some(error) = output.error {
         let mut error = error;
-        context.redact(&mut error);
+        redact_text(context, &cookie_redactions, &mut error);
         outcome.error = Some(format!("Postman {} error: {error}", phase.label()));
         return outcome;
     }
@@ -175,7 +188,8 @@ pub(crate) async fn run(
         context,
     );
     context.set_environment(environment.as_ref());
-    if (!output.cookies_set.is_empty() || !output.cookies_unset.is_empty())
+    let legacy_cookie_changes = !output.cookies_set.is_empty() || !output.cookies_unset.is_empty();
+    if legacy_cookie_changes
         && let Err(error) = apply_cookie_changes(
             service,
             &request.url,
@@ -187,7 +201,14 @@ pub(crate) async fn run(
         outcome.error = Some(format!("Postman {} error: {error}", phase.label()));
         return outcome;
     }
-    if (!output.cookies_set.is_empty() || !output.cookies_unset.is_empty())
+    let jar_cookie_changes = !output.cookie_jar_mutations.is_empty();
+    if jar_cookie_changes
+        && let Err(error) = apply_cookie_jar_mutations(service, &output.cookie_jar_mutations)
+    {
+        outcome.error = Some(format!("Postman {} error: {error}", phase.label()));
+        return outcome;
+    }
+    if (legacy_cookie_changes || jar_cookie_changes)
         && let Err(error) = service.persist_cookie_jar().await
     {
         if matches!(error, crate::ServiceError::WorkspaceInUse(_)) {
@@ -247,7 +268,7 @@ pub(crate) async fn run(
         .tests
         .into_iter()
         .map(|test| TestResult {
-            name: redacted(context, test.name),
+            name: redacted(context, &cookie_redactions, test.name),
             passed: test.passed,
         })
         .collect();
@@ -256,7 +277,7 @@ pub(crate) async fn run(
         .into_iter()
         .map(|log| ScriptLog {
             source: source_kind,
-            text: redacted(context, log.message),
+            text: redacted(context, &cookie_redactions, log.message),
         })
         .collect();
     if let Some(error) = request_error {
@@ -346,42 +367,104 @@ async fn apply_cookie_changes(
         }
     }
     for (name, value) in set {
-        if name.is_empty()
-            || !name.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(
-                        byte,
-                        b'!' | b'#'
-                            | b'$'
-                            | b'%'
-                            | b'&'
-                            | b'\''
-                            | b'*'
-                            | b'+'
-                            | b'-'
-                            | b'.'
-                            | b'^'
-                            | b'_'
-                            | b'`'
-                            | b'|'
-                            | b'~'
-                    )
-            })
-        {
-            return Err(format!("invalid Cookie name {name:?}"));
-        }
-        if value
-            .chars()
-            .any(|character| character.is_control() || matches!(character, ';' | '='))
-        {
-            return Err(format!("invalid value for Cookie {name:?}"));
-        }
+        validate_cookie_name_value(name, value)?;
         service
             .upsert_cookie(
                 &format!("{name}={value}; Path=/; Max-Age=3600"),
                 request_url,
             )
             .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn apply_cookie_jar_mutations(
+    service: &crate::Service,
+    mutations: &[CookieJarMutation],
+) -> Result<(), String> {
+    for mutation in mutations {
+        let parsed = url::Url::parse(&mutation.url)
+            .map_err(|_| "a Cookie Jar operation has an invalid URL".to_owned())?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| "a Cookie Jar URL has no host".to_owned())?;
+        match mutation.action {
+            CookieJarAction::Set => {
+                let name = mutation.name.as_deref().unwrap_or_default();
+                let value = mutation.value.as_deref().unwrap_or_default();
+                validate_cookie_name_value(name, value)?;
+                service
+                    .upsert_cookie(
+                        &format!("{name}={value}; Path=/; Max-Age=3600"),
+                        &mutation.url,
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+            CookieJarAction::Unset => {
+                let name = mutation.name.as_deref().unwrap_or_default();
+                let records = service.cookie_records();
+                for cookie in records.into_iter().filter(|cookie| {
+                    cookie.name == name && cookie_matches_url(cookie, host, parsed.path())
+                }) {
+                    service.delete_cookie(&cookie.domain, &cookie.path, &cookie.name);
+                }
+            }
+            CookieJarAction::Clear => {
+                let records = service.cookie_records();
+                for cookie in records
+                    .into_iter()
+                    .filter(|cookie| cookie_matches_url(cookie, host, parsed.path()))
+                {
+                    service.delete_cookie(&cookie.domain, &cookie.path, &cookie.name);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cookie_matches_url(cookie: &rustman_http::CookieRecord, host: &str, request_path: &str) -> bool {
+    let domain = cookie.domain.trim_start_matches('.').to_ascii_lowercase();
+    let domain_matches =
+        host.eq_ignore_ascii_case(&domain) || host.ends_with(&format!(".{domain}"));
+    let cookie_path = cookie.path.as_str();
+    let path_matches = request_path == cookie_path
+        || (request_path.starts_with(cookie_path)
+            && (cookie_path.ends_with('/')
+                || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')));
+    domain_matches && path_matches
+}
+
+fn validate_cookie_name_value(name: &str, value: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+    {
+        return Err(format!("invalid Cookie name {name:?}"));
+    }
+    if value
+        .chars()
+        .any(|character| character.is_control() || matches!(character, ';' | '='))
+    {
+        return Err(format!("invalid value for Cookie {name:?}"));
     }
     Ok(())
 }
@@ -506,7 +589,16 @@ fn apply_environment(
     }
 }
 
-fn redacted(context: &VariableContext<'_>, mut text: String) -> String {
-    context.redact(&mut text);
+fn redacted(context: &VariableContext<'_>, cookie_values: &[String], mut text: String) -> String {
+    redact_text(context, cookie_values, &mut text);
     text
+}
+
+fn redact_text(context: &VariableContext<'_>, cookie_values: &[String], text: &mut String) {
+    context.redact(text);
+    for value in cookie_values {
+        if !value.is_empty() && text.contains(value) {
+            *text = text.replace(value, "***");
+        }
+    }
 }
