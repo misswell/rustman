@@ -327,6 +327,7 @@ fn send_error_result(tab_id: String, error: String) -> HttpResult {
             },
             tests: Vec::new(),
             logs: Vec::new(),
+            warnings: Vec::new(),
             script_error: None,
             variable_issues: Vec::new(),
             history: None,

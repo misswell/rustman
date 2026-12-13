@@ -39,6 +39,7 @@ struct SendCompletion {
     tests: ScriptsOutcome,
     prepared: ScriptsOutcome,
     variable_issues: Vec<rustman_core::variables::VariableIssue>,
+    warnings: Vec<String>,
 }
 
 struct PreparedExecution<'a, 'r> {
@@ -195,9 +196,8 @@ impl Service {
             ));
         }
 
-        let script_input = (!settings.global_test_script.trim().is_empty()
-            || !model.scripts.test.trim().is_empty())
-        .then(|| Sent::from_resolved(&resolved));
+        let script_input =
+            has_test_scripts(&settings, &model).then(|| Sent::from_resolved(&resolved));
         let url = resolved.full_url();
         let mut display_url = match &resolved.auth {
             Auth::ApiKey {
@@ -208,7 +208,7 @@ impl Service {
             _ => rustman_core::secrets::redact_url(&url),
         };
         context.redact(&mut display_url);
-        let (response, tests) = self
+        let (response, tests, warnings) = self
             .execute_and_test(PreparedExecution {
                 resolved,
                 url,
@@ -242,6 +242,7 @@ impl Service {
                 tests,
                 prepared,
                 variable_issues,
+                warnings,
             },
             &options,
             origin,
@@ -333,7 +334,19 @@ impl Service {
     async fn execute_and_test(
         &self,
         request: PreparedExecution<'_, '_>,
-    ) -> Result<(HttpResponse, ScriptsOutcome), ServiceError> {
+    ) -> Result<(HttpResponse, ScriptsOutcome, Vec<String>), ServiceError> {
+        let origin = request.origin;
+        let cookie_snapshot = if origin == Origin::Mcp {
+            match self.cookie_jar_json() {
+                Ok(json) => Some(json),
+                Err(error) => {
+                    log::warn!("couldn't snapshot MCP cookies before sending: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let execution = ExecutionContext {
             url: &request.url,
             settings: request.settings,
@@ -347,12 +360,16 @@ impl Service {
             follow_redirects: request.follow_redirects,
         };
         let response = match check_url(&request.settings.network, &request.url, true).await {
-            Err(error) => HttpResponse {
+            Err(error) => Ok(HttpResponse {
                 error: Some(error.to_string()),
                 ..HttpResponse::default()
-            },
-            Ok(_) => self.execute_resolved(request.resolved, &execution).await?,
+            }),
+            Ok(_) => self.execute_resolved(request.resolved, &execution).await,
         };
+        let warnings = self
+            .persist_mcp_cookie_changes(origin, cookie_snapshot)
+            .await;
+        let response = response?;
         let mut tests = request
             .script_input
             .map_or_else(ScriptsOutcome::default, |sent| {
@@ -371,7 +388,7 @@ impl Service {
             self.persist_env(request.environment.as_ref(), request.origin)
                 .await?;
         }
-        Ok((response, tests))
+        Ok((response, tests, warnings))
     }
 
     async fn complete_send(
@@ -390,6 +407,7 @@ impl Service {
             mut tests,
             mut prepared,
             variable_issues,
+            warnings,
         } = completion;
         let history = options.record_history.then(|| {
             HistoryEntry::new(
@@ -421,6 +439,7 @@ impl Service {
             response,
             tests: tests.tests,
             logs,
+            warnings,
             script_error: tests.error,
             variable_issues,
             history_id: history.as_ref().map(|entry| entry.id.clone()),
@@ -440,6 +459,49 @@ impl Service {
                 .await?;
         }
         Ok(())
+    }
+
+    async fn persist_mcp_cookie_changes(
+        &self,
+        origin: Origin,
+        before: Option<String>,
+    ) -> Vec<String> {
+        if origin != Origin::Mcp {
+            return Vec::new();
+        }
+        let Some(before) = before else {
+            return vec![
+                "MCP cookie changes couldn't be checked or saved for this request".to_owned(),
+            ];
+        };
+        let after = match self.cookie_jar_json() {
+            Ok(json) => json,
+            Err(error) => {
+                log::warn!("couldn't inspect MCP cookies after sending: {error}");
+                return vec![
+                    "Cookies changed during the MCP request but couldn't be read".to_owned(),
+                ];
+            }
+        };
+        if after == before {
+            return Vec::new();
+        }
+        if !self.writable() {
+            return vec![
+                "Cookies changed during the MCP request but can't be saved in the read-only \
+                 workspace; they remain available in memory for this session"
+                    .to_owned(),
+            ];
+        }
+        if let Err(error) = self.persist_cookie_jar().await {
+            log::warn!("couldn't save cookies changed by an MCP request: {error}");
+            return vec![
+                "Cookies changed during the MCP request but couldn't be saved; they remain \
+                 available in memory for this session"
+                    .to_owned(),
+            ];
+        }
+        Vec::new()
     }
 
     async fn append_history(&self, entry: HistoryEntry) -> Result<(), ServiceError> {
@@ -478,6 +540,10 @@ fn redact_scripts(context: &VariableContext<'_>, scripts: &mut ScriptsOutcome) {
     }
 }
 
+fn has_test_scripts(settings: &ServiceSettings, request: &Request) -> bool {
+    !settings.global_test_script.trim().is_empty() || !request.scripts.test.trim().is_empty()
+}
+
 fn blocked_outcome(
     mut request: SavedRequest,
     environment: Option<AppEnvironment>,
@@ -498,6 +564,7 @@ fn blocked_outcome(
         },
         tests: Vec::new(),
         logs: prepared.logs,
+        warnings: Vec::new(),
         script_error: prepared.error,
         variable_issues,
         history: None,

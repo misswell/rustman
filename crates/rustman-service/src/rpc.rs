@@ -634,6 +634,7 @@ fn outcome_value(
         "response_redacted": masking,
         "tests": outcome.tests,
         "logs": outcome.logs,
+        "warnings": outcome.warnings,
         "script_error": outcome.script_error,
         "variable_issues": outcome.variable_issues,
         "history_id": outcome.history_id,

@@ -1216,6 +1216,269 @@ async fn session_cookies_from_one_send_are_replayed_to_the_same_origin() {
     assert!(wires[1].to_ascii_lowercase().contains("cookie: sid=shared"));
 }
 
+#[tokio::test]
+async fn mcp_persists_set_cookie_on_success_error_and_server_failure() {
+    let dir = TempDir::new("service-mcp-cookie-statuses");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service
+        .create_collection("Cookie statuses", Origin::Mcp)
+        .await
+        .unwrap();
+    for status in [200_u16, 401, 500] {
+        let cookie = format!("sid{status}=value{status}; Path=/; Max-Age=3600");
+        let (url, server) = serve_once(format!(
+            "HTTP/1.1 {status} Test\r\nSet-Cookie: {cookie}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        ));
+        let request = service
+            .create_request(
+                &collection.id,
+                None,
+                &RequestDraft {
+                    name: Some(format!("Status {status}")),
+                    url: Some(format!("{url}/status/{status}")),
+                    ..RequestDraft::default()
+                },
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        let outcome = service
+            .send_request(
+                &request.id,
+                SendRequestOptions::default(),
+                CancellationToken::new(),
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.response.status, status);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert!(service.cookie_records().iter().any(|record| {
+            record.name == format!("sid{status}") && record.value == format!("value{status}")
+        }));
+        server.join().unwrap();
+    }
+    service.flush().await.unwrap();
+    drop(service);
+
+    let reopened = Service::open_owned(dir.path()).await.unwrap();
+    let names: std::collections::BTreeSet<_> = reopened
+        .cookie_records()
+        .into_iter()
+        .map(|cookie| cookie.name)
+        .collect();
+    for status in [200, 401, 500] {
+        assert!(names.contains(&format!("sid{status}")), "{names:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_persistent_cookie_saved_by_mcp_is_replayed_after_reopening() {
+    let dir = TempDir::new("service-mcp-cookie-replay");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut wires = Vec::new();
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&chunk[..read]);
+            }
+            wires.push(String::from_utf8_lossy(&request).into_owned());
+            let cookie = if index == 0 {
+                "Set-Cookie: sid=replayed; Path=/; HttpOnly; Max-Age=3600\r\n"
+            } else {
+                ""
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\n{cookie}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+        wires
+    });
+
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service
+        .create_collection("Cookie replay", Origin::Mcp)
+        .await
+        .unwrap();
+    let request = service
+        .create_request(
+            &collection.id,
+            None,
+            &RequestDraft {
+                name: Some("Replay".into()),
+                url: Some(format!("{url}/session")),
+                ..RequestDraft::default()
+            },
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let first = service
+        .send_request(
+            &request.id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.response.status, 200);
+    assert!(first.warnings.is_empty(), "{:?}", first.warnings);
+    service.flush().await.unwrap();
+    drop(service);
+
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let second = service
+        .send_request(
+            &request.id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.response.status, 200);
+    let wires = server.join().unwrap();
+    assert!(
+        !wires[0]
+            .to_ascii_lowercase()
+            .contains("cookie: sid=replayed")
+    );
+    assert!(
+        wires[1]
+            .to_ascii_lowercase()
+            .contains("cookie: sid=replayed")
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_mcp_cookie_jar_does_not_write_the_session_again() {
+    let dir = TempDir::new("service-mcp-cookie-dirty");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service
+        .create_collection("Cookie writes", Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, first_server) = serve_once(
+        "HTTP/1.1 200 OK\r\nSet-Cookie: stable=value; Path=/; Max-Age=3600\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+    );
+    let request = service
+        .create_request(
+            &collection.id,
+            None,
+            &RequestDraft {
+                name: Some("Stable".into()),
+                url: Some(format!("{url}/stable")),
+                ..RequestDraft::default()
+            },
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .send_request(
+            &request.id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    first_server.join().unwrap();
+    service.flush().await.unwrap();
+
+    let saved_at = service
+        .store_thread()
+        .run(|store| {
+            store
+                .connection()
+                .query_row(
+                    "SELECT saved_at FROM session WHERE key = 'current'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| rustman_core::store::StoreError::new(error.to_string()))
+        })
+        .await
+        .unwrap();
+
+    let (url, second_server) =
+        serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    let mut draft = service.get_request(&request.id).unwrap();
+    draft.url = format!("{url}/unchanged");
+    service
+        .apply(
+            vec![Change::PutRequest(Box::new(draft.clone()))],
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .send_request(
+            &request.id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    second_server.join().unwrap();
+    service.flush().await.unwrap();
+    let saved_again = service
+        .store_thread()
+        .run(|store| {
+            store
+                .connection()
+                .query_row(
+                    "SELECT saved_at FROM session WHERE key = 'current'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| rustman_core::store::StoreError::new(error.to_string()))
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved_again, saved_at, "an unchanged jar was written again");
+}
+
+#[tokio::test]
+async fn a_read_only_mcp_send_keeps_cookies_in_memory_and_reports_them_unsaved() {
+    let service = Service::ephemeral(settings()).unwrap();
+    let (url, server) = serve_once(
+        "HTTP/1.1 200 OK\r\nSet-Cookie: temp=memory; Path=/; Max-Age=3600\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+    );
+    let raw = rustman_service::RawRequest {
+        url,
+        ..rustman_service::RawRequest::default()
+    };
+    let outcome = service
+        .send_raw(
+            raw,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.response.status, 200, "{:?}", outcome.response.error);
+    assert_eq!(outcome.warnings.len(), 1);
+    assert!(outcome.warnings[0].contains("read-only workspace"));
+    assert!(
+        service
+            .cookie_records()
+            .iter()
+            .any(|cookie| { cookie.name == "temp" && cookie.value == "memory" })
+    );
+    server.join().unwrap();
+}
+
 fn serve_many(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

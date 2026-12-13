@@ -222,6 +222,9 @@ pub struct SendOutcome {
     pub response: rustman_core::domain::response::HttpResponse,
     pub tests: Vec<rustman_core::script::TestResult>,
     pub logs: Vec<rustman_core::script::ScriptLog>,
+    /// Non-fatal send lifecycle warnings, such as cookies changing in a
+    /// read-only MCP workspace.
+    pub warnings: Vec<String>,
     pub script_error: Option<String>,
     /// Variable errors that blocked the request before transport.
     pub variable_issues: Vec<rustman_core::variables::VariableIssue>,
