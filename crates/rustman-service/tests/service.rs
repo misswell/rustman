@@ -1224,7 +1224,7 @@ async fn mcp_persists_set_cookie_on_success_error_and_server_failure() {
         .create_collection("Cookie statuses", Origin::Mcp)
         .await
         .unwrap();
-    for status in [200_u16, 401, 500] {
+    for status in [200_u16, 401, 403, 500] {
         let cookie = format!("sid{status}=value{status}; Path=/; Max-Age=3600");
         let (url, server) = serve_once(format!(
             "HTTP/1.1 {status} Test\r\nSet-Cookie: {cookie}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
@@ -1267,7 +1267,7 @@ async fn mcp_persists_set_cookie_on_success_error_and_server_failure() {
         .into_iter()
         .map(|cookie| cookie.name)
         .collect();
-    for status in [200, 401, 500] {
+    for status in [200, 401, 403, 500] {
         assert!(names.contains(&format!("sid{status}")), "{names:?}");
     }
 }
