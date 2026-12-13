@@ -122,7 +122,30 @@ pub enum SidebarMsg {
     /// Environment id, row id, then `true` for redo and `false` for undo.
     EnvironmentVarValueHistory(String, String, bool),
     EnvironmentVarRemoved(String, String),
+    Runner(RunnerMsg),
     ToggleCollapsed,
+}
+
+type RunnerData = (String, Vec<std::collections::HashMap<String, String>>);
+
+#[derive(Debug, Clone)]
+pub enum RunnerMsg {
+    CollectionSelected(String),
+    FolderSelected(String),
+    EnvironmentSelected(String),
+    IterationsChanged(String),
+    DelayChanged(String),
+    ConcurrencyChanged(String),
+    StopOnErrorToggled(bool),
+    ChooseDataFile,
+    DataFileLoaded(Result<Option<RunnerData>, String>),
+    ClearDataFile,
+    Start,
+    Started(Result<String, String>),
+    Pause,
+    Resume,
+    Cancel,
+    Ticked(Result<rustman_service::RunState, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +154,7 @@ pub enum SidebarPanel {
     History,
     Environments,
     Git,
+    Runner,
 }
 
 // ── Request ───────────────────────────────────────────────────────────────────
@@ -197,6 +221,9 @@ pub enum RequestMsg {
     BodyTypeChanged(crate::domain::request::BodyType),
     BodyEdited(iced_code_editor::Message),
     GraphQLVariablesEdited(iced_code_editor::Message),
+    GraphQLSchemaRefresh,
+    GraphQLCandidateSelected(String),
+    GraphQLDiagnosticSelected(usize, usize),
     FormFieldAdded,
     FormFieldToggled(String),
     FormFieldRemoved(String),
@@ -297,7 +324,7 @@ pub enum RequestMsg {
         /// The tab the command was pasted into; the user may have switched
         /// tabs while it parsed.
         tab_id: String,
-        parsed: crate::services::curl::ParsedCurl,
+        parsed: Box<crate::services::curl::ParsedCurl>,
         cmd_len: usize,
     },
     /// A background command parse died before producing a result.
@@ -708,8 +735,10 @@ pub enum WindowMsg {
     /// A press on the resize border.
     DragResize(iced::window::Direction),
     ToggleMaximize,
+    #[allow(dead_code)]
     Minimize,
     /// The close button: goes through the same path as a close request.
+    #[allow(dead_code)]
     Close,
     Resized(iced::Size),
     MaximizedChanged(bool),
@@ -749,6 +778,13 @@ pub enum AppMsg {
         generation: u64,
         result: Box<HttpResult>,
     },
+    GraphQLSchemaLoaded {
+        tab_id: String,
+        generation: u64,
+        identity: Box<crate::state::tabs::GraphqlSchemaIdentity>,
+        result: Result<rustman_core::graphql::Schema, String>,
+    },
+    CookiePersistenceFinished(Result<(), String>),
     /// Open a URL or a folder in the system's default app.
     OpenUrl(String),
     /// Opening failed: the status line says why.
@@ -802,6 +838,8 @@ pub enum AppMsg {
     StoreFailed(String),
     /// MCP changed the workspace behind the GUI.
     ExternalWorkspaceChanged,
+    /// Scripts or another entry point changed workspace Globals.
+    GlobalsChanged(rustman_core::variables::Variables),
     McpHttpPoll,
     /// The workspace re-read after an MCP change.
     WorkspaceReloaded(Result<rustman_core::store::Workspace, String>),

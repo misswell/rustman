@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Element, Length,
-    widget::{Space, button, checkbox, column, container, row, text},
+    widget::{Space, button, checkbox, column, container, row, scrollable, text},
 };
 
 use crate::{
@@ -129,11 +129,170 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                 .view()
                 .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
 
+            let refresh = button(
+                text(if tab.graphql_schema_loading {
+                    t.tr("Loading schema…", "正在加载 Schema…")
+                } else if tab.graphql_schema.is_some() {
+                    t.tr("Refresh schema", "刷新 Schema")
+                } else {
+                    t.tr("Load schema", "加载 Schema")
+                })
+                .size(12),
+            )
+            .style(iced::widget::button::text)
+            .padding([3, 6]);
+            let refresh = if tab.graphql_schema_loading {
+                refresh
+            } else {
+                refresh.on_press(Message::Request(RequestMsg::GraphQLSchemaRefresh))
+            };
+            let schema_status: Element<'_, Message> = if let Some(error) = &tab.graphql_schema_error
+            {
+                text(error).size(11).color(Palette::error()).into()
+            } else if let Some(schema) = &tab.graphql_schema {
+                text(format!(
+                    "{} · {} types",
+                    schema.query_type,
+                    schema.types.len()
+                ))
+                .size(11)
+                .color(Palette::text_muted())
+                .into()
+            } else {
+                text(t.tr(
+                    "Load the schema to browse fields and documentation.",
+                    "加载 Schema 后可浏览字段与文档。",
+                ))
+                .size(11)
+                .color(Palette::text_subtle())
+                .into()
+            };
+
+            let mut explorer = column![].spacing(4);
+            for candidate in tab.graphql_candidates.iter().take(10) {
+                let type_name = candidate.type_name.as_deref().unwrap_or("");
+                explorer = explorer.push(
+                    button(
+                        text(format!("{}  {type_name}", candidate.name))
+                            .size(11)
+                            .color(Palette::text()),
+                    )
+                    .style(iced::widget::button::text)
+                    .padding([2, 4])
+                    .on_press(Message::Request(
+                        RequestMsg::GraphQLCandidateSelected(candidate.name.clone()),
+                    )),
+                );
+            }
+            if let Some(schema) = &tab.graphql_schema {
+                for (name, ty) in schema
+                    .types
+                    .iter()
+                    .filter(|(name, _)| !name.starts_with("__"))
+                {
+                    let fields = ty
+                        .fields
+                        .as_ref()
+                        .map(|fields| {
+                            fields
+                                .iter()
+                                .take(10)
+                                .map(|field| field.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .or_else(|| {
+                            ty.enum_values.as_ref().map(|values| {
+                                values
+                                    .iter()
+                                    .take(10)
+                                    .map(|value| value.name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            })
+                        })
+                        .unwrap_or_default();
+                    explorer = explorer.push(
+                        text(format!("{name}  {fields}"))
+                            .size(10)
+                            .color(Palette::text_muted()),
+                    );
+                }
+            }
+            for diagnostic in tab.graphql_diagnostics.iter().take(32) {
+                explorer = explorer.push(
+                    button(
+                        text(format!(
+                            "{}:{}  {}",
+                            diagnostic.position.line,
+                            diagnostic.position.column,
+                            diagnostic.message
+                        ))
+                        .size(10),
+                    )
+                    .style(iced::widget::button::text)
+                    .padding([2, 4])
+                    .on_press(Message::Request(
+                        RequestMsg::GraphQLDiagnosticSelected(
+                            diagnostic.position.line,
+                            diagnostic.position.column,
+                        ),
+                    )),
+                );
+            }
+            if let Some(documentation) = &tab.graphql_documentation {
+                explorer = explorer.push(
+                    container(
+                        column![
+                            text(format!(
+                                "{}  {}",
+                                documentation.name,
+                                documentation.type_name.as_deref().unwrap_or("")
+                            ))
+                            .size(11)
+                            .color(Palette::text()),
+                            text(
+                                documentation
+                                    .description
+                                    .as_deref()
+                                    .unwrap_or(t.tr("No documentation", "暂无文档"),)
+                            )
+                            .size(10)
+                            .color(Palette::text_muted()),
+                        ]
+                        .spacing(2),
+                    )
+                    .padding([5, 6]),
+                );
+            }
+
             column![
-                pane_label(t.tr("Query", "查询")),
-                container(query)
-                    .height(Length::FillPortion(3))
-                    .width(Length::Fill),
+                row![
+                    pane_label(t.tr("Query", "查询")),
+                    Space::new().width(Length::Fill),
+                    refresh,
+                ]
+                .align_y(iced::Alignment::Center),
+                row![
+                    container(query)
+                        .height(Length::FillPortion(3))
+                        .width(Length::FillPortion(3)),
+                    container(scrollable(column![schema_status, explorer].spacing(8)))
+                        .height(Length::FillPortion(3))
+                        .width(Length::FillPortion(2))
+                        .padding([6, 8])
+                        .style(|_| iced::widget::container::Style {
+                            background: Some(Background::Color(Palette::surface_high())),
+                            border: Border {
+                                color: Palette::border_subtle(),
+                                width: 1.0,
+                                radius: 4.0.into(),
+                            },
+                            ..Default::default()
+                        }),
+                ]
+                .spacing(6)
+                .height(Length::FillPortion(3)),
                 pane_label(t.tr("Variables", "变量")),
                 container(variables)
                     .height(Length::FillPortion(2))

@@ -21,6 +21,7 @@ use rustman_http::{
 use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
 use tokio::sync::broadcast;
 
+use crate::cookie_vault::CookieVault;
 use crate::error::ServiceError;
 use crate::policy::{Action, authorize};
 use crate::redact;
@@ -40,8 +41,18 @@ pub enum Origin {
 /// What happened to the workspace, for long-lived listeners.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceEvent {
-    WorkspaceChanged { revision: u64, origin: Origin },
-    WriteFailed { revision: u64, error: String },
+    WorkspaceChanged {
+        revision: u64,
+        origin: Origin,
+    },
+    WriteFailed {
+        revision: u64,
+        error: String,
+    },
+    GlobalsChanged {
+        globals: rustman_core::variables::Variables,
+        origin: Origin,
+    },
 }
 
 /// A consistent read of everything, with the revision it was taken at.
@@ -180,6 +191,9 @@ pub struct SendRequestOptions {
     pub local_variables: rustman_core::variables::Variables,
     /// Per-iteration data, below local overrides and above the environment.
     pub iteration_variables: rustman_core::variables::Variables,
+    /// Nested requests launched by `pm.sendRequest` must never recursively
+    /// execute the user scripts that launched them.
+    pub skip_scripts: bool,
 }
 
 impl Default for SendRequestOptions {
@@ -198,6 +212,7 @@ impl Default for SendRequestOptions {
             variable_overrides: Default::default(),
             local_variables: Default::default(),
             iteration_variables: Default::default(),
+            skip_scripts: false,
         }
     }
 }
@@ -219,6 +234,8 @@ pub struct SendOutcome {
     pub request: SavedRequest,
     /// The environment after the scripts ran, when one was active.
     pub environment: Option<AppEnvironment>,
+    /// Workspace globals after native or Postman scripts ran.
+    pub globals: rustman_core::variables::Variables,
     pub response: rustman_core::domain::response::HttpResponse,
     pub tests: Vec<rustman_core::script::TestResult>,
     pub logs: Vec<rustman_core::script::ScriptLog>,
@@ -299,12 +316,15 @@ pub(crate) struct Inner {
     pub(crate) revision: AtomicU64,
     pub(crate) settings: RwLock<ServiceSettings>,
     cookies: SharedCookieJar,
+    cookie_vault: RwLock<CookieVault>,
+    cookie_warning: RwLock<Option<String>>,
     client: RwLock<Option<(TlsOptions, ReqwestTransport)>>,
     pub(crate) oauth: crate::oauth_profiles::OAuthState,
     pub(crate) events: broadcast::Sender<ServiceEvent>,
     pub(crate) responses: RwLock<HashMap<String, rustman_core::domain::response::HttpResponse>>,
     pub(crate) runs: Mutex<HashMap<String, crate::run::RunState>>,
-    pub(crate) run_cancels: Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
+    pub(crate) run_controls: Mutex<HashMap<String, crate::run::RunControl>>,
+    pub(crate) streams: crate::stream::StreamRegistry,
     pub(crate) writable: bool,
     pub(crate) data_dir: Option<PathBuf>,
     _lock: Mutex<Option<DataDirLock>>,
@@ -320,13 +340,29 @@ impl Service {
     /// Opens the data directory as its writer. Fails when another Rustman
     /// holds it: callers must then use IPC, never a second writer.
     pub async fn open_owned(data_dir: &Path) -> Result<Self, ServiceError> {
+        Self::open_owned_with_vault(data_dir, CookieVault::default()).await
+    }
+
+    /// Opens an owned workspace with a process-local credential store for
+    /// integration tests. This constructor is absent from release builds.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub async fn open_owned_for_tests(data_dir: &Path) -> Result<Self, ServiceError> {
+        Self::open_owned_with_vault(data_dir, CookieVault::process_in_memory()).await
+    }
+
+    async fn open_owned_with_vault(
+        data_dir: &Path,
+        vault: CookieVault,
+    ) -> Result<Self, ServiceError> {
         let data = open_app_data(data_dir).map_err(|e| ServiceError::Store(e.to_string()))?;
         if let Some(read_only) = data.read_only {
             return Err(ServiceError::WorkspaceInUse(read_only.to_string()));
         }
         let store = SqliteStore::from_connection(data.conn);
         let settings = ServiceSettings::load_session(&store).unwrap_or_default();
-        let cookie_json = saved_cookie_json(&store);
+        let (cookie_json, cookie_warning) =
+            load_persisted_cookie_jar_with_vault(&store, true, &vault)?;
         let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
         let workspace = thread
@@ -341,6 +377,8 @@ impl Service {
             true,
             Some(data_dir),
             cookie_json.as_deref(),
+            cookie_warning,
+            vault,
         ))
     }
 
@@ -354,7 +392,9 @@ impl Service {
     ) -> Result<Self, ServiceError> {
         let writable = data.read_only.is_none();
         let store = SqliteStore::from_connection(data.conn);
-        let cookie_json = saved_cookie_json(&store);
+        let vault = CookieVault::default();
+        let (cookie_json, cookie_warning) =
+            load_persisted_cookie_jar_with_vault(&store, writable, &vault)?;
         let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
         Ok(Self::build(
@@ -365,6 +405,8 @@ impl Service {
             writable,
             Some(data_dir),
             cookie_json.as_deref(),
+            cookie_warning,
+            vault,
         ))
     }
 
@@ -417,6 +459,8 @@ impl Service {
             writable,
             data_dir,
             cookie_json,
+            None,
+            CookieVault::default(),
         ))
     }
 
@@ -449,7 +493,105 @@ impl Service {
             writable,
             Some(data_dir),
             cookie_json,
+            None,
+            CookieVault::default(),
         )
+    }
+
+    /// Wraps the GUI's existing store thread and fails closed if a stored
+    /// encrypted Cookie Jar cannot be unlocked. A legacy plaintext jar is
+    /// migrated before the service starts when secure storage works.
+    pub fn from_store_thread_secure(
+        store: StoreThread,
+        workspace: Workspace,
+        settings: ServiceSettings,
+        data_dir: &Path,
+        writable: bool,
+    ) -> Result<Self, ServiceError> {
+        let loader = store.clone();
+        let (secure, legacy) = loader
+            .run_blocking(|store| {
+                Ok((
+                    rustman_store::load_secure_blob(
+                        store.connection(),
+                        rustman_store::SECURE_COOKIE_JAR,
+                    )
+                    .map_err(StoreError::new)?,
+                    saved_cookie_json(store),
+                ))
+            })
+            .map_err(|error| ServiceError::Store(error.to_string()))?;
+        let vault = CookieVault::default();
+        let (cookie_json, cookie_warning) = if let Some(envelope) = secure {
+            (
+                Some(
+                    vault
+                        .decrypt_blocking(&envelope)
+                        .map_err(|error| ServiceError::CookieStorage(error.to_string()))?,
+                ),
+                None,
+            )
+        } else if let Some(plaintext) = legacy {
+            if !writable {
+                (
+                    Some(plaintext),
+                    Some(
+                        "The read-only workspace still has legacy plaintext Cookies; they are used for this session and will not be rewritten"
+                            .to_owned(),
+                    ),
+                )
+            } else {
+                match vault.encrypt_blocking(&plaintext) {
+                    Ok(envelope) => {
+                        let migration = store
+                            .run_blocking(move |store| {
+                                rustman_store::migrate_legacy_cookie_blob(
+                                    store.connection(),
+                                    &envelope,
+                                )
+                                .map_err(StoreError::new)?;
+                                Ok(rustman_store::compact_secure_blobs(store.connection()).err())
+                            })
+                            .map_err(|error| ServiceError::Store(error.to_string()));
+                        match migration {
+                            Ok(compaction_error) => (
+                                Some(plaintext),
+                                compaction_error.map(|error| {
+                                    format!(
+                                        "Cookies are encrypted, but SQLite compaction failed: {error}"
+                                    )
+                                }),
+                            ),
+                            Err(error) => (
+                                Some(plaintext.clone()),
+                                Some(format!(
+                                    "Cookies could not be migrated from legacy plaintext and will not be rewritten as plaintext: {error}"
+                                )),
+                            ),
+                        }
+                    }
+                    Err(error) => (
+                        Some(plaintext),
+                        Some(format!(
+                            "{error}; legacy plaintext Cookies are used for this session and will not be rewritten as plaintext"
+                        )),
+                    ),
+                }
+            }
+        } else {
+            (None, None)
+        };
+        Ok(Self::build(
+            store,
+            workspace,
+            settings,
+            None,
+            writable,
+            Some(data_dir),
+            cookie_json.as_deref(),
+            cookie_warning,
+            vault,
+        ))
     }
 
     /// The store thread this service writes through, for the process that
@@ -458,6 +600,7 @@ impl Service {
         self.inner.store.clone()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         store: StoreThread,
         workspace: Workspace,
@@ -466,6 +609,8 @@ impl Service {
         writable: bool,
         data_dir: Option<&Path>,
         cookie_json: Option<&str>,
+        cookie_warning: Option<String>,
+        cookie_vault: CookieVault,
     ) -> Self {
         let cookies = new_shared_cookie_jar(cookie_json).unwrap_or_else(|error| {
             log::error!("{error}; starting with an empty cookie jar");
@@ -479,12 +624,15 @@ impl Service {
                 revision: AtomicU64::new(0),
                 settings: RwLock::new(settings),
                 cookies,
+                cookie_vault: RwLock::new(cookie_vault),
+                cookie_warning: RwLock::new(cookie_warning),
                 client: RwLock::new(None),
                 oauth: crate::oauth_profiles::OAuthState::default(),
                 events,
                 responses: RwLock::new(HashMap::new()),
                 runs: Mutex::new(HashMap::new()),
-                run_cancels: Mutex::new(HashMap::new()),
+                run_controls: Mutex::new(HashMap::new()),
+                streams: crate::stream::StreamRegistry::default(),
                 writable,
                 data_dir: data_dir.map(Path::to_path_buf),
                 _lock: Mutex::new(lock),
@@ -494,6 +642,18 @@ impl Service {
 
     pub fn writable(&self) -> bool {
         self.inner.writable
+    }
+
+    /// Keeps integration tests independent of the developer's native
+    /// credential store. This API is absent from release builds.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn use_in_memory_cookie_vault_for_tests(&self) {
+        *self
+            .inner
+            .cookie_vault
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = CookieVault::process_in_memory();
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -509,6 +669,14 @@ impl Service {
 
     pub fn cookie_jar_json(&self) -> Result<String, ServiceError> {
         cookie_jar_json(&self.inner.cookies).map_err(ServiceError::Invalid)
+    }
+
+    pub fn cookie_storage_warning(&self) -> Option<String> {
+        self.inner
+            .cookie_warning
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn upsert_cookie(
@@ -534,23 +702,76 @@ impl Service {
             ));
         }
         let cookie_json = self.cookie_jar_json()?;
+        let vault = self
+            .inner
+            .cookie_vault
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let envelope = vault
+            .encrypt(&cookie_json)
+            .await
+            .map_err(|error| ServiceError::CookieStorage(error.to_string()))?;
         let store = self.inner.store.clone();
         store
             .run(move |store| {
-                let mut session = store
+                let had_legacy = store
                     .load_session::<serde_json::Value>()?
-                    .unwrap_or_else(|| serde_json::json!({}));
-                let object = session
-                    .as_object_mut()
-                    .ok_or_else(|| StoreError::new("the saved session isn't a JSON object"))?;
-                object.insert(
-                    "http_cookies_json".to_owned(),
-                    serde_json::Value::String(cookie_json),
-                );
-                store.save_session(&session)
+                    .and_then(|session| session.get("http_cookies_json").cloned())
+                    .is_some();
+                if had_legacy {
+                    rustman_store::migrate_legacy_cookie_blob(store.connection(), &envelope)
+                        .map_err(StoreError::new)?;
+                    rustman_store::compact_secure_blobs(store.connection())
+                        .map_err(StoreError::new)?;
+                } else {
+                    rustman_store::save_secure_blob(
+                        store.connection(),
+                        rustman_store::SECURE_COOKIE_JAR,
+                        &envelope,
+                    )
+                    .map_err(StoreError::new)?;
+                }
+                Ok(())
             })
             .await
             .map_err(Into::into)
+    }
+
+    /// Encrypts a Cookie Jar into a data directory when this process can take
+    /// its writer lock. Used by headless CLI runs that keep the workspace in
+    /// memory but must not write plaintext Cookies.
+    pub async fn persist_cookie_jar_to_data_dir(
+        data_dir: &Path,
+        cookie_json: &str,
+    ) -> Result<bool, ServiceError> {
+        if !data_dir.join("rustman.db").is_file() {
+            return Ok(false);
+        }
+        let data =
+            open_app_data(data_dir).map_err(|error| ServiceError::Store(error.to_string()))?;
+        if data.read_only.is_some() {
+            return Ok(false);
+        }
+        let store = SqliteStore::from_connection(data.conn);
+        let envelope = CookieVault::default()
+            .encrypt(cookie_json)
+            .await
+            .map_err(|error| ServiceError::CookieStorage(error.to_string()))?;
+        let had_legacy = saved_cookie_json(&store).is_some();
+        if had_legacy {
+            rustman_store::migrate_legacy_cookie_blob(store.connection(), &envelope)
+                .map_err(ServiceError::Store)?;
+            rustman_store::compact_secure_blobs(store.connection()).map_err(ServiceError::Store)?;
+        } else {
+            rustman_store::save_secure_blob(
+                store.connection(),
+                rustman_store::SECURE_COOKIE_JAR,
+                &envelope,
+            )
+            .map_err(ServiceError::Store)?;
+        }
+        Ok(true)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServiceEvent> {
@@ -605,6 +826,20 @@ impl Service {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner) = None;
         }
+    }
+
+    pub(crate) fn update_globals(
+        &self,
+        globals: rustman_core::variables::Variables,
+        origin: Origin,
+    ) {
+        let mut settings = self.settings();
+        settings.globals = globals.clone();
+        self.set_settings(settings);
+        let _ = self
+            .inner
+            .events
+            .send(ServiceEvent::GlobalsChanged { globals, origin });
     }
 
     pub(crate) fn authorize(&self, action: Action, confirmed: bool) -> Result<(), ServiceError> {
@@ -1364,6 +1599,92 @@ impl Service {
             .get(request_id)
             .cloned()
     }
+}
+
+pub fn load_persisted_cookie_jar(
+    store: &SqliteStore,
+    writable: bool,
+) -> Result<(Option<String>, Option<String>), ServiceError> {
+    load_persisted_cookie_jar_with_vault(store, writable, &CookieVault::default())
+}
+
+fn load_persisted_cookie_jar_with_vault(
+    store: &SqliteStore,
+    writable: bool,
+    vault: &CookieVault,
+) -> Result<(Option<String>, Option<String>), ServiceError> {
+    let secure =
+        rustman_store::load_secure_blob(store.connection(), rustman_store::SECURE_COOKIE_JAR)
+            .map_err(ServiceError::Store)?;
+    if let Some(envelope) = secure {
+        return vault
+            .decrypt_blocking(&envelope)
+            .map(|jar| (Some(jar), None))
+            .map_err(|error| ServiceError::CookieStorage(error.to_string()));
+    }
+    let Some(plaintext) = saved_cookie_json(store) else {
+        return Ok((None, None));
+    };
+    if !writable {
+        return Ok((
+            Some(plaintext),
+            Some(
+                "The read-only workspace still has legacy plaintext Cookies; they are used for this session and will not be rewritten"
+                    .to_owned(),
+            ),
+        ));
+    }
+    let envelope = match vault.encrypt_blocking(&plaintext) {
+        Ok(envelope) => envelope,
+        Err(error) => {
+            return Ok((
+                Some(plaintext),
+                Some(format!(
+                    "{error}; legacy plaintext Cookies are used for this session and will not be rewritten as plaintext"
+                )),
+            ));
+        }
+    };
+    if let Err(error) = rustman_store::migrate_legacy_cookie_blob(store.connection(), &envelope)
+        .map_err(ServiceError::Store)
+    {
+        return Ok((
+            Some(plaintext),
+            Some(format!(
+                "Cookies could not be migrated from legacy plaintext and will not be rewritten as plaintext: {error}"
+            )),
+        ));
+    }
+    let warning = rustman_store::compact_secure_blobs(store.connection())
+        .err()
+        .map(|error| format!("Cookies are encrypted, but SQLite compaction failed: {error}"));
+    Ok((Some(plaintext), warning))
+}
+
+pub fn persist_globals_to_data_dir(
+    data_dir: &Path,
+    globals: &rustman_core::variables::Variables,
+) -> Result<bool, ServiceError> {
+    if !data_dir.join("rustman.db").is_file() {
+        return Ok(false);
+    }
+    let data = open_app_data(data_dir).map_err(|error| ServiceError::Store(error.to_string()))?;
+    if data.read_only.is_some() {
+        return Ok(false);
+    }
+    let mut store = SqliteStore::from_connection(data.conn);
+    let mut session = store
+        .load_session::<serde_json::Value>()?
+        .unwrap_or_else(|| serde_json::json!({}));
+    let object = session
+        .as_object_mut()
+        .ok_or_else(|| ServiceError::Store("the saved session is not a JSON object".to_owned()))?;
+    object.insert(
+        "global_variables_text".to_owned(),
+        serde_json::Value::String(globals.to_lines()),
+    );
+    store.save_session(&session)?;
+    Ok(true)
 }
 
 fn saved_cookie_json(store: &impl SessionStore) -> Option<String> {

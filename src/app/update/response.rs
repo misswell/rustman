@@ -281,7 +281,7 @@ fn cookies(state: &mut AppState, msg: crate::state::cookies::CookieMsg) -> Task<
             let Some(mut editor) = state.cookie_editor.take() else {
                 return Task::none();
             };
-            let Some(service) = &state.service else {
+            let Some(service) = state.service.clone() else {
                 editor.error = Some("Cookies need the local service.".to_owned());
                 state.cookie_editor = Some(editor);
                 return Task::none();
@@ -295,6 +295,7 @@ fn cookies(state: &mut AppState, msg: crate::state::cookies::CookieMsg) -> Task<
                     }
                     refresh_cookies(state);
                     state.status_message = Some("Cookie saved.".to_owned());
+                    return persist_cookies(service);
                 }
                 Err(error) => {
                     editor.error = Some(error.to_string());
@@ -304,21 +305,35 @@ fn cookies(state: &mut AppState, msg: crate::state::cookies::CookieMsg) -> Task<
         }
         CookieMsg::Close => state.cookie_editor = None,
         CookieMsg::Delete { domain, path, name } => {
-            if let Some(service) = &state.service {
+            if let Some(service) = state.service.clone() {
                 service.delete_cookie(&domain, &path, &name);
                 refresh_cookies(state);
                 state.status_message = Some("Cookie deleted.".to_owned());
+                return persist_cookies(service);
             }
         }
         CookieMsg::Clear => {
-            if let Some(service) = &state.service {
+            if let Some(service) = state.service.clone() {
                 service.clear_cookies();
                 refresh_cookies(state);
                 state.status_message = Some("Cookies cleared.".to_owned());
+                return persist_cookies(service);
             }
         }
     }
     Task::none()
+}
+
+fn persist_cookies(service: rustman_service::Service) -> Task<Message> {
+    Task::perform(
+        async move {
+            service
+                .persist_cookie_jar()
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::App(crate::message::AppMsg::CookiePersistenceFinished(result)),
+    )
 }
 
 fn refresh_cookies(state: &mut AppState) {

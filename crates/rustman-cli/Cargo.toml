@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+csv.workspace = true
 rustman-core.workspace = true
 rustman-formats.workspace = true
 rustman-service.workspace = true

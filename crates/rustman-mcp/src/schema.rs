@@ -298,6 +298,37 @@ pub struct CaptureResponseValueInput {
     pub secret: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StartSseStreamInput {
+    #[serde(flatten)]
+    pub request: SendRawRequestInput,
+    /// Maximum retained parsed events, 1 to 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_events: Option<usize>,
+    /// Maximum bytes retained per event, up to 16 MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_event_bytes: Option<usize>,
+    /// Automatic reconnect is rejected unless a safe GET-only policy exists.
+    #[serde(default)]
+    pub auto_reconnect: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PollSseStreamInput {
+    pub stream_id: String,
+    /// Return events with sequence greater than this value. Start with 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    /// Maximum events in this poll, 1 to 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CancelSseStreamInput {
+    pub stream_id: String,
+}
+
 // -- Collections and folders ------------------------------------------------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -485,6 +516,12 @@ pub struct RunCollectionInput {
     /// Safety cap on how many requests this run may send (1 to 1000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_requests: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iteration_data: Option<Vec<std::collections::HashMap<String, String>>>,
     /// Stop after the first failed test. Defaults to false.
     #[serde(default)]
     pub stop_on_error: bool,
@@ -502,6 +539,12 @@ pub struct RunGroupInput {
     pub concurrency: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_requests: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iteration_data: Option<Vec<std::collections::HashMap<String, String>>>,
     #[serde(default)]
     pub stop_on_error: bool,
 }
@@ -517,6 +560,12 @@ pub struct RunRequestsInput {
     /// copy, so concurrent tasks don't share variable writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iteration_data: Option<Vec<std::collections::HashMap<String, String>>>,
     #[serde(default)]
     pub stop_on_error: bool,
 }

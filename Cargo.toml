@@ -25,6 +25,7 @@ rustman-formats = { path = "crates/rustman-formats" }
 rustman-git = { path = "crates/rustman-git" }
 rustman-http = { path = "crates/rustman-http" }
 rustman-ipc = { path = "crates/rustman-ipc" }
+rustman-postman-js = { path = "crates/rustman-postman-js" }
 rustman-script = { path = "crates/rustman-script" }
 rustman-service = { path = "crates/rustman-service" }
 rustman-store = { path = "crates/rustman-store" }
@@ -40,8 +41,10 @@ rustman-engine = { git = "https://github.com/rust-man-org/rustman-engine", tag =
 # rustman-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
+aes-gcm = "0.10.3"
 base64 = "0.23"
 cookie_store = { version = "0.22", features = ["serde_json"] }
+csv = "1"
 dirs = "6"
 flate2 = "1"
 futures-util = "0.3"
@@ -77,6 +80,7 @@ tokio = { version = "1", default-features = false }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
 zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]

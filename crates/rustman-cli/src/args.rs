@@ -20,6 +20,13 @@ Options:
   --insecure         Accept invalid TLS certificates
   --no-scripts       Don't run pre-request and test scripts
   --json             Print the results as JSON
+  --iterations <N>   Repeat the collection this many times [default: 1]
+  --data <PATH>      CSV or JSON iteration data
+  --delay <MS>       Delay between request starts [default: 0]
+  --concurrency <N>  Parallel requests, 1-32 [default: 1]
+  --stop-on-error    Stop scheduling requests after the first failure
+  --report <KIND>    Write json, html or junit report
+  --output <PATH>    Report destination
   --data-dir <DIR>   Where the app keeps its data [default: the app's]
   -h, --help         Print this help
   -V, --version      Print the version
@@ -31,7 +38,7 @@ nothing could be run.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
-    Run(RunOptions),
+    Run(Box<RunOptions>),
     Help,
     Version,
 }
@@ -47,6 +54,13 @@ pub(crate) struct RunOptions {
     pub(crate) insecure: bool,
     pub(crate) scripts: bool,
     pub(crate) json: bool,
+    pub(crate) iterations: usize,
+    pub(crate) data: Option<PathBuf>,
+    pub(crate) delay: Duration,
+    pub(crate) concurrency: usize,
+    pub(crate) stop_on_error: bool,
+    pub(crate) report: Option<String>,
+    pub(crate) output: Option<PathBuf>,
     pub(crate) data_dir: Option<PathBuf>,
 }
 
@@ -63,7 +77,7 @@ pub(crate) fn utf8(args: impl IntoIterator<Item = OsString>) -> Result<Vec<Strin
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut args = args.into_iter();
     match args.next().as_deref() {
-        Some("run") => parse_run(args).map(Command::Run),
+        Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
@@ -71,6 +85,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, String> {
     let mut source = None;
     let mut options = RunOptions {
@@ -83,6 +98,13 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
         insecure: false,
         scripts: true,
         json: false,
+        iterations: 1,
+        data: None,
+        delay: Duration::ZERO,
+        concurrency: 1,
+        stop_on_error: false,
+        report: None,
+        output: None,
         data_dir: None,
     };
     while let Some(arg) = args.next() {
@@ -117,6 +139,41 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
                 options.timeout = Duration::from_millis(ms);
             }
             "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),
+            "--iterations" => {
+                let count = value()?;
+                options.iterations = count
+                    .parse()
+                    .map_err(|_| format!("--iterations takes a number, not '{count}'"))?;
+                if options.iterations == 0 {
+                    return Err("--iterations must be at least 1".to_owned());
+                }
+            }
+            "--data" => options.data = Some(PathBuf::from(value()?)),
+            "--delay" => {
+                let ms = value()?;
+                let ms: u64 = ms
+                    .parse()
+                    .map_err(|_| format!("--delay takes milliseconds, not '{ms}'"))?;
+                options.delay = Duration::from_millis(ms);
+            }
+            "--concurrency" => {
+                let count = value()?;
+                options.concurrency = count
+                    .parse()
+                    .map_err(|_| format!("--concurrency takes a number, not '{count}'"))?;
+                if !(1..=32).contains(&options.concurrency) {
+                    return Err("--concurrency must be between 1 and 32".to_owned());
+                }
+            }
+            "--stop-on-error" => options.stop_on_error = true,
+            "--report" => {
+                let kind = value()?.to_ascii_lowercase();
+                if !matches!(kind.as_str(), "json" | "html" | "junit") {
+                    return Err(format!("--report takes json, html or junit, not '{kind}'"));
+                }
+                options.report = Some(kind);
+            }
+            "--output" => options.output = Some(PathBuf::from(value()?)),
             "--insecure" => options.insecure = true,
             "--no-scripts" => options.scripts = false,
             "--json" => options.json = true,
@@ -128,6 +185,12 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
     options.source = source.ok_or("missing SOURCE")?;
     if options.env.is_some() && options.env_file.is_some() {
         return Err("--env and --env-file cannot be used together".to_owned());
+    }
+    if options.report.is_some() && options.output.is_none() {
+        return Err("--report needs --output".to_owned());
+    }
+    if options.output.is_some() && options.report.is_none() {
+        return Err("--output needs --report".to_owned());
     }
     Ok(options)
 }
@@ -141,7 +204,7 @@ mod tests {
             .chain(args.iter().copied())
             .map(str::to_owned);
         match parse(args)? {
-            Command::Run(options) => Ok(options),
+            Command::Run(options) => Ok(*options),
             other => panic!("{other:?}"),
         }
     }

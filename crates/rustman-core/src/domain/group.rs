@@ -143,6 +143,35 @@ impl ImportedCollection {
         out
     }
 
+    /// Every request inside one folder, including nested folders, in the
+    /// same depth-first order used by a collection run.
+    pub fn requests_for_group(&self, group_id: &str) -> Option<Vec<&SavedRequest>> {
+        fn find<'a>(groups: &'a [ImportedGroup], id: &str) -> Option<&'a ImportedGroup> {
+            for group in groups {
+                if group.id == id {
+                    return Some(group);
+                }
+                if let Some(found) = find(&group.groups, id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        fn walk<'a>(group: &'a ImportedGroup, out: &mut Vec<&'a SavedRequest>) {
+            out.extend(&group.requests);
+            for child in &group.groups {
+                walk(child, out);
+            }
+        }
+
+        find(&self.groups, group_id).map(|group| {
+            let mut requests = Vec::new();
+            walk(group, &mut requests);
+            requests
+        })
+    }
+
     /// [`Self::all_requests`], mutably, in the same order.
     pub fn all_requests_mut(&mut self) -> Vec<&mut SavedRequest> {
         fn walk<'a>(g: &'a mut ImportedGroup, out: &mut Vec<&'a mut SavedRequest>) {
@@ -254,6 +283,14 @@ mod tests {
         assert_eq!(tree.groups[0].groups[0].requests[0].id, "in-a1");
         let order: Vec<_> = tree.all_requests().iter().map(|r| r.id.as_str()).collect();
         assert_eq!(order, ["r1", "r2", "in-a1", "in-b"]);
+        let folder_order: Vec<_> = tree
+            .requests_for_group("a")
+            .expect("folder a")
+            .into_iter()
+            .map(|request| request.id.as_str())
+            .collect();
+        assert_eq!(folder_order, ["in-a1"]);
+        assert!(tree.requests_for_group("missing").is_none());
         let mut tree = tree;
         let order_mut: Vec<_> = tree
             .all_requests_mut()

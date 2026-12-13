@@ -5,6 +5,7 @@ use std::sync::PoisonError;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -15,6 +16,7 @@ use crate::service::{Origin, SendRequestOptions, Service};
 /// Options for a batch run.
 #[derive(Debug, Clone)]
 pub struct RunOptions {
+    pub origin: Origin,
     pub environment_id: Option<String>,
     pub timeout: Option<Duration>,
     /// Parallel requests, clamped to 1..=32.
@@ -25,17 +27,28 @@ pub struct RunOptions {
     /// Concurrent requests get their own environment copy and don't write
     /// it back. Otherwise two tasks would each write a whole stale object.
     pub isolate_environment: bool,
+    pub record_history: bool,
+    pub iterations: usize,
+    pub delay: Duration,
+    pub iteration_data: Vec<HashMap<String, String>>,
+    pub variable_overrides: rustman_core::variables::Variables,
 }
 
 impl Default for RunOptions {
     fn default() -> Self {
         Self {
             environment_id: None,
+            origin: Origin::Gui,
             timeout: None,
             concurrency: 1,
             max_requests: 1000,
             stop_on_error: false,
             isolate_environment: false,
+            record_history: true,
+            iterations: 1,
+            delay: Duration::ZERO,
+            iteration_data: Vec::new(),
+            variable_overrides: Default::default(),
         }
     }
 }
@@ -44,6 +57,7 @@ impl RunOptions {
     fn clamped(mut self) -> Self {
         self.concurrency = self.concurrency.clamp(1, 32);
         self.max_requests = self.max_requests.clamp(1, 1000);
+        self.iterations = self.iterations.clamp(1, 1000);
         self
     }
 }
@@ -54,21 +68,30 @@ pub struct RunResult {
     /// Position in the original request list, so concurrent completion
     /// order never becomes the reporting order.
     pub sequence: usize,
+    pub iteration: usize,
     pub request_id: String,
     pub name: String,
+    pub method: String,
+    pub url: String,
     pub status: Option<u16>,
+    pub body_size: usize,
     pub duration_ms: u64,
     pub tests_passed: usize,
     pub tests_failed: usize,
     pub tests: Vec<rustman_core::script::TestResult>,
     pub script_error: Option<String>,
     pub error: Option<String>,
+    pub variable_issues: Vec<String>,
+    pub logs: Vec<rustman_core::script::ScriptLog>,
     pub history_id: Option<String>,
 }
 
 impl RunResult {
     fn passed(&self) -> bool {
-        self.error.is_none() && self.script_error.is_none() && self.tests_failed == 0
+        self.error.is_none()
+            && self.script_error.is_none()
+            && self.tests_failed == 0
+            && self.status.is_some_and(|status| status < 400)
     }
 }
 
@@ -79,6 +102,8 @@ pub struct RunState {
     pub kind: String,
     /// "running", "completed", "failed", "cancelled" or `stopped_on_error`
     pub status: String,
+    /// No new requests are dispatched. Requests already in flight may finish.
+    pub paused: bool,
     pub started_at_ms: u64,
     pub finished_at_ms: Option<u64>,
     pub total: usize,
@@ -141,6 +166,56 @@ fn now_ms() -> u64 {
         })
 }
 
+#[derive(Clone)]
+pub(crate) struct RunControl {
+    cancel: CancellationToken,
+    pause: watch::Sender<bool>,
+}
+
+impl RunControl {
+    pub(crate) fn new() -> (Self, watch::Receiver<bool>) {
+        let (pause, receiver) = watch::channel(false);
+        (
+            Self {
+                cancel: CancellationToken::new(),
+                pause,
+            },
+            receiver,
+        )
+    }
+
+    fn pause(&self) {
+        self.pause.send_replace(true);
+    }
+
+    fn resume(&self) {
+        self.pause.send_replace(false);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RunPosition {
+    sequence: usize,
+    iteration: usize,
+}
+
+/// Wait while paused, and report `true` when cancellation won the race.
+async fn wait_until_resumed(pause: &mut watch::Receiver<bool>, cancel: &CancellationToken) -> bool {
+    loop {
+        if !*pause.borrow() {
+            return false;
+        }
+        tokio::select! {
+            changed = pause.changed() => {
+                if changed.is_err() {
+                    return true;
+                }
+            }
+            () = cancel.cancelled() => return true,
+        }
+    }
+}
+
 impl Service {
     /// Starts a run and returns at once with its id. `ids` is already
     /// resolved; request order is preserved.
@@ -158,19 +233,16 @@ impl Service {
         }
         let kind = kind.into();
         let mut options = options.clamped();
-        // A collection is usually login → token → business request. Running
-        // its requests in parallel would race the shared environment, so the
-        // kind decides: Collection and Group are always serial; only a list
-        // of already-chosen requests may opt into parallelism.
-        if matches!(kind.as_str(), "collection" | "group") {
-            options.concurrency = 1;
-        }
-        options.isolate_environment = kind == "requests" && options.concurrency > 1;
-        let ids: Vec<String> = ids.into_iter().take(options.max_requests).collect();
+        // Collection and Folder runs default to one worker because scripts
+        // commonly carry a token forward. A caller that explicitly chooses
+        // more workers gets independent environment copies, so concurrent
+        // tasks cannot overwrite each other's stale snapshots.
+        options.isolate_environment = options.concurrency > 1;
+        let base_ids: Vec<String> = ids.into_iter().take(options.max_requests).collect();
         // Every id must exist before a run is created, so a typo doesn't
         // turn into a half-finished run.
         let workspace = self.snapshot().workspace;
-        for id in &ids {
+        for id in &base_ids {
             if !workspace.requests.iter().any(|request| request.id == *id) {
                 return Err(ServiceError::NotFound {
                     kind: "request",
@@ -181,14 +253,24 @@ impl Service {
         let handle = tokio::runtime::Handle::try_current().map_err(|_| {
             ServiceError::Invalid("no async runtime is running to schedule a run".to_owned())
         })?;
+        let mut work = Vec::new();
+        'iterations: for iteration in 0..options.iterations {
+            for id in &base_ids {
+                if work.len() >= options.max_requests {
+                    break 'iterations;
+                }
+                work.push((id.clone(), iteration));
+            }
+        }
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let state = RunState {
             id: run_id.clone(),
             kind,
             status: "running".to_owned(),
+            paused: false,
             started_at_ms: now_ms(),
             finished_at_ms: None,
-            total: ids.len(),
+            total: work.len(),
             completed: 0,
             concurrency: options.concurrency,
             results: Vec::new(),
@@ -198,16 +280,18 @@ impl Service {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(run_id.clone(), state);
-        let cancel = CancellationToken::new();
+        let (control, pause) = RunControl::new();
         self.inner
-            .run_cancels
+            .run_controls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(run_id.clone(), cancel.clone());
+            .insert(run_id.clone(), control.clone());
         let service = self.clone();
         let scheduled = run_id.clone();
         handle.spawn(async move {
-            service.execute_run(&scheduled, ids, options, cancel).await;
+            service
+                .execute_run(&scheduled, work, options, control.cancel.clone(), pause)
+                .await;
         });
         Ok(run_id)
     }
@@ -226,30 +310,83 @@ impl Service {
     }
 
     pub fn cancel_run(&self, id: &str) -> Result<RunState, ServiceError> {
-        let state = self.run_state(id)?;
+        let mut state = self.run_state(id)?;
         if state.status != "running" {
             // Cancelling a finished run is a no-op, not a claim that it was
             // cancelled.
             return Ok(state);
         }
-        if let Some(cancel) = self
+        let controls = self
             .inner
-            .run_cancels
+            .run_controls
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-        {
-            cancel.cancel();
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(cancel) = controls.get(id) {
+            cancel.resume();
+            cancel.cancel.cancel();
+            state.paused = false;
+            self.set_paused_flag(id, false);
         }
+        drop(controls);
         Ok(state)
     }
 
+    /// Stop dispatching new requests. Requests already in flight finish
+    /// normally, and their results are recorded while the run is paused.
+    pub fn pause_run(&self, id: &str) -> Result<RunState, ServiceError> {
+        self.set_run_paused(id, true)
+    }
+
+    /// Resume dispatching from the current request boundary.
+    pub fn resume_run(&self, id: &str) -> Result<RunState, ServiceError> {
+        self.set_run_paused(id, false)
+    }
+
+    fn set_run_paused(&self, id: &str, paused: bool) -> Result<RunState, ServiceError> {
+        let state = self.run_state(id)?;
+        if state.status != "running" {
+            return Ok(state);
+        }
+        let controls = self
+            .inner
+            .run_controls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(control) = controls.get(id) else {
+            drop(controls);
+            return self.run_state(id);
+        };
+        if paused {
+            control.pause();
+        } else {
+            control.resume();
+        }
+        self.set_paused_flag(id, paused);
+        drop(controls);
+        self.run_state(id)
+    }
+
+    fn set_paused_flag(&self, id: &str, paused: bool) {
+        if let Some(state) = self
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(id)
+            && state.status == "running"
+        {
+            state.paused = paused;
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // One loop keeps pause/cancel/result ordering auditable.
     async fn execute_run(
         &self,
         run_id: &str,
-        ids: Vec<String>,
+        work: Vec<(String, usize)>,
         options: RunOptions,
         cancel: CancellationToken,
+        mut pause: watch::Receiver<bool>,
     ) {
         let isolated_environment = options
             .isolate_environment
@@ -260,31 +397,59 @@ impl Service {
             .flatten();
         let mut tasks = JoinSet::new();
         let mut next = 0;
+        let total = work.len();
         let mut saw_failure = false;
         let mut cancel_seen = false;
         let mut recorded = 0_usize;
-        while (next < ids.len() && !(options.stop_on_error && saw_failure)) || !tasks.is_empty() {
-            while tasks.len() < options.concurrency
-                && next < ids.len()
+        while next < total || !tasks.is_empty() {
+            if cancel.is_cancelled() {
+                cancel_seen = true;
+                tasks.abort_all();
+                break;
+            }
+            while !*pause.borrow()
+                && tasks.len() < options.concurrency
+                && next < total
                 && !(options.stop_on_error && saw_failure)
-                && !cancel.is_cancelled()
             {
-                let id = ids[next].clone();
-                let sequence = next;
+                let (id, iteration) = work[next].clone();
+                let position = RunPosition {
+                    sequence: next,
+                    iteration,
+                };
                 next += 1;
                 let service = self.clone();
                 let token = cancel.child_token();
                 let options = options.clone();
                 let environment = isolated_environment.clone();
+                let iteration_data = if options.iteration_data.is_empty() {
+                    HashMap::new()
+                } else {
+                    options.iteration_data[iteration % options.iteration_data.len()].clone()
+                };
+                let delay = options.delay;
+                let first = position.sequence == 0;
                 tasks.spawn(async move {
+                    if delay > Duration::ZERO && !first {
+                        tokio::time::sleep(delay).await;
+                    }
                     service
-                        .run_one(&id, sequence, environment, &options, token)
+                        .run_one(&id, position, environment, iteration_data, &options, token)
                         .await
                 });
             }
             if tasks.is_empty() {
-                break;
+                if next >= total || (options.stop_on_error && saw_failure) {
+                    break;
+                }
+                if wait_until_resumed(&mut pause, &cancel).await {
+                    cancel_seen = true;
+                    tasks.abort_all();
+                    break;
+                }
+                continue;
             }
+            let paused_now = *pause.borrow();
             tokio::select! {
                 joined = tasks.join_next() => {
                     match joined {
@@ -306,11 +471,18 @@ impl Service {
                     tasks.abort_all();
                     break;
                 }
+                changed = pause.changed(), if paused_now => {
+                    if changed.is_err() {
+                        cancel_seen = true;
+                        tasks.abort_all();
+                        break;
+                    }
+                }
             }
         }
-        let cancelled = cancel_seen || (cancel.is_cancelled() && recorded < ids.len());
+        let cancelled = cancel_seen || (cancel.is_cancelled() && recorded < total);
         let stopped_on_error =
-            !cancelled && options.stop_on_error && saw_failure && recorded < ids.len();
+            !cancelled && options.stop_on_error && saw_failure && recorded < total;
         let status = if cancelled {
             "cancelled"
         } else if stopped_on_error {
@@ -339,7 +511,7 @@ impl Service {
 
     fn finish_run(&self, run_id: &str, status: &str) {
         self.inner
-            .run_cancels
+            .run_controls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(run_id);
@@ -351,6 +523,7 @@ impl Service {
             .get_mut(run_id)
         {
             state.finished_at_ms = Some(now_ms());
+            state.paused = false;
             status.clone_into(&mut state.status);
         }
     }
@@ -358,8 +531,9 @@ impl Service {
     async fn run_one(
         &self,
         id: &str,
-        sequence: usize,
+        position: RunPosition,
         environment: Option<rustman_core::domain::environment::AppEnvironment>,
+        iteration_data: HashMap<String, String>,
         options: &RunOptions,
         cancel: CancellationToken,
     ) -> RunResult {
@@ -371,20 +545,22 @@ impl Service {
             environment_id: options.environment_id.clone(),
             timeout: options.timeout,
             body_limit: None,
-            record_history: true,
+            record_history: options.record_history,
             persist_environment: !options.isolate_environment,
+            iteration_variables: rustman_core::variables::Variables::from_pairs(iteration_data),
+            variable_overrides: options.variable_overrides.clone(),
             ..SendRequestOptions::default()
         };
         let outcome = if options.isolate_environment {
             match self.get_request(id) {
                 Ok(saved) => {
-                    self.send_draft(saved, environment, send_options, cancel, Origin::Mcp)
+                    self.send_draft(saved, environment, send_options, cancel, options.origin)
                         .await
                 }
                 Err(error) => Err(error),
             }
         } else {
-            self.send_request(id, send_options, cancel, Origin::Mcp)
+            self.send_request(id, send_options, cancel, options.origin)
                 .await
         };
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -392,30 +568,46 @@ impl Service {
             Ok(outcome) => {
                 let tests_failed = outcome.tests.iter().filter(|test| !test.passed).count();
                 RunResult {
-                    sequence,
+                    sequence: position.sequence,
+                    iteration: position.iteration + 1,
                     request_id: id.to_owned(),
                     name,
+                    method: outcome.request.method.to_string(),
+                    url: outcome.url,
                     status: Some(outcome.response.status),
+                    body_size: outcome.response.body_size,
                     duration_ms,
                     tests_passed: outcome.tests.len().saturating_sub(tests_failed),
                     tests_failed,
                     tests: outcome.tests,
                     script_error: outcome.script_error,
                     error: outcome.response.error,
+                    variable_issues: outcome
+                        .variable_issues
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                    logs: outcome.logs,
                     history_id: outcome.history_id,
                 }
             }
             Err(error) => RunResult {
-                sequence,
+                sequence: position.sequence,
+                iteration: position.iteration + 1,
                 request_id: id.to_owned(),
                 name,
+                method: "?".to_owned(),
+                url: String::new(),
                 status: None,
+                body_size: 0,
                 duration_ms,
                 tests_passed: 0,
                 tests_failed: 0,
                 tests: Vec::new(),
                 script_error: None,
                 error: Some(error.to_string()),
+                variable_issues: Vec::new(),
+                logs: Vec::new(),
                 history_id: None,
             },
         }

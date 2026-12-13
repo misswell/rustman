@@ -7,7 +7,7 @@ use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
 use rustman_core::variables::Variables;
 use rustman_formats::import::{FormatRegistry, ImportOutcome};
-use rustman_service::ServiceSettings;
+use rustman_service::{ServiceSettings, load_persisted_cookie_jar};
 use rustman_store::{SqliteStore, open_app_data, open_read_only};
 use serde::Deserialize;
 
@@ -41,16 +41,21 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         (Some((workspace, global, globals)), settings, cookies_json)
     } else {
         // A collection file can run without a saved workspace.
-        let (settings, cookies_json) = open_read_only(&data_dir)
-            .ok()
-            .map(SqliteStore::from_connection)
-            .map(|store| {
+        let (settings, cookies_json) = match open_read_only(&data_dir) {
+            Ok(connection) => {
+                let store = SqliteStore::from_connection(connection);
+                let (cookies, warning) = load_persisted_cookie_jar(&store, false)
+                    .map_err(|error| format!("saved cookies are unavailable: {error}"))?;
+                if let Some(warning) = warning {
+                    eprintln!("rustman-cli: {warning}");
+                }
                 (
                     ServiceSettings::load_session(&store).unwrap_or_default(),
-                    saved_cookie_json(&store),
+                    cookies,
                 )
-            })
-            .unwrap_or_default();
+            }
+            Err(_) => (ServiceSettings::default(), None),
+        };
         (None, settings, cookies_json)
     };
     let workspace = saved.as_ref().map(|(ws, _, _)| ws);
@@ -137,8 +142,6 @@ fn saved_data(
         global_test_script: String,
         #[serde(default)]
         global_variables_text: String,
-        #[serde(default)]
-        http_cookies_json: Option<String>,
     }
     if !data_dir.join("rustman.db").is_file() {
         return Err(format!(
@@ -149,7 +152,7 @@ fn saved_data(
     let data = open_app_data(data_dir).map_err(|e| e.to_string())?;
     let store = SqliteStore::from_connection(data.conn);
     let workspace = store.load_workspace().map_err(|e| e.to_string())?;
-    let (global, globals, cookies_json) = match store.load_session::<Session>() {
+    let (global, globals) = match store.load_session::<Session>() {
         Ok(Some(session)) => {
             let (globals, errors) = Variables::parse_lines(&session.global_variables_text);
             if !errors.is_empty() {
@@ -161,59 +164,22 @@ fn saved_data(
                     test: session.global_test_script,
                 },
                 globals,
-                session.http_cookies_json,
             )
         }
-        Ok(None) => (Scripts::default(), Variables::default(), None),
+        Ok(None) => (Scripts::default(), Variables::default()),
         Err(e) => {
             eprintln!("rustman-cli: running without the app's global scripts: {e}");
-            (Scripts::default(), Variables::default(), None)
+            (Scripts::default(), Variables::default())
         }
     };
     let settings = ServiceSettings::load_session(&store).unwrap_or_default();
+    let writable = data.read_only.is_none();
+    let (cookies_json, warning) = load_persisted_cookie_jar(&store, writable)
+        .map_err(|error| format!("saved cookies are unavailable: {error}"))?;
+    if let Some(warning) = warning {
+        eprintln!("rustman-cli: {warning}");
+    }
     Ok((workspace, global, globals, settings, cookies_json))
-}
-
-fn saved_cookie_json(store: &impl SessionStore) -> Option<String> {
-    store
-        .load_session::<serde_json::Value>()
-        .ok()
-        .flatten()
-        .and_then(|session| {
-            session
-                .get("http_cookies_json")?
-                .as_str()
-                .map(str::to_owned)
-        })
-}
-
-/// Saves cookies received during a CLI run only when this process can take
-/// the data-directory writer. `false` means there is no saved workspace or
-/// the GUI/another writer owns it.
-pub(crate) fn persist_cookie_jar(data_dir: &Path, cookie_json: &str) -> Result<bool, String> {
-    if !data_dir.join("rustman.db").is_file() {
-        return Ok(false);
-    }
-    let data = open_app_data(data_dir).map_err(|error| error.to_string())?;
-    if data.read_only.is_some() {
-        return Ok(false);
-    }
-    let mut store = SqliteStore::from_connection(data.conn);
-    let mut session = store
-        .load_session::<serde_json::Value>()
-        .map_err(|error| error.to_string())?
-        .unwrap_or_else(|| serde_json::json!({}));
-    let object = session
-        .as_object_mut()
-        .ok_or_else(|| "the saved session isn't a JSON object".to_owned())?;
-    object.insert(
-        "http_cookies_json".to_owned(),
-        serde_json::Value::String(cookie_json.to_owned()),
-    );
-    store
-        .save_session(&session)
-        .map_err(|error| error.to_string())?;
-    Ok(true)
 }
 
 fn saved_collection(ws: &Workspace, name: &str) -> Result<ImportedCollection, String> {

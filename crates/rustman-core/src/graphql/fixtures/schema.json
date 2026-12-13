@@ -1,0 +1,9 @@
+{"data":{"__schema":{"queryType":{"name":"Query"},"mutationType":{"name":"Mutation"},"subscriptionType":null,"unknown":true,"types":[
+ {"kind":"OBJECT","name":"Query","description":"Queries","fields":[{"name":"user","description":"Find a user","args":[{"name":"id","description":"User ID","type":{"kind":"NON_NULL","name":null,"ofType":{"kind":"SCALAR","name":"ID"}}}],"type":{"kind":"OBJECT","name":"User"}}]},
+ {"kind":"OBJECT","name":"Mutation","fields":[{"name":"rename","args":[{"name":"name","type":{"kind":"SCALAR","name":"String"}}],"type":{"kind":"OBJECT","name":"User"}}]},
+ {"kind":"OBJECT","name":"User","fields":[{"name":"name","type":{"kind":"SCALAR","name":"String"}},{"name":"friends","type":{"kind":"LIST","ofType":{"kind":"OBJECT","name":"User"}}},{"name":"role","type":{"kind":"ENUM","name":"Role"}}],"interfaces":[{"kind":"INTERFACE","name":"Node"}]},
+ {"kind":"INTERFACE","name":"Node","fields":[{"name":"id","type":{"kind":"SCALAR","name":"ID"}}],"possibleTypes":[{"kind":"OBJECT","name":"User"}]},
+ {"kind":"UNION","name":"SearchResult","possibleTypes":[{"kind":"OBJECT","name":"User"}]},
+ {"kind":"ENUM","name":"Role","enumValues":[{"name":"ADMIN","description":"Admin"}]},
+ {"kind":"SCALAR","name":"String"},{"kind":"SCALAR","name":"ID"}
+]}}}

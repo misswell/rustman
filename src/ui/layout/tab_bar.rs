@@ -117,7 +117,7 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
         if tab.strip_label.key == key && key != 0 {
             continue;
         }
-        let method = Measured::new(&method_text(tab), TEXT_CAPTION, Face::Mono).width();
+        let method = Measured::new(method_text(tab), TEXT_CAPTION, Face::Mono).width();
         let title = Measured::new(tab_label(tab), TEXT_SM, Face::Regular);
         let (width, budget) = tab_geometry(method, title.width());
         let fitted = title.fitted(budget);
@@ -693,7 +693,7 @@ mod tests {
     fn the_active_tab_wears_the_primary_fill_in_every_theme() {
         for idx in 0..crate::ui::theme::THEMES.len() {
             let t = Tokens::for_theme(idx);
-            let active = tab_style(&t, true, false);
+            let active = tab_style(t, true, false);
             assert_eq!(
                 active.background,
                 Some(Background::Color(t.accent_fill)),
@@ -705,7 +705,7 @@ mod tests {
                 "theme {idx} side border"
             );
             assert_eq!(
-                tab_style(&t, false, false).background,
+                tab_style(t, false, false).background,
                 None,
                 "theme {idx} idle"
             );

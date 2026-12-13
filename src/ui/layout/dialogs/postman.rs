@@ -35,9 +35,9 @@ pub(in crate::ui::layout) fn view<'a>(
     let Some(draft) = editor.current() else {
         return super::Dialog {
             width: super::WIDE,
-            title: super::title(&t, t.tr("Postman metadata", "Postman 元数据")),
+            title: super::title(t, t.tr("Postman metadata", "Postman 元数据")),
             subtitle: Some(super::paragraph(
-                &t,
+                t,
                 t.tr(
                     "Private migration data stays out of Git and default exports.",
                     "迁移所需的私有数据不会进入 Git 或默认导出。",
@@ -47,7 +47,7 @@ pub(in crate::ui::layout) fn view<'a>(
             footer: Vec::new(),
             dismiss: message(Msg::Close),
         }
-        .view(&t);
+        .view(t);
     };
 
     let field_tabs = matches!(
@@ -91,7 +91,7 @@ pub(in crate::ui::layout) fn view<'a>(
 
     let mut templates = row![].spacing(SPACE_XS);
     if draft.content.is_some() {
-        for (label, template) in templates_for(editor.selected, &t) {
+        for (label, template) in templates_for(editor.selected, t) {
             templates = templates
                 .push(button(text(label).size(TEXT_SM)).on_press(message(Msg::Insert(template))));
         }
@@ -116,9 +116,9 @@ pub(in crate::ui::layout) fn view<'a>(
     };
     super::Dialog {
         width: super::WIDE,
-        title: super::title(&t, format!("{} · {picker}", editor.name)),
+        title: super::title(t, format!("{} · {picker}", editor.name)),
         subtitle: Some(super::paragraph(
-            &t,
+            t,
             t.tr(
                 "Changes preserve the original Postman document and are saved atomically.",
                 "修改会保留原始 Postman 文档，并以原子方式保存。",
@@ -126,9 +126,9 @@ pub(in crate::ui::layout) fn view<'a>(
         )),
         body,
         footer: vec![
-            super::cancel(&t, t.tr("Close", "关闭"), message(Msg::Close)),
+            super::cancel(t, t.tr("Close", "关闭"), message(Msg::Close)),
             super::confirm(
-                &t,
+                t,
                 if editor.saving {
                     t.tr("Saving…", "正在保存…")
                 } else {
@@ -139,7 +139,7 @@ pub(in crate::ui::layout) fn view<'a>(
         ],
         dismiss: message(Msg::Close),
     }
-    .view(&t)
+    .view(t)
 }
 
 fn templates_for(field: Field, t: &'static Tokens) -> Vec<(&'static str, Template)> {

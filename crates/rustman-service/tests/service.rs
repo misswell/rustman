@@ -188,6 +188,369 @@ async fn scripts_run_the_way_the_gui_runs_them() {
 }
 
 #[tokio::test]
+async fn imported_postman_scripts_run_pre_request_and_tests() {
+    let service = Service::in_memory(settings()).unwrap();
+    let (url, server) = serve_once(
+        &b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 22\r\nConnection: close\r\n\r\n{\"token\":\"test-token\"}"[..],
+    );
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "JavaScript".into(),
+    );
+    request.method = rustman_core::domain::request::HttpMethod::Post;
+    request.url = format!("{url}/graphql");
+    request.body = "before".into();
+    request.body_type = rustman_core::domain::request::BodyType::Text;
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [
+                    {
+                        "listen": "prerequest",
+                        "script": {"exec": [
+                            "pm.request.upsertHeader(\"X-Env\", pm.environment.get(\"token\"));",
+                            "pm.request.body = \"postman-body\";",
+                            "pm.environment.set(\"next\", \"second\");"
+                        ]}
+                    },
+                    {
+                        "listen": "test",
+                        "script": {"exec": [
+                            "pm.test(\"status\", function () { pm.response.to.have.status(200); });",
+                            "pm.test(\"token\", function () {",
+                            "  pm.expect(pm.response.json().token).to.equal(\"test-token\");",
+                            "});"
+                        ]}
+                    }
+                ]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+    let environment = Some(rustman_core::domain::environment::AppEnvironment {
+        id: "env".into(),
+        name: "Staging".into(),
+        variables: [("token".into(), "from-env".into())].into(),
+        secret_keys: Default::default(),
+        is_active: true,
+    });
+
+    let outcome = service
+        .send_draft(
+            request,
+            environment,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Gui,
+        )
+        .await
+        .unwrap();
+
+    let wire = server.join().unwrap();
+    assert!(
+        wire.to_ascii_lowercase().contains("x-env: from-env"),
+        "{wire}"
+    );
+    assert!(wire.ends_with("\r\n\r\npostman-body"), "{wire}");
+    assert_eq!(
+        outcome
+            .tests
+            .iter()
+            .map(|test| (test.name.as_str(), test.passed))
+            .collect::<Vec<_>>(),
+        [("status", true), ("token", true)]
+    );
+    assert_eq!(
+        outcome
+            .environment
+            .unwrap()
+            .variables
+            .get("next")
+            .map(String::as_str),
+        Some("second")
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn postman_send_request_uses_the_shared_pipeline_without_recursion() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (nested_url, nested_server) = serve_once(
+        &b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 25\r\nConnection: close\r\n\r\n{\"nested\":\"nested-token\"}"[..],
+    );
+    let (outer_url, outer_server) = serve_once(
+        &b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"[..],
+    );
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Nested JavaScript".into(),
+    );
+    request.method = rustman_core::domain::request::HttpMethod::Post;
+    request.url = outer_url;
+    request.body = "before".into();
+    request.body_type = rustman_core::domain::request::BodyType::Text;
+    request.auth_type = rustman_core::domain::request::AuthType::Bearer;
+    request.bearer_token = "opaque-bearer".into();
+    let script = format!(
+        r#"pm.cookies.set("script-cookie", "from-script");
+pm.test("cookie API", function () {{
+  pm.expect(pm.cookies.get("script-cookie")).to.equal("from-script");
+}});
+const nested = await pm.sendRequest({{
+  method: "POST",
+  url: "{nested_url}/nested",
+  headers: {{ "X-Nested": pm.environment.get("token") }},
+  body: {{ raw: JSON.stringify({{ from: pm.environment.get("token") }}) }}
+}});
+pm.request.body = JSON.stringify({{ token: nested.json().nested }});
+pm.environment.set("nested-status", nested.code);"#
+    );
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [script]}
+                }, {
+                    "listen": "test",
+                    "script": {"exec": [
+                        "pm.test(\"outer\", function () { pm.expect(pm.environment.get(\"nested-status\")).to.equal(\"201\"); });"
+                    ]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+    let environment = Some(rustman_core::domain::environment::AppEnvironment {
+        id: "env".into(),
+        name: "Nested".into(),
+        variables: [("token".into(), "from-env".into())].into(),
+        secret_keys: Default::default(),
+        is_active: true,
+    });
+
+    let outcome = service
+        .send_draft(
+            request,
+            environment,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.response.status, 200);
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    assert_eq!(
+        outcome
+            .environment
+            .as_ref()
+            .and_then(|environment| environment.variables.get("nested-status"))
+            .map(String::as_str),
+        Some("201")
+    );
+    assert!(outcome.tests.iter().all(|test| test.passed));
+    let nested_wire = nested_server.join().unwrap();
+    assert!(nested_wire.starts_with("POST /nested "), "{nested_wire}");
+    assert!(
+        nested_wire
+            .to_ascii_lowercase()
+            .contains("authorization: bearer opaque-bearer"),
+        "{nested_wire}"
+    );
+    assert!(
+        nested_wire
+            .to_ascii_lowercase()
+            .contains("cookie: script-cookie=from-script"),
+        "{nested_wire}"
+    );
+    assert!(
+        nested_wire
+            .to_ascii_lowercase()
+            .contains("x-nested: from-env"),
+        "{nested_wire}"
+    );
+    assert!(
+        nested_wire.contains(r#"{"from":"from-env"}"#),
+        "{nested_wire}"
+    );
+    let outer_wire = outer_server.join().unwrap();
+    assert!(
+        outer_wire
+            .to_ascii_lowercase()
+            .contains("cookie: script-cookie=from-script"),
+        "{outer_wire}"
+    );
+    assert!(
+        outer_wire.contains(r#"{"token":"nested-token"}"#),
+        "{outer_wire}"
+    );
+}
+
+#[tokio::test]
+async fn postman_collection_and_global_writes_flow_to_later_runs() {
+    let service = Service::in_memory(settings()).unwrap();
+    let (url, server) = serve_many(2, 200);
+    let document = serde_json::json!({
+        "info": {"name": "Script variables"},
+        "item": [{
+            "name": "Set values",
+            "request": {"method": "GET", "url": "{{base}}/set"},
+            "event": [{
+                "listen": "prerequest",
+                "script": {"exec": [
+                    "pm.collectionVariables.set('shared', 'collection-value');",
+                    "pm.globals.set('global-value', 'global-value');"
+                ]}
+            }]
+        }, {
+            "name": "Read values",
+            "request": {
+                "method": "GET",
+                "url": "{{base}}/read",
+                "header": [
+                    {"key": "X-Shared", "value": "{{shared}}"},
+                    {"key": "X-Global", "value": "{{global-value}}"}
+                ]
+            },
+            "event": [{
+                "listen": "prerequest",
+                "script": {"exec": [
+                    "pm.request.upsertHeader('X-Collection', pm.collectionVariables.get('shared'));",
+                    "pm.request.upsertHeader('X-Global', pm.globals.get('global-value'));"
+                ]}
+            }]
+        }]
+    })
+    .to_string();
+    service
+        .import_postman(&document, None, Origin::Mcp)
+        .await
+        .unwrap();
+    let collection = service.list_collections().into_iter().next().unwrap();
+    let requests: Vec<_> = service
+        .collection_tree(&collection.id)
+        .unwrap()
+        .all_requests()
+        .into_iter()
+        .cloned()
+        .collect();
+    let environment = service
+        .create_environment(
+            "script variables",
+            [("base".to_owned(), url)].into_iter().collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&environment.id), Origin::Mcp)
+        .await
+        .unwrap();
+    for request in requests {
+        let outcome = service
+            .send_request(
+                &request.id,
+                SendRequestOptions::default(),
+                CancellationToken::new(),
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.response.status, 200);
+    }
+    let wires = server.join().unwrap();
+    let second = wires[1].to_ascii_lowercase();
+    assert!(second.contains("x-shared: collection-value"), "{second}");
+    assert!(second.contains("x-global: global-value"), "{second}");
+    assert!(
+        second.contains("x-collection: collection-value"),
+        "{second}"
+    );
+
+    let collection = service.get_collection(&collection.id).unwrap();
+    let variables = collection
+        .postman
+        .as_deref()
+        .and_then(|metadata| metadata.document.get("variable"))
+        .and_then(serde_json::Value::as_array)
+        .unwrap();
+    assert!(variables.iter().any(|row| {
+        row.get("key").and_then(serde_json::Value::as_str) == Some("shared")
+            && row.get("value").and_then(serde_json::Value::as_str) == Some("collection-value")
+    }));
+}
+
+#[tokio::test]
+async fn postman_global_writes_survive_a_data_dir_reopen() {
+    let dir = TempDir::new("postman-global-reopen");
+    let service = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    let (url, server) =
+        serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    let document = serde_json::json!({
+        "info": {"name": "Globals"},
+        "item": [{
+            "name": "Set global",
+            "request": {"method": "GET", "url": url},
+            "event": [{
+                "listen": "prerequest",
+                "script": {"exec": ["pm.globals.set('persisted', 'yes');"]}
+            }]
+        }]
+    })
+    .to_string();
+    service
+        .import_postman(&document, None, Origin::Mcp)
+        .await
+        .unwrap();
+    let request_id = service
+        .list_requests(&RequestFilter::default())
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
+    let outcome = service
+        .send_request(
+            &request_id,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome
+            .globals
+            .iter()
+            .find(|(name, _, _)| *name == "persisted")
+            .map(|(_, value, _)| value),
+        Some("yes")
+    );
+    server.join().unwrap();
+    let globals = service.settings().globals;
+    service.flush().await.unwrap();
+    drop(service);
+    assert!(rustman_service::persist_globals_to_data_dir(dir.path(), &globals).unwrap());
+    let reopened = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    assert_eq!(
+        reopened
+            .settings()
+            .globals
+            .iter()
+            .find(|(name, _, _)| *name == "persisted")
+            .map(|(_, value, _)| value),
+        Some("yes")
+    );
+}
+
+#[tokio::test]
 async fn cancellation_stops_the_request() {
     let service = Service::in_memory(settings()).unwrap();
     let collection = service
@@ -795,10 +1158,7 @@ async fn collection_runs_are_serial_and_report_their_status() {
         .start_run(
             "collection",
             vec![first.id.clone(), second.id.clone()],
-            rustman_service::RunOptions {
-                concurrency: 8,
-                ..rustman_service::RunOptions::default()
-            },
+            rustman_service::RunOptions::default(),
         )
         .unwrap();
     let state = wait_run(&service, &run).await;
@@ -1219,7 +1579,7 @@ async fn session_cookies_from_one_send_are_replayed_to_the_same_origin() {
 #[tokio::test]
 async fn mcp_persists_set_cookie_on_success_error_and_server_failure() {
     let dir = TempDir::new("service-mcp-cookie-statuses");
-    let service = Service::open_owned(dir.path()).await.unwrap();
+    let service = Service::open_owned_for_tests(dir.path()).await.unwrap();
     let collection = service
         .create_collection("Cookie statuses", Origin::Mcp)
         .await
@@ -1261,7 +1621,7 @@ async fn mcp_persists_set_cookie_on_success_error_and_server_failure() {
     service.flush().await.unwrap();
     drop(service);
 
-    let reopened = Service::open_owned(dir.path()).await.unwrap();
+    let reopened = Service::open_owned_for_tests(dir.path()).await.unwrap();
     let names: std::collections::BTreeSet<_> = reopened
         .cookie_records()
         .into_iter()
@@ -1302,7 +1662,7 @@ async fn a_persistent_cookie_saved_by_mcp_is_replayed_after_reopening() {
         wires
     });
 
-    let service = Service::open_owned(dir.path()).await.unwrap();
+    let service = Service::open_owned_for_tests(dir.path()).await.unwrap();
     let collection = service
         .create_collection("Cookie replay", Origin::Mcp)
         .await
@@ -1334,7 +1694,7 @@ async fn a_persistent_cookie_saved_by_mcp_is_replayed_after_reopening() {
     service.flush().await.unwrap();
     drop(service);
 
-    let service = Service::open_owned(dir.path()).await.unwrap();
+    let service = Service::open_owned_for_tests(dir.path()).await.unwrap();
     let second = service
         .send_request(
             &request.id,
@@ -1361,7 +1721,7 @@ async fn a_persistent_cookie_saved_by_mcp_is_replayed_after_reopening() {
 #[tokio::test]
 async fn an_unchanged_mcp_cookie_jar_does_not_write_the_session_again() {
     let dir = TempDir::new("service-mcp-cookie-dirty");
-    let service = Service::open_owned(dir.path()).await.unwrap();
+    let service = Service::open_owned_for_tests(dir.path()).await.unwrap();
     let collection = service
         .create_collection("Cookie writes", Origin::Mcp)
         .await
@@ -1400,8 +1760,8 @@ async fn an_unchanged_mcp_cookie_jar_does_not_write_the_session_again() {
             store
                 .connection()
                 .query_row(
-                    "SELECT saved_at FROM session WHERE key = 'current'",
-                    [],
+                    "SELECT updated_at FROM secure_blobs WHERE kind = ?1",
+                    [rustman_store::SECURE_COOKIE_JAR],
                     |row| row.get::<_, i64>(0),
                 )
                 .map_err(|error| rustman_core::store::StoreError::new(error.to_string()))
@@ -1437,8 +1797,8 @@ async fn an_unchanged_mcp_cookie_jar_does_not_write_the_session_again() {
             store
                 .connection()
                 .query_row(
-                    "SELECT saved_at FROM session WHERE key = 'current'",
-                    [],
+                    "SELECT updated_at FROM secure_blobs WHERE kind = ?1",
+                    [rustman_store::SECURE_COOKIE_JAR],
                     |row| row.get::<_, i64>(0),
                 )
                 .map_err(|error| rustman_core::store::StoreError::new(error.to_string()))

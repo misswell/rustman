@@ -75,6 +75,9 @@ pub async fn dispatch(
         "runs.results" => run_results(service, params),
         "runs.report" => run_report(service, params),
         "runs.cancel" => run_cancel(service, params),
+        "streams.start" => start_stream(service, params),
+        "streams.poll" => poll_stream(service, params),
+        "streams.cancel" => cancel_stream(service, params),
         "import.curl" => import_curl(service, params).await,
         "export.curl" => export_curl(service, params),
         "import.postman" => import_postman(service, params).await,
@@ -717,9 +720,9 @@ struct SendRawParams {
     variables: std::collections::HashMap<String, String>,
 }
 
-async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceError> {
-    let params: SendRawParams = from_params(params)?;
-    service.allow_secrets(params.include_secrets)?;
+fn raw_send_params(
+    params: SendRawParams,
+) -> Result<(RawRequest, SendRequestOptions), ServiceError> {
     let raw = RawRequest {
         method: HttpMethod::from_str(&params.method).map_err(ServiceError::Invalid)?,
         url: params.url,
@@ -759,27 +762,35 @@ async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceErro
         jwt_secret: params.jwt_secret,
         jwt_subject: params.jwt_subject,
     };
+    let options = SendRequestOptions {
+        environment_id: params.environment_id,
+        timeout: params.timeout_ms.map(Duration::from_millis),
+        follow_redirects: params.follow_redirects,
+        body_limit: params.body_limit,
+        record_history: false,
+        persist_environment: true,
+        include_secrets: params.include_secrets,
+        variable_overrides: rustman_core::variables::Variables::from_pairs(params.variables),
+        ..SendRequestOptions::default()
+    };
+    Ok((raw, options))
+}
+
+async fn send_raw(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: SendRawParams = from_params(params)?;
+    service.allow_secrets(params.include_secrets)?;
+    let max_response_bytes = params.max_response_bytes;
+    let include_secrets = params.include_secrets;
+    let (raw, options) = raw_send_params(params)?;
     let outcome = service
         .send_raw(
             raw,
-            SendRequestOptions {
-                environment_id: params.environment_id,
-                timeout: params.timeout_ms.map(Duration::from_millis),
-                follow_redirects: params.follow_redirects,
-                body_limit: params.body_limit,
-                record_history: false,
-                persist_environment: true,
-                include_secrets: params.include_secrets,
-                variable_overrides: rustman_core::variables::Variables::from_pairs(
-                    params.variables,
-                ),
-                ..SendRequestOptions::default()
-            },
+            options,
             tokio_util::sync::CancellationToken::new(),
             Origin::Mcp,
         )
         .await?;
-    outcome_value(outcome, params.max_response_bytes, params.include_secrets)
+    outcome_value(outcome, max_response_bytes, include_secrets)
 }
 
 fn last_response(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1231,22 +1242,38 @@ struct RunCollectionParams {
     max_requests: Option<usize>,
     #[serde(default)]
     stop_on_error: bool,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    delay_ms: Option<u64>,
+    #[serde(default)]
+    iteration_data: Option<Vec<HashMap<String, String>>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_options(
     environment_id: Option<String>,
     timeout_ms: Option<u64>,
     concurrency: Option<usize>,
     max_requests: Option<usize>,
     stop_on_error: bool,
+    iterations: Option<usize>,
+    delay_ms: Option<u64>,
+    iteration_data: Option<Vec<HashMap<String, String>>>,
 ) -> crate::RunOptions {
     crate::RunOptions {
         environment_id,
+        origin: Origin::Mcp,
         timeout: timeout_ms.map(Duration::from_millis),
         concurrency: concurrency.unwrap_or(1),
         max_requests: max_requests.unwrap_or(1000),
         stop_on_error,
         isolate_environment: false,
+        record_history: true,
+        iterations: iterations.unwrap_or(1),
+        delay: Duration::from_millis(delay_ms.unwrap_or(0)),
+        iteration_data: iteration_data.unwrap_or_default(),
+        variable_overrides: Default::default(),
     }
 }
 
@@ -1283,6 +1310,9 @@ async fn run_collection(service: &Service, params: Value) -> Result<Value, Servi
             params.concurrency,
             params.max_requests,
             params.stop_on_error,
+            params.iterations,
+            params.delay_ms,
+            params.iteration_data,
         ),
     )?;
     to_value(&service.run_state(&id)?)
@@ -1301,6 +1331,12 @@ struct RunGroupParams {
     max_requests: Option<usize>,
     #[serde(default)]
     stop_on_error: bool,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    delay_ms: Option<u64>,
+    #[serde(default)]
+    iteration_data: Option<Vec<HashMap<String, String>>>,
 }
 
 async fn run_group(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1328,6 +1364,9 @@ async fn run_group(service: &Service, params: Value) -> Result<Value, ServiceErr
             params.concurrency,
             params.max_requests,
             params.stop_on_error,
+            params.iterations,
+            params.delay_ms,
+            params.iteration_data,
         ),
     )?;
     to_value(&service.run_state(&id)?)
@@ -1355,6 +1394,12 @@ struct RunRequestsParams {
     concurrency: Option<usize>,
     #[serde(default)]
     stop_on_error: bool,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    delay_ms: Option<u64>,
+    #[serde(default)]
+    iteration_data: Option<Vec<HashMap<String, String>>>,
 }
 
 async fn run_requests(service: &Service, params: Value) -> Result<Value, ServiceError> {
@@ -1368,6 +1413,9 @@ async fn run_requests(service: &Service, params: Value) -> Result<Value, Service
             params.concurrency,
             None,
             params.stop_on_error,
+            params.iterations,
+            params.delay_ms,
+            params.iteration_data,
         ),
     )?;
     to_value(&service.run_state(&id)?)
@@ -1444,6 +1492,72 @@ fn run_cancel(service: &Service, params: Value) -> Result<Value, ServiceError> {
         "status": state.status,
         "cancelled": cancelled,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct StartStreamParams {
+    #[serde(flatten)]
+    request: SendRawParams,
+    #[serde(default)]
+    max_events: Option<usize>,
+    #[serde(default)]
+    max_event_bytes: Option<usize>,
+    #[serde(default)]
+    auto_reconnect: bool,
+}
+
+fn start_stream(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: StartStreamParams = from_params(params)?;
+    if params.request.include_secrets {
+        return Err(ServiceError::Invalid(
+            "SSE stream events are always redacted and cannot include secrets".to_owned(),
+        ));
+    }
+    let max_events = params.max_events;
+    let max_event_bytes = params.max_event_bytes;
+    let environment_id = params.request.environment_id.clone();
+    let timeout = params.request.timeout_ms.map(Duration::from_millis);
+    let (raw, options) = raw_send_params(params.request)?;
+    let state = service.start_stream(
+        raw,
+        options,
+        crate::StreamStartOptions {
+            environment_id,
+            timeout,
+            max_events: max_events.unwrap_or(rustman_http::DEFAULT_MAX_EVENTS),
+            max_event_bytes: max_event_bytes.unwrap_or(rustman_http::DEFAULT_MAX_EVENT_BYTES),
+            auto_reconnect: params.auto_reconnect,
+        },
+    )?;
+    to_value(&state)
+}
+
+#[derive(Debug, Deserialize)]
+struct PollStreamParams {
+    stream_id: String,
+    #[serde(default)]
+    after: Option<u64>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+fn poll_stream(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: PollStreamParams = from_params(params)?;
+    to_value(&service.poll_stream(
+        &params.stream_id,
+        params.after.unwrap_or(0),
+        params.limit.unwrap_or(100),
+    )?)
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamIdParams {
+    stream_id: String,
+}
+
+fn cancel_stream(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: StreamIdParams = from_params(params)?;
+    to_value(&service.cancel_stream(&params.stream_id)?)
 }
 
 // -- History comparison -----------------------------------------------------

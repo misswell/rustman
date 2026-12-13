@@ -7,10 +7,12 @@ use rustman_core::domain::model::{Auth, Request};
 use rustman_core::domain::request::ApiKeyLocation;
 use rustman_core::domain::resolved::ResolvedRequest;
 use rustman_core::domain::response::HttpResponse;
+use rustman_core::graphql::Schema as GraphqlSchema;
 use rustman_core::run::{Runner, SendOptions as TransportOptions};
 use rustman_core::script::{ScriptsOutcome, Sent, prepare_with_context, run_tests_for_sent};
 use rustman_core::store::Change;
 use rustman_core::variables::{Scope, VariableContext};
+use rustman_postman_js::{Header, ResponseView, Subrequest};
 use rustman_script::Engine;
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +48,9 @@ struct PreparedExecution<'a, 'r> {
     resolved: ResolvedRequest<'r>,
     url: String,
     model: &'r Request,
+    /// A disposable copy for Postman test scripts. The real request and
+    /// resolved URL stay immutable after the bytes leave.
+    script_model: Request,
     environment: &'a mut Option<AppEnvironment>,
     context: &'a mut VariableContext<'r>,
     settings: &'a ServiceSettings,
@@ -54,6 +59,7 @@ struct PreparedExecution<'a, 'r> {
     request_timeout: Option<std::time::Duration>,
     follow_redirects: bool,
     script_input: Option<Sent>,
+    postman_tests: Vec<serde_json::Map<String, serde_json::Value>>,
     origin: Origin,
 }
 
@@ -140,6 +146,177 @@ impl Service {
             .await
     }
 
+    /// Runs a real `pm.sendRequest` through the same resolver and transport as
+    /// an ordinary request. The base request preserves inherited collection
+    /// auth, while `skip_scripts` prevents recursive user-script execution.
+    pub(crate) async fn send_postman_subrequest(
+        &self,
+        subrequest: Subrequest,
+        mut base: SavedRequest,
+        environment: Option<AppEnvironment>,
+        options: SendRequestOptions,
+        cancel: CancellationToken,
+        origin: Origin,
+    ) -> Result<ResponseView, String> {
+        self.authorize(Action::Send, false)
+            .map_err(|error| format!("{error}"))?;
+        let method = subrequest
+            .method
+            .parse::<rustman_core::domain::request::HttpMethod>()?;
+        base.id = format!("postman-subrequest-{}", uuid::Uuid::new_v4());
+        "Postman pm.sendRequest".clone_into(&mut base.name);
+        base.method = method;
+        base.url = subrequest.url;
+        base.params.clear();
+        base.headers = subrequest
+            .headers
+            .into_iter()
+            .filter(|header| !header.key.trim().is_empty())
+            .map(|header| rustman_core::domain::request::KeyValue {
+                id: uuid::Uuid::new_v4().to_string(),
+                key: header.key,
+                value: header.value,
+                enabled: true,
+            })
+            .collect();
+        base.body = subrequest.body;
+        base.body_type = if base.body.is_empty() {
+            rustman_core::domain::request::BodyType::None
+        } else {
+            rustman_core::domain::request::BodyType::Text
+        };
+        base.form_data_fields.clear();
+        base.pre_request_script.clear();
+        base.test_script.clear();
+        base.postman = None;
+        let mut options = options;
+        options.skip_scripts = true;
+        options.record_history = false;
+        options.persist_environment = false;
+        options.body_limit = None;
+        options.download = None;
+        options.upload = None;
+        options.sse = None;
+        let outcome = self
+            .send_saved(base, environment, options, cancel, origin)
+            .await
+            .map_err(|error| error.to_string())?;
+        let response = outcome.response;
+        if let Some(error) = response.error {
+            return Err(error);
+        }
+        Ok(ResponseView {
+            code: response.status,
+            status: response.status_text,
+            response_time: response.duration_ms,
+            headers: response
+                .headers
+                .into_iter()
+                .map(|(key, value)| Header { key, value })
+                .collect(),
+            body: response.body,
+        })
+    }
+
+    /// Fetch a GraphQL schema through the same resolved request, authentication,
+    /// Cookie, TLS, proxy, timeout and cancellation pipeline as ordinary sends.
+    ///
+    /// This path deliberately skips pre-request/test scripts, history and the
+    /// response cache. A schema refresh must not run user side effects.
+    pub async fn introspect_graphql(
+        &self,
+        request_id: &str,
+        options: SendRequestOptions,
+        cancel: CancellationToken,
+        origin: Origin,
+    ) -> Result<GraphqlSchema, ServiceError> {
+        self.authorize(Action::Send, false)?;
+        let saved = self.get_request(request_id)?;
+        let environment = match options.environment_id.as_deref() {
+            Some(id) => Some(self.get_environment(id)?),
+            None => self.active_environment(),
+        };
+        self.introspect_graphql_draft(saved, environment, options, cancel, origin)
+            .await
+    }
+
+    /// Fetch a schema for an unsaved GUI draft while still resolving inherited
+    /// collection auth, environment values and the shared network policy.
+    pub async fn introspect_graphql_draft(
+        &self,
+        mut saved: SavedRequest,
+        environment: Option<AppEnvironment>,
+        options: SendRequestOptions,
+        cancel: CancellationToken,
+        origin: Origin,
+    ) -> Result<GraphqlSchema, ServiceError> {
+        self.authorize(Action::Send, false)?;
+        saved.body_type = rustman_core::domain::request::BodyType::GraphQL;
+        rustman_core::graphql::INTROSPECTION_QUERY.clone_into(&mut saved.body);
+        saved.graphql_variables.clear();
+        saved.pre_request_script.clear();
+        saved.test_script.clear();
+        let settings = self.settings();
+        let request_timeout = saved.timeout_ms.map(std::time::Duration::from_millis);
+        let follow_redirects = options.follow_redirects.unwrap_or(saved.follow_redirects);
+        let collection = self.apply_collection_auth(&mut saved);
+        let model = Request::from(saved);
+        let mut context =
+            VariableContext::new(environment.as_ref(), collection.as_ref(), &settings.globals)
+                .with_overrides(Scope::Iteration, options.iteration_variables.clone())
+                .with_overrides(Scope::Local, options.local_variables.clone())
+                .with_overrides(Scope::Request, options.variable_overrides.clone());
+        let (resolved, issues) = model.resolve_with(&mut context);
+        if !issues.is_empty() {
+            return Err(ServiceError::Invalid(format!(
+                "Schema refresh was not sent: {}",
+                issues
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        let url = resolved.full_url();
+        let cookie_snapshot = if origin != Origin::Cli {
+            self.cookie_jar_json().ok()
+        } else {
+            None
+        };
+        let execution = ExecutionContext {
+            url: &url,
+            settings: &settings,
+            options: &options,
+            sse: None,
+            cancel: &cancel,
+            request_timeout,
+            follow_redirects,
+        };
+        check_url(&settings.network, &url, true).await?;
+        let response = self.execute_resolved(resolved, &execution).await?;
+        let warnings = self
+            .persist_entrypoint_cookie_changes(origin, cookie_snapshot)
+            .await;
+        if let Some(warning) = warnings.into_iter().next() {
+            log::warn!("{warning}");
+        }
+        if let Some(error) = response.error.as_deref() {
+            return Err(ServiceError::Transport(error.to_owned()));
+        }
+        if !(200..300).contains(&response.status) {
+            return Err(ServiceError::Transport(format!(
+                "GraphQL introspection returned HTTP {}",
+                response.status
+            )));
+        }
+        GraphqlSchema::parse(&response.body).map_err(|error| {
+            ServiceError::Invalid(format!(
+                "the GraphQL introspection response was invalid: {error}"
+            ))
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
     async fn send_saved(
         &self,
         mut saved: SavedRequest,
@@ -151,6 +328,11 @@ impl Service {
         let settings = self.settings();
         let request_timeout = saved.timeout_ms.map(std::time::Duration::from_millis);
         let follow_redirects = options.follow_redirects.unwrap_or(saved.follow_redirects);
+        let (postman_pre, postman_tests) = if options.skip_scripts {
+            (Vec::new(), Vec::new())
+        } else {
+            self.postman_events(&saved)
+        };
         let collection = self.apply_collection_auth(&mut saved);
         let mut model = Request::from(saved);
         let mut context =
@@ -158,13 +340,37 @@ impl Service {
                 .with_overrides(Scope::Iteration, options.iteration_variables.clone())
                 .with_overrides(Scope::Local, options.local_variables.clone())
                 .with_overrides(Scope::Request, options.variable_overrides.clone());
-        let mut prepared = prepare_with_context(
-            &Engine,
-            &settings.global_pre_request_script,
-            &mut model,
-            env.as_mut(),
-            Some(&mut context),
-        );
+        let mut prepared = if options.skip_scripts {
+            ScriptsOutcome::default()
+        } else {
+            prepare_with_context(
+                &Engine,
+                &settings.global_pre_request_script,
+                &mut model,
+                env.as_mut(),
+                Some(&mut context),
+            )
+        };
+        for metadata in &postman_pre {
+            let postman_prepared = crate::postman_scripts::run(
+                self,
+                origin,
+                metadata,
+                crate::postman_scripts::Phase::PreRequest,
+                &mut model,
+                &mut env,
+                &mut context,
+                None,
+                &cancel,
+            )
+            .await;
+            prepared.logs.extend(postman_prepared.logs);
+            prepared.tests.extend(postman_prepared.tests);
+            prepared.env_changed |= postman_prepared.env_changed;
+            if postman_prepared.error.is_some() {
+                prepared.error = postman_prepared.error;
+            }
+        }
         redact_scripts(&context, &mut prepared);
         if prepared.env_changed {
             context.set_environment(env.as_ref());
@@ -174,6 +380,7 @@ impl Service {
         }
         let request_id = model.id.to_string();
         let output_model = model.clone();
+        let script_model = model.clone();
         let (resolved, variable_issues) = model.resolve_with(&mut context);
         if prepared.error.is_some() || !variable_issues.is_empty() {
             let error = prepared.error.clone().unwrap_or_else(|| {
@@ -191,13 +398,18 @@ impl Service {
                 env,
                 prepared,
                 variable_issues,
+                self.settings().globals,
                 &context,
                 error,
             ));
         }
 
-        let script_input =
-            has_test_scripts(&settings, &model).then(|| Sent::from_resolved(&resolved));
+        let has_postman_tests = postman_tests.iter().any(|metadata| {
+            rustman_core::domain::collection::postman_event_source(metadata, "test").is_some()
+        });
+        let script_input = (!options.skip_scripts
+            && (has_test_scripts(&settings, &model) || has_postman_tests))
+            .then(|| Sent::from_resolved(&resolved));
         let url = resolved.full_url();
         let mut display_url = match &resolved.auth {
             Auth::ApiKey {
@@ -213,6 +425,7 @@ impl Service {
                 resolved,
                 url,
                 model: &model,
+                script_model,
                 environment: &mut env,
                 context: &mut context,
                 settings: &settings,
@@ -221,6 +434,7 @@ impl Service {
                 request_timeout,
                 follow_redirects,
                 script_input,
+                postman_tests,
                 origin,
             })
             .await?;
@@ -331,9 +545,57 @@ impl Service {
         collection.cloned()
     }
 
+    /// Postman order is collection, root-to-leaf folders, request for
+    /// pre-request and request, leaf-to-root folders, collection for tests.
+    #[allow(clippy::type_complexity)]
+    fn postman_events(
+        &self,
+        saved: &SavedRequest,
+    ) -> (
+        Vec<serde_json::Map<String, serde_json::Value>>,
+        Vec<serde_json::Map<String, serde_json::Value>>,
+    ) {
+        let workspace = self
+            .inner
+            .workspace
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut ordered = Vec::new();
+        if let Some(collection) = workspace
+            .collections
+            .iter()
+            .find(|collection| collection.id == saved.collection_id)
+            && let Some(postman) = collection.postman.as_deref()
+        {
+            ordered.push(postman.document.clone());
+        }
+        let mut leaf_to_root = Vec::new();
+        let mut group_id = saved.group_id.as_deref();
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(id) = group_id
+            && seen.insert(id.to_owned())
+        {
+            let Some(group) = workspace.groups.iter().find(|group| group.id == id) else {
+                break;
+            };
+            if let Some(metadata) = group.postman.as_deref() {
+                leaf_to_root.push(metadata.clone());
+            }
+            group_id = (!group.parent_is_collection).then_some(group.parent_id.as_str());
+        }
+        for metadata in leaf_to_root.iter().rev() {
+            ordered.push(metadata.clone());
+        }
+        if let Some(request) = saved.postman.as_deref() {
+            ordered.push(request.item.clone());
+        }
+        let tests = ordered.iter().rev().cloned().collect();
+        (ordered, tests)
+    }
+
     async fn execute_and_test(
         &self,
-        request: PreparedExecution<'_, '_>,
+        mut request: PreparedExecution<'_, '_>,
     ) -> Result<(HttpResponse, ScriptsOutcome, Vec<String>), ServiceError> {
         let origin = request.origin;
         let cookie_snapshot = if origin == Origin::Mcp {
@@ -367,7 +629,7 @@ impl Service {
             Ok(_) => self.execute_resolved(request.resolved, &execution).await,
         };
         let warnings = self
-            .persist_mcp_cookie_changes(origin, cookie_snapshot)
+            .persist_entrypoint_cookie_changes(origin, cookie_snapshot)
             .await;
         let response = response?;
         let mut tests = request
@@ -383,6 +645,26 @@ impl Service {
                     &sent,
                 )
             });
+        for metadata in &request.postman_tests {
+            let postman_tests = crate::postman_scripts::run(
+                self,
+                request.origin,
+                metadata,
+                crate::postman_scripts::Phase::Test,
+                &mut request.script_model,
+                request.environment,
+                request.context,
+                Some(&response),
+                request.cancel,
+            )
+            .await;
+            tests.logs.extend(postman_tests.logs);
+            tests.tests.extend(postman_tests.tests);
+            tests.env_changed |= postman_tests.env_changed;
+            if postman_tests.error.is_some() {
+                tests.error = postman_tests.error;
+            }
+        }
         redact_scripts(request.context, &mut tests);
         if request.options.persist_environment && tests.env_changed {
             self.persist_env(request.environment.as_ref(), request.origin)
@@ -436,6 +718,7 @@ impl Service {
             url: display_url,
             request: sent,
             environment,
+            globals: self.settings().globals,
             response,
             tests: tests.tests,
             logs,
@@ -461,26 +744,22 @@ impl Service {
         Ok(())
     }
 
-    async fn persist_mcp_cookie_changes(
+    async fn persist_entrypoint_cookie_changes(
         &self,
         origin: Origin,
         before: Option<String>,
     ) -> Vec<String> {
-        if origin != Origin::Mcp {
+        if origin == Origin::Cli {
             return Vec::new();
         }
         let Some(before) = before else {
-            return vec![
-                "MCP cookie changes couldn't be checked or saved for this request".to_owned(),
-            ];
+            return vec!["Cookie changes couldn't be checked or saved for this request".to_owned()];
         };
         let after = match self.cookie_jar_json() {
             Ok(json) => json,
             Err(error) => {
-                log::warn!("couldn't inspect MCP cookies after sending: {error}");
-                return vec![
-                    "Cookies changed during the MCP request but couldn't be read".to_owned(),
-                ];
+                log::warn!("couldn't inspect cookies after sending: {error}");
+                return vec!["Cookies changed during the request but couldn't be read".to_owned()];
             }
         };
         if after == before {
@@ -488,15 +767,15 @@ impl Service {
         }
         if !self.writable() {
             return vec![
-                "Cookies changed during the MCP request but can't be saved in the read-only \
+                "Cookies changed during the request but can't be saved in the read-only \
                  workspace; they remain available in memory for this session"
                     .to_owned(),
             ];
         }
         if let Err(error) = self.persist_cookie_jar().await {
-            log::warn!("couldn't save cookies changed by an MCP request: {error}");
+            log::warn!("couldn't save cookies changed by a request: {error}");
             return vec![
-                "Cookies changed during the MCP request but couldn't be saved; they remain \
+                "Cookies changed during the request but couldn't be saved; they remain \
                  available in memory for this session"
                     .to_owned(),
             ];
@@ -549,6 +828,7 @@ fn blocked_outcome(
     environment: Option<AppEnvironment>,
     prepared: ScriptsOutcome,
     variable_issues: Vec<rustman_core::variables::VariableIssue>,
+    globals: rustman_core::variables::Variables,
     context: &VariableContext<'_>,
     error: String,
 ) -> SendOutcome {
@@ -558,6 +838,7 @@ fn blocked_outcome(
         url: rustman_core::secrets::redact_url(&request.url),
         request,
         environment,
+        globals,
         response: HttpResponse {
             error: Some(error),
             ..HttpResponse::default()

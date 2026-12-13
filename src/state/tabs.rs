@@ -153,6 +153,42 @@ impl UploadSelection {
     }
 }
 
+/// The request and workspace context an introspection result belongs to.
+///
+/// This deliberately contains credentials and opaque Postman metadata, so
+/// its `Debug` implementation is redacted. It is never persisted or sent to
+/// a remote server; it only prevents a schema fetched under one endpoint,
+/// identity or variable set from appearing under another.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct GraphqlEnvironmentIdentity {
+    pub(crate) id: String,
+    pub(crate) variables: Vec<(String, String)>,
+    pub(crate) secret_keys: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct GraphqlSchemaIdentity {
+    pub(crate) method: HttpMethod,
+    pub(crate) url: String,
+    pub(crate) params: Vec<(String, String, bool)>,
+    pub(crate) headers: Vec<(String, String, bool)>,
+    pub(crate) auth: rustman_core::domain::model::AuthSettings,
+    pub(crate) timeout_ms: Option<u64>,
+    pub(crate) follow_redirects: bool,
+    pub(crate) collection_id: Option<String>,
+    pub(crate) group_id: Option<String>,
+    pub(crate) collection_postman: Option<String>,
+    pub(crate) folder_postman: Vec<(String, String, bool, Option<String>)>,
+    pub(crate) environment: Option<GraphqlEnvironmentIdentity>,
+    pub(crate) global_variables: String,
+}
+
+impl std::fmt::Debug for GraphqlSchemaIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GraphqlSchemaIdentity(..)")
+    }
+}
+
 pub struct RequestTabState {
     pub id: String,
     pub title: String,
@@ -178,6 +214,19 @@ pub struct RequestTabState {
     /// GraphQL variables pane. Holds JSON text; only sent when `body_type` is
     /// `GraphQL` (the query lives in `body_editor`).
     pub graphql_variables_editor: CodeEditor,
+    /// Transient schema and editor assistance for the GraphQL body. It is
+    /// fetched through the shared service and dies with the tab.
+    pub graphql_schema: Option<rustman_core::graphql::Schema>,
+    /// The context associated with `graphql_schema`. A schema without a
+    /// matching identity is stale and must never be presented as current.
+    pub graphql_schema_identity: Option<GraphqlSchemaIdentity>,
+    /// The context of the introspection job currently in flight.
+    pub graphql_schema_request_identity: Option<GraphqlSchemaIdentity>,
+    pub graphql_schema_loading: bool,
+    pub graphql_schema_error: Option<String>,
+    pub graphql_candidates: Vec<rustman_core::graphql::Candidate>,
+    pub graphql_diagnostics: Vec<rustman_core::graphql::Diagnostic>,
+    pub graphql_documentation: Option<rustman_core::graphql::Candidate>,
     pub form_fields: Vec<FormField>,
     pub force_multipart: bool,
     /// Expanded editors for big form values, by field id. A value too big for
@@ -595,10 +644,7 @@ impl RequestTabState {
     /// The tab as a request: the one conversion from editor state to the
     /// model. Identity is the tab's own; saving sets the collection.
     pub fn to_request(&self) -> rustman_core::domain::model::Request {
-        use rustman_core::domain::model::{
-            ApiKeyAuth, AuthSettings, BasicAuth, BearerAuth, BodySettings, CookieAuth, JwtAuth,
-            Request, Scripts,
-        };
+        use rustman_core::domain::model::{BodySettings, Request, Scripts};
         Request {
             id: self.id.clone().into(),
             collection_id: String::new().into(),
@@ -616,40 +662,7 @@ impl RequestTabState {
                 form: self.form_fields.clone(),
             },
             force_multipart: self.force_multipart,
-            auth: AuthSettings {
-                active: self.auth_type.clone().into(),
-                oauth_profile_id: self.oauth_profile_id.clone(),
-                oauth1: self.oauth1.clone(),
-                aws_sigv4: self.aws_sigv4.clone(),
-                basic: BasicAuth {
-                    user: self.basic_user.clone(),
-                    pass: self.basic_pass.clone(),
-                },
-                digest: BasicAuth {
-                    user: self.digest_user.clone(),
-                    pass: self.digest_pass.clone(),
-                },
-                ntlm: BasicAuth {
-                    user: self.ntlm_user.clone(),
-                    pass: self.ntlm_pass.clone(),
-                },
-                ntlm_domain: self.ntlm_domain.clone(),
-                bearer: BearerAuth {
-                    token: self.bearer_token.clone(),
-                },
-                api_key: ApiKeyAuth {
-                    name: self.api_key_name.clone(),
-                    value: self.api_key_value.clone(),
-                    location: self.api_key_location,
-                },
-                cookie: CookieAuth {
-                    cookies: self.cookie_string.clone(),
-                },
-                jwt: JwtAuth {
-                    secret: self.jwt_secret.clone(),
-                    subject: self.jwt_subject.clone(),
-                },
-            },
+            auth: self.auth_settings(),
             script_cookies: self.cookies.clone(),
             scripts: Scripts {
                 pre_request: self.pre_request_editor.content(),
@@ -658,6 +671,46 @@ impl RequestTabState {
             timeout_ms: self.timeout_ms,
             follow_redirects: self.follow_redirects,
             postman: self.postman.clone(),
+        }
+    }
+
+    pub(crate) fn auth_settings(&self) -> rustman_core::domain::model::AuthSettings {
+        use rustman_core::domain::model::{
+            ApiKeyAuth, AuthSettings, BasicAuth, BearerAuth, CookieAuth, JwtAuth,
+        };
+        AuthSettings {
+            active: self.auth_type.clone().into(),
+            oauth_profile_id: self.oauth_profile_id.clone(),
+            oauth1: self.oauth1.clone(),
+            aws_sigv4: self.aws_sigv4.clone(),
+            basic: BasicAuth {
+                user: self.basic_user.clone(),
+                pass: self.basic_pass.clone(),
+            },
+            digest: BasicAuth {
+                user: self.digest_user.clone(),
+                pass: self.digest_pass.clone(),
+            },
+            ntlm: BasicAuth {
+                user: self.ntlm_user.clone(),
+                pass: self.ntlm_pass.clone(),
+            },
+            ntlm_domain: self.ntlm_domain.clone(),
+            bearer: BearerAuth {
+                token: self.bearer_token.clone(),
+            },
+            api_key: ApiKeyAuth {
+                name: self.api_key_name.clone(),
+                value: self.api_key_value.clone(),
+                location: self.api_key_location,
+            },
+            cookie: CookieAuth {
+                cookies: self.cookie_string.clone(),
+            },
+            jwt: JwtAuth {
+                secret: self.jwt_secret.clone(),
+                subject: self.jwt_subject.clone(),
+            },
         }
     }
 
@@ -722,6 +775,36 @@ impl RequestTabState {
         self.response = Some(resp);
     }
 
+    /// Recompute schema completion, diagnostics and documentation at the
+    /// query editor's current cursor. Called only while editing GraphQL.
+    pub fn refresh_graphql_assistance(&mut self) {
+        let Some(schema) = self.graphql_schema.as_ref() else {
+            self.graphql_candidates.clear();
+            self.graphql_diagnostics.clear();
+            self.graphql_documentation = None;
+            return;
+        };
+        let content = self.body_editor.content();
+        let cursor = graphql_cursor_offset(&content, self.body_editor.cursor_position());
+        self.graphql_candidates = rustman_core::graphql::complete(schema, &content, cursor);
+        self.graphql_diagnostics = rustman_core::graphql::diagnose(Some(schema), &content);
+        self.graphql_documentation = rustman_core::graphql::documentation(schema, &content, cursor);
+    }
+
+    /// Throw away every schema-derived value. The GraphQL query is editor
+    /// text, not schema data, and deliberately remains untouched.
+    pub(crate) fn invalidate_graphql_context(&mut self) {
+        self.jobs.cancel(JobKind::Graphql);
+        self.graphql_schema = None;
+        self.graphql_schema_identity = None;
+        self.graphql_schema_request_identity = None;
+        self.graphql_schema_loading = false;
+        self.graphql_schema_error = None;
+        self.graphql_candidates.clear();
+        self.graphql_diagnostics.clear();
+        self.graphql_documentation = None;
+    }
+
     pub fn new() -> Self {
         Self::from_parts(EditorText::EMPTY)
     }
@@ -742,6 +825,14 @@ impl RequestTabState {
             body_type: BodyType::None,
             body_editor: make_code_editor(text.body, text.body_syntax),
             graphql_variables_editor: make_code_editor(text.graphql_variables, "json"),
+            graphql_schema: None,
+            graphql_schema_identity: None,
+            graphql_schema_request_identity: None,
+            graphql_schema_loading: false,
+            graphql_schema_error: None,
+            graphql_candidates: Vec::new(),
+            graphql_diagnostics: Vec::new(),
+            graphql_documentation: None,
             form_fields: Vec::new(),
             force_multipart: false,
             form_viewers: std::collections::HashMap::new(),
@@ -1386,6 +1477,22 @@ impl RequestTabState {
             })
         }
     }
+}
+
+fn graphql_cursor_offset(content: &str, (line, column): (usize, usize)) -> usize {
+    let mut offset: usize = 0;
+    for (index, text) in content.split_inclusive('\n').enumerate() {
+        if index == line {
+            let line_text = text.strip_suffix('\n').unwrap_or(text);
+            let inside = line_text
+                .char_indices()
+                .nth(column)
+                .map_or(line_text.len(), |(byte, _)| byte);
+            return offset.saturating_add(inside);
+        }
+        offset = offset.saturating_add(text.len());
+    }
+    content.len()
 }
 
 /// What a new tab's editors open on.
@@ -2772,6 +2879,28 @@ mod auth_row_tests {
         assert_eq!(
             (tab.api_key_name.as_str(), tab.api_key_value.as_str()),
             ("X-Token", "Bearer t")
+        );
+    }
+
+    #[test]
+    fn graphql_assistance_uses_the_editor_cursor_and_schema() {
+        let mut tab = RequestTabState::new();
+        tab.body_type = BodyType::GraphQL;
+        tab.body_editor = make_code_editor("query { us", "txt");
+        let _ = tab.body_editor.set_cursor(0, "query { us".chars().count());
+        tab.graphql_schema = Some(
+            rustman_core::graphql::Schema::parse(include_str!(
+                "../../crates/rustman-core/src/graphql/fixtures/schema.json"
+            ))
+            .unwrap(),
+        );
+        tab.refresh_graphql_assistance();
+        assert_eq!(
+            tab.graphql_candidates
+                .iter()
+                .map(|candidate| candidate.name.as_str())
+                .collect::<Vec<_>>(),
+            ["user"]
         );
     }
 }

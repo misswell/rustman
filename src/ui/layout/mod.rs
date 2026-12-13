@@ -107,6 +107,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         SidebarPanel::History => sidebar::history::view(state),
         SidebarPanel::Environments => sidebar::environments::view(state),
         SidebarPanel::Git => sidebar::git::view(state),
+        SidebarPanel::Runner => sidebar::runner::view(state),
     };
     let content_width = state.sidebar_width.clamp(160.0, 600.0);
     row![
@@ -139,7 +140,7 @@ type RailIcon = (SidebarPanel, fn() -> Text<'static>, &'static str);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
-    let top_icons: [RailIcon; 4] = [
+    let top_icons: [RailIcon; 5] = [
         (
             SidebarPanel::Collections,
             icons::collections,
@@ -159,6 +160,11 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             SidebarPanel::Git,
             icons::git_branch,
             t.tr("Source Control", "源代码管理"),
+        ),
+        (
+            SidebarPanel::Runner,
+            icons::play,
+            t.tr("Collection Runner", "集合运行器"),
         ),
     ];
 

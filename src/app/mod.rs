@@ -105,6 +105,7 @@ pub struct AppState {
     pub chrome: Chrome,
     pub window_prefs: WindowPrefs,
     pub sidebar: SidebarState,
+    pub runner: crate::state::runner::RunnerState,
     pub(crate) postman_editor: Option<crate::state::postman::Editor>,
     pub collections: Vec<Collection>,
     /// Folder nodes under collections — `Collection → Backend → Resource`

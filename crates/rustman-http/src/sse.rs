@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustman_core::text::head_capped;
+use serde::Serialize;
 
 use crate::error::SendError;
 
@@ -17,7 +18,7 @@ pub const DEFAULT_MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 
 /// A complete SSE event. `raw` includes comments and field lines exactly as
 /// they arrived, which is what the raw view displays.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SseEvent {
     pub event: Option<String>,
     pub data: String,
@@ -30,7 +31,8 @@ pub struct SseEvent {
 }
 
 /// Connection and event progress delivered while the stream is open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum SseUpdate {
     Connected {
         status: u16,

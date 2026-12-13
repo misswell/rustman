@@ -40,6 +40,7 @@ pub mod http {
                     url,
                     request,
                     environment,
+                    globals: rustman_core::variables::Variables::default(),
                     response,
                     tests: Vec::new(),
                     logs: Vec::new(),

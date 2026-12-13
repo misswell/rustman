@@ -180,19 +180,27 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
     let service = store
         .as_ref()
         .filter(|store| store.writable())
-        .map(|store| {
-            rustman_service::Service::from_store_thread_with_cookies(
+        .and_then(|store| {
+            rustman_service::Service::from_store_thread_secure(
                 store.thread(),
                 service_workspace,
                 Default::default(),
                 &data_dir,
                 true,
-                session
-                    .as_ref()
-                    .and_then(|session| session.http_cookies_json.as_deref()),
             )
+            .map_err(|error| {
+                storage_error = Some(format!("Cookies could not be opened securely: {error}"));
+            })
+            .ok()
         })
         .or_else(|| rustman_service::Service::ephemeral(Default::default()).ok());
+    if status_message.is_none()
+        && let Some(warning) = service
+            .as_ref()
+            .and_then(rustman_service::Service::cookie_storage_warning)
+    {
+        status_message = Some(warning);
+    }
     let cookies = service
         .as_ref()
         .map(rustman_service::Service::cookie_records)
@@ -231,6 +239,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         chrome: crate::app::Chrome::default(),
         window_prefs: crate::app::WindowPrefs::fresh(),
         sidebar: SidebarState::default(),
+        runner: crate::state::runner::RunnerState::default(),
         postman_editor: None,
         collections,
         groups,

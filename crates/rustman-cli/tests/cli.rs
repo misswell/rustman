@@ -103,10 +103,18 @@ fn collection_file(dir: &TempDir) -> String {
 }
 
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustman-cli"))
-        .args(args)
-        .output()
-        .unwrap()
+    command(args).output().unwrap()
+}
+
+fn command(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rustman-cli"));
+    command.args(args).env(
+        "RUSTMAN_TEST_COOKIE_KEY",
+        (0..32)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    );
+    command
 }
 
 fn stdout(output: &Output) -> String {
@@ -427,6 +435,23 @@ fn persistent_cookies_from_one_cli_run_are_sent_by_the_next() {
             .to_ascii_lowercase()
             .contains("cookie: sid=cli-cookie"),
         "{heads:?}"
+    );
+    let store = SqliteStore::open(dir.path()).unwrap();
+    assert!(
+        rustman_store::load_secure_blob(store.connection(), rustman_store::SECURE_COOKIE_JAR,)
+            .unwrap()
+            .is_some()
+    );
+    let session = store
+        .load_session::<serde_json::Value>()
+        .unwrap()
+        .unwrap_or_default();
+    assert!(session.get("http_cookies_json").is_none());
+    let database = std::fs::read(dir.path().join("rustman.db")).unwrap();
+    assert!(
+        !database
+            .windows(b"cli-cookie".len())
+            .any(|window| window == b"cli-cookie")
     );
 }
 
@@ -869,4 +894,203 @@ fn cli_uses_local_client_certificate_settings_for_saved_and_file_collections() {
             assert!(!stderr(&output).contains(path.to_str().unwrap()));
         }
     }
+}
+
+#[test]
+fn iteration_data_drives_requests_from_csv_and_json() {
+    let dir = TempDir::new("cli-iteration-data");
+    let file = collection_file(&dir);
+    for (extension, data) in [
+        ("csv", "token\nalpha\nbeta\n"),
+        ("json", "[{\"token\":\"alpha\"},{\"token\":\"beta\"}]"),
+    ] {
+        let data_path = dir.path().join(format!("data.{extension}"));
+        std::fs::write(&data_path, data).unwrap();
+        let (base, server) = serve();
+        let output = cli(&[
+            "run",
+            &file,
+            "--request",
+            "Healthy",
+            "--var",
+            &format!("base={base}"),
+            "--data",
+            data_path.to_str().unwrap(),
+            "--iterations",
+            "3",
+            "--json",
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let received = heads(&server);
+        assert_eq!(received.len(), 3);
+        for (head, token) in received.iter().zip(["alpha", "beta", "alpha"]) {
+            assert!(
+                head.to_ascii_lowercase()
+                    .contains(&format!("x-token: {token}")),
+                "{head}"
+            );
+        }
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["total"], 3);
+        assert_eq!(json["failed"], 0);
+    }
+}
+
+#[test]
+fn runner_options_validate_and_stop_after_error() {
+    let dir = TempDir::new("cli-run-options");
+    let file = collection_file(&dir);
+    for (flag, value) in [
+        ("--iterations", "0"),
+        ("--concurrency", "0"),
+        ("--concurrency", "33"),
+        ("--delay", "invalid"),
+    ] {
+        let output = cli(&["run", &file, flag, value]);
+        assert!(!output.status.success());
+        assert!(stderr(&output).contains(flag), "{}", stderr(&output));
+    }
+    let (base, server) = serve();
+    let start = std::time::Instant::now();
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "token=x",
+        "--iterations",
+        "2",
+        "--concurrency",
+        "1",
+        "--delay",
+        "150",
+        "--stop-on-error",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(heads(&server).len(), 2);
+    assert!(start.elapsed() >= Duration::from_millis(140));
+    assert!(stdout(&output).ends_with("2 requests, 1 failed\n"));
+}
+
+#[test]
+fn file_reports_contain_iteration_assertions_and_logs() {
+    let dir = TempDir::new("cli-file-reports");
+    let (collection, _) = collection();
+    let mut pass = request(&collection, "Pass & check", "/ok", 0);
+    pass.test_script =
+        "print(\"hello & log\")\ntest(\"status < 300\", response.status == 200)".into();
+    let mut fail = request(&collection, "Fail", "/fail", 1);
+    fail.test_script = "test(\"status is 200\", response.status == 200)".into();
+    let file = dir.path().join("report-input.json");
+    std::fs::write(
+        &file,
+        native_export(
+            &ImportedCollection {
+                collection,
+                requests: vec![pass, fail],
+                groups: Vec::new(),
+            },
+            ExportOptions::default(),
+        ),
+    )
+    .unwrap();
+    for kind in ["json", "html", "junit"] {
+        let path = dir.path().join(format!("report.{kind}"));
+        let (base, server) = serve();
+        let output = cli(&[
+            "run",
+            file.to_str().unwrap(),
+            "--var",
+            &format!("base={base}"),
+            "--var",
+            "token=x",
+            "--iterations",
+            "2",
+            "--report",
+            kind,
+            "--output",
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert_eq!(heads(&server).len(), 4);
+        let text = std::fs::read_to_string(path).unwrap();
+        if kind == "json" {
+            let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                (
+                    report["total"].as_u64(),
+                    report["passed"].as_u64(),
+                    report["failed"].as_u64()
+                ),
+                (Some(4), Some(2), Some(2))
+            );
+            assert_eq!(report["requests"][0]["status"], 200);
+            assert!(report["requests"][0]["duration_ms"].is_u64());
+            assert_eq!(report["requests"][0]["tests"][0]["name"], "status < 300");
+            assert_eq!(report["requests"][0]["logs"][0]["text"], "hello & log");
+            assert_eq!(report["requests"][2]["iteration"], 2);
+        } else {
+            for value in [
+                "200",
+                "500",
+                "status &lt; 300",
+                "hello &amp; log",
+                "iteration",
+                "2",
+            ] {
+                assert!(
+                    text.to_lowercase().contains(&value.to_lowercase()),
+                    "missing {value}: {text}"
+                );
+            }
+            if kind == "html" {
+                assert!(text.contains("4 requests, 2 passed, 2 failed"));
+            } else {
+                assert!(text.contains("tests=\"4\" failures=\"2\""));
+            }
+        }
+    }
+}
+
+#[test]
+fn concurrency_starts_two_requests_before_either_finishes() {
+    let dir = TempDir::new("cli-concurrency");
+    let file = collection_file(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut streams = Vec::new();
+        while streams.len() < 2 && std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((stream, _)) => streams.push(stream),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("accept failed: {error}"),
+            }
+        }
+        let count = streams.len();
+        for mut stream in streams {
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        }
+        count
+    });
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "token=x",
+        "--concurrency",
+        "2",
+    ]);
+    assert_eq!(server.join().unwrap(), 2, "requests did not overlap");
+    assert!(output.status.success(), "{}", stderr(&output));
 }

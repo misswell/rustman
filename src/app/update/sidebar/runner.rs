@@ -1,0 +1,505 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
+
+use iced::Task;
+
+use crate::app::AppState;
+use crate::message::{Message, RunnerMsg, SidebarMsg};
+
+pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
+    match msg {
+        RunnerMsg::CollectionSelected(id) => {
+            state.runner.collection_id = Some(id);
+            state.runner.folder_id = None;
+            state.runner.run_id = None;
+            state.runner.run = None;
+        }
+        RunnerMsg::FolderSelected(id) => {
+            state.runner.folder_id = (!id.is_empty()).then_some(id);
+            state.runner.run_id = None;
+            state.runner.run = None;
+        }
+        RunnerMsg::EnvironmentSelected(id) => {
+            state.runner.environment_id = (!id.is_empty()).then_some(id);
+        }
+        RunnerMsg::IterationsChanged(value) => state.runner.iterations = value,
+        RunnerMsg::DelayChanged(value) => state.runner.delay_ms = value,
+        RunnerMsg::ConcurrencyChanged(value) => state.runner.concurrency = value,
+        RunnerMsg::StopOnErrorToggled(value) => state.runner.stop_on_error = value,
+        RunnerMsg::ChooseDataFile => return choose_data_file(),
+        RunnerMsg::DataFileLoaded(result) => match result {
+            Ok(Some((file_name, rows))) => {
+                state.runner.data_file_name = Some(file_name);
+                state.runner.iteration_data = rows;
+                state.runner.error = None;
+            }
+            Ok(None) => {}
+            Err(error) => state.runner.error = Some(error),
+        },
+        RunnerMsg::ClearDataFile => {
+            state.runner.data_file_name = None;
+            state.runner.iteration_data.clear();
+        }
+        RunnerMsg::Start => return start(state),
+        RunnerMsg::Started(result) => match result {
+            Ok(run_id) => {
+                state.runner.run_id = Some(run_id.clone());
+                state.runner.error = None;
+                return poll(state, run_id);
+            }
+            Err(error) => state.runner.error = Some(error),
+        },
+        RunnerMsg::Pause => return set_paused(state, true),
+        RunnerMsg::Resume => return set_paused(state, false),
+        RunnerMsg::Cancel => {
+            let Some(service) = state.service.clone() else {
+                return Task::none();
+            };
+            let Some(run_id) = state.runner.run_id.clone() else {
+                return Task::none();
+            };
+            return Task::perform(
+                async move {
+                    service
+                        .cancel_run(&run_id)
+                        .map_err(|error| error.to_string())
+                },
+                |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Ticked(result))),
+            );
+        }
+        RunnerMsg::Ticked(result) => match result {
+            Ok(run) => {
+                let running = run.status == "running";
+                let run_id = state
+                    .runner
+                    .run_id
+                    .clone()
+                    .unwrap_or_else(|| run.id.clone());
+                state.runner.run = Some(run);
+                state.runner.error = None;
+                if running {
+                    return poll(state, run_id);
+                }
+            }
+            Err(error) => {
+                state.runner.error = Some(error);
+            }
+        },
+    }
+    Task::none()
+}
+
+fn start(state: &mut AppState) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        state.runner.error = Some("The shared workspace service isn't available.".to_owned());
+        return Task::none();
+    };
+    let iterations = match state.runner.iterations.parse::<usize>() {
+        Ok(value) if (1..=1000).contains(&value) => value,
+        _ => {
+            state.runner.error = Some("Iterations must be between 1 and 1000.".to_owned());
+            return Task::none();
+        }
+    };
+    let delay_ms = match state.runner.delay_ms.parse::<u64>() {
+        Ok(value) => value,
+        Err(_) => {
+            state.runner.error = Some("Delay must be milliseconds.".to_owned());
+            return Task::none();
+        }
+    };
+    let concurrency = match state.runner.concurrency.parse::<usize>() {
+        Ok(value) if (1..=32).contains(&value) => value,
+        _ => {
+            state.runner.error = Some("Concurrency must be between 1 and 32.".to_owned());
+            return Task::none();
+        }
+    };
+    let collection_id = state.runner.collection_id.clone().or_else(|| {
+        state
+            .collections
+            .first()
+            .map(|collection| collection.id.clone())
+    });
+    let Some(collection_id) = collection_id else {
+        state.runner.error = Some("Create a collection before running it.".to_owned());
+        return Task::none();
+    };
+    let (kind, ids) = match service.collection_tree(&collection_id) {
+        Ok(tree) => match state.runner.folder_id.as_deref() {
+            Some(folder_id) => match tree.requests_for_group(folder_id) {
+                Some(requests) => (
+                    "folder",
+                    requests
+                        .into_iter()
+                        .map(|request| request.id.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                None => {
+                    state.runner.error =
+                        Some("The selected folder is no longer in this collection.".to_owned());
+                    return Task::none();
+                }
+            },
+            None => (
+                "collection",
+                tree.all_requests()
+                    .into_iter()
+                    .map(|request| request.id.clone())
+                    .collect::<Vec<_>>(),
+            ),
+        },
+        Err(error) => {
+            state.runner.error = Some(error.to_string());
+            return Task::none();
+        }
+    };
+    if ids.is_empty() {
+        state.runner.error = Some("The collection has no requests.".to_owned());
+        return Task::none();
+    }
+    state.runner.collection_id = Some(collection_id);
+    state.runner.run = None;
+    state.runner.error = None;
+    let environment_id = state.runner.environment_id.clone();
+    let stop_on_error = state.runner.stop_on_error;
+    let iteration_data = state.runner.iteration_data.clone();
+    Task::perform(
+        async move {
+            service
+                .start_run(
+                    kind,
+                    ids,
+                    rustman_service::RunOptions {
+                        origin: rustman_service::Origin::Gui,
+                        environment_id,
+                        concurrency,
+                        stop_on_error,
+                        record_history: true,
+                        iterations,
+                        delay: Duration::from_millis(delay_ms),
+                        iteration_data,
+                        ..rustman_service::RunOptions::default()
+                    },
+                )
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Started(result))),
+    )
+}
+
+fn set_paused(state: &AppState, paused: bool) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    let Some(run_id) = state.runner.run_id.clone() else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            let result = if paused {
+                service.pause_run(&run_id)
+            } else {
+                service.resume_run(&run_id)
+            };
+            result.map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Ticked(result))),
+    )
+}
+
+/// Pick CSV/JSON iteration data and parse it into transient rows. Only the
+/// display name enters app state; the selected path is dropped here.
+fn choose_data_file() -> Task<Message> {
+    Task::perform(
+        async {
+            let file = rfd::AsyncFileDialog::new()
+                .set_title("Choose Runner iteration data")
+                .add_filter("CSV or JSON", &["csv", "json"])
+                .pick_file()
+                .await?;
+            let name = file.file_name();
+            let result = match crate::services::files::read_capped(
+                file.path(),
+                ITERATION_FILE_LIMIT,
+            )
+            .await
+            {
+                Err(error) => Err(error.describe(&name, ITERATION_FILE_LIMIT)),
+                Ok(bytes) => match String::from_utf8(bytes) {
+                    Err(_) => Err(format!("{name} isn't UTF-8 text.")),
+                    Ok(text) => match parse_iteration_data(&name, &text) {
+                        Ok(rows) => Ok((name, rows)),
+                        Err(error) => Err(error),
+                    },
+                },
+            };
+            Some(result)
+        },
+        |result| match result {
+            Some(Ok((file_name, rows))) => Message::Sidebar(SidebarMsg::Runner(
+                RunnerMsg::DataFileLoaded(Ok(Some((file_name, rows)))),
+            )),
+            Some(Err(error)) => {
+                Message::Sidebar(SidebarMsg::Runner(RunnerMsg::DataFileLoaded(Err(error))))
+            }
+            None => Message::Sidebar(SidebarMsg::Runner(RunnerMsg::DataFileLoaded(Ok(None)))),
+        },
+    )
+}
+
+const ITERATION_FILE_LIMIT: usize = 10 * 1024 * 1024;
+const ITERATION_ROW_LIMIT: usize = 1000;
+
+fn parse_iteration_data(
+    file_name: &str,
+    text: &str,
+) -> Result<Vec<HashMap<String, String>>, String> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let rows = match extension.as_str() {
+        "json" => parse_json_rows(text)?,
+        "csv" => parse_csv_rows(text)?,
+        _ => return Err(format!("{file_name}: iteration data must be CSV or JSON.")),
+    };
+    if rows.is_empty() {
+        return Err(format!("{file_name}: iteration data is empty."));
+    }
+    if rows.len() > ITERATION_ROW_LIMIT {
+        return Err(format!(
+            "{file_name}: iteration data has {} rows; the limit is {ITERATION_ROW_LIMIT}.",
+            rows.len()
+        ));
+    }
+    Ok(rows)
+}
+
+fn parse_json_rows(text: &str) -> Result<Vec<HashMap<String, String>>, String> {
+    let values: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(text)
+        .map_err(|error| format!("iteration JSON is invalid: {error}"))?;
+    Ok(values
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|(key, value)| {
+                    let value = match value {
+                        serde_json::Value::String(value) => value,
+                        other => other.to_string(),
+                    };
+                    (key, value)
+                })
+                .collect()
+        })
+        .collect())
+}
+
+fn parse_csv_rows(text: &str) -> Result<Vec<HashMap<String, String>>, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut records = Vec::new();
+    let mut record = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut after_quote = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if quoted {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    quoted = false;
+                    after_quote = true;
+                }
+            } else {
+                field.push(ch);
+            }
+            continue;
+        }
+        if after_quote {
+            match ch {
+                ',' => {
+                    record.push(finish_csv_field(&mut field));
+                    after_quote = false;
+                }
+                '\n' | '\r' => {
+                    if ch == '\r' && chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    record.push(finish_csv_field(&mut field));
+                    records.push(std::mem::take(&mut record));
+                    after_quote = false;
+                }
+                value if value.is_whitespace() => {}
+                _ => return Err("iteration CSV has text after a closing quote.".to_owned()),
+            }
+            continue;
+        }
+        match ch {
+            '"' if field.trim().is_empty() => {
+                field.clear();
+                quoted = true;
+            }
+            ',' => record.push(finish_csv_field(&mut field)),
+            '\n' | '\r' => {
+                if ch == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                record.push(finish_csv_field(&mut field));
+                if !record.iter().all(String::is_empty) {
+                    records.push(std::mem::take(&mut record));
+                } else {
+                    record.clear();
+                }
+            }
+            value => field.push(value),
+        }
+    }
+    if quoted {
+        return Err("iteration CSV has an unclosed quoted field.".to_owned());
+    }
+    if !field.is_empty() || !record.is_empty() || after_quote {
+        record.push(finish_csv_field(&mut field));
+        if !record.iter().all(String::is_empty) {
+            records.push(record);
+        }
+    }
+    let Some(headers) = records.first().cloned() else {
+        return Err("iteration CSV has no header.".to_owned());
+    };
+    if headers.iter().any(String::is_empty) {
+        return Err("iteration CSV has an empty header.".to_owned());
+    }
+    let mut unique = std::collections::HashSet::new();
+    if headers.iter().any(|header| !unique.insert(header.as_str())) {
+        return Err("iteration CSV has duplicate headers.".to_owned());
+    }
+    records
+        .into_iter()
+        .skip(1)
+        .map(|row| {
+            if row.len() > headers.len() {
+                return Err(format!(
+                    "iteration CSV row has {} values but {} headers.",
+                    row.len(),
+                    headers.len()
+                ));
+            }
+            Ok(headers
+                .iter()
+                .enumerate()
+                .map(|(index, header)| {
+                    (header.clone(), row.get(index).cloned().unwrap_or_default())
+                })
+                .collect())
+        })
+        .collect()
+}
+
+fn finish_csv_field(field: &mut String) -> String {
+    std::mem::take(field).trim().to_owned()
+}
+
+fn poll(state: &AppState, run_id: String) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            service
+                .run_state(&run_id)
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Ticked(result))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn runner_data_accepts_json_scalars_and_quoted_csv() {
+        let json = parse_iteration_data(
+            "rows.json",
+            r#"[{"name":"one","attempts":2,"enabled":true}]"#,
+        )
+        .unwrap();
+        assert_eq!(json[0]["name"], "one");
+        assert_eq!(json[0]["attempts"], "2");
+        assert_eq!(json[0]["enabled"], "true");
+
+        let csv = parse_iteration_data(
+            "rows.csv",
+            " name , note ,empty\n one , \"hello, world\" ,\n",
+        )
+        .unwrap();
+        assert_eq!(csv[0]["name"], "one");
+        assert_eq!(csv[0]["note"], "hello, world");
+        assert_eq!(csv[0]["empty"], "");
+    }
+
+    #[test]
+    fn runner_data_rejects_ambiguous_or_empty_csv() {
+        assert_eq!(
+            parse_iteration_data("bad.csv", "name,name\none,two\n").unwrap_err(),
+            "iteration CSV has duplicate headers."
+        );
+        assert_eq!(
+            parse_iteration_data("empty.csv", "name\n").unwrap_err(),
+            "empty.csv: iteration data is empty."
+        );
+    }
+
+    #[test]
+    fn data_file_loading_is_transient_and_clearable() {
+        let dir = TempDir::new("runner-data-state");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let rows = vec![HashMap::from([("name".to_owned(), "one".to_owned())])];
+        let _ = handle(
+            &mut state,
+            RunnerMsg::DataFileLoaded(Ok(Some(("rows.csv".to_owned(), rows.clone())))),
+        );
+        assert_eq!(state.runner.data_file_name.as_deref(), Some("rows.csv"));
+        assert_eq!(state.runner.iteration_data, rows);
+        let session =
+            serde_json::to_string(&crate::app::session::session_from_state(&state)).unwrap();
+        assert!(
+            !session.contains("rows.csv"),
+            "the iteration file name must not enter the saved session"
+        );
+
+        let _ = handle(&mut state, RunnerMsg::ClearDataFile);
+        assert!(state.runner.data_file_name.is_none());
+        assert!(state.runner.iteration_data.is_empty());
+    }
+
+    #[test]
+    fn a_poll_draws_the_paused_state_without_changing_the_run_status() {
+        let dir = TempDir::new("runner-paused-state");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let run = rustman_service::RunState {
+            id: "run-1".to_owned(),
+            kind: "collection".to_owned(),
+            status: "running".to_owned(),
+            paused: true,
+            started_at_ms: 1,
+            finished_at_ms: None,
+            total: 2,
+            completed: 1,
+            concurrency: 1,
+            results: Vec::new(),
+        };
+        let _ = handle(&mut state, RunnerMsg::Ticked(Ok(run)));
+        let run = state.runner.run.as_ref().expect("run state");
+        assert!(run.paused);
+        assert_eq!(run.status, "running");
+        assert_eq!(run.completed, 1);
+    }
+}

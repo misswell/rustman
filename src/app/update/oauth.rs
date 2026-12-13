@@ -71,14 +71,15 @@ pub(super) fn handle(state: &mut AppState, msg: OAuthMsg) -> Task<Message> {
                 .cloned();
             state.oauth.show(profile);
         }
-        OAuthMsg::SecretChanged(secret) if writable && !state.oauth.has_edits() => {
-            if state
-                .oauth
-                .saved_profile()
-                .is_some_and(|p| p.config.client_auth != ClientAuth::None)
-            {
-                state.oauth.secret = secret;
-            }
+        OAuthMsg::SecretChanged(secret)
+            if writable
+                && !state.oauth.has_edits()
+                && state
+                    .oauth
+                    .saved_profile()
+                    .is_some_and(|p| p.config.client_auth != ClientAuth::None) =>
+        {
+            state.oauth.secret = secret;
         }
         OAuthMsg::Start(operation) => return start(state, operation),
         _ => {}

@@ -20,6 +20,8 @@ pub enum ServiceError {
     ConfirmationRequired(String),
     /// SQLite or the storage thread failed.
     Store(String),
+    /// Cookie encryption or the operating-system credential store failed.
+    CookieStorage(String),
     /// The request failed before a response came back.
     Transport(String),
     /// The network policy refused the target.
@@ -40,6 +42,7 @@ impl ServiceError {
             Self::WorkspaceInUse(_) => "workspace_in_use",
             Self::ConfirmationRequired(_) => "confirmation_required",
             Self::Store(_) => "store_error",
+            Self::CookieStorage(_) => "cookie_storage_error",
             Self::Transport(_) => "transport_error",
             Self::Blocked(_) => "blocked",
             Self::Cancelled => "cancelled",
@@ -57,6 +60,7 @@ impl fmt::Display for ServiceError {
             | Self::WorkspaceInUse(message)
             | Self::ConfirmationRequired(message)
             | Self::Store(message)
+            | Self::CookieStorage(message)
             | Self::Transport(message)
             | Self::Blocked(message)
             | Self::Limit(message) => f.write_str(message),

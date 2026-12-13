@@ -17,6 +17,7 @@ mod history;
 mod requests;
 mod rows;
 mod schema;
+mod secure;
 mod session;
 mod sqlite;
 mod thread;
@@ -39,6 +40,7 @@ pub use data_dir::{
 pub use rows::take_skipped_rows;
 pub use rusqlite::Connection;
 pub use schema::open;
+pub const SECURE_COOKIE_JAR: &str = secure::COOKIE_JAR;
 pub use sqlite::SqliteStore;
 pub use thread::StoreThread;
 
@@ -189,6 +191,28 @@ pub fn back_up_session(conn: &Connection) -> Result<Option<String>, String> {
 /// lenient decoding dropped some.
 pub fn session_array_len(conn: &Connection, path: &str) -> Result<Option<usize>, String> {
     reported(session::array_len(conn, path))
+}
+
+/// The versioned encrypted envelope for a named secure value, if present.
+pub fn load_secure_blob(conn: &Connection, kind: &str) -> Result<Option<String>, String> {
+    reported(secure::load(conn, kind))
+}
+
+/// Saves or replaces a versioned encrypted envelope.
+pub fn save_secure_blob(conn: &Connection, kind: &str, envelope: &str) -> Result<(), String> {
+    reported(secure::save(conn, kind, envelope))
+}
+
+/// Saves the encrypted Cookie Jar and removes its legacy plaintext field in
+/// the same transaction. A failure leaves both the old session and old
+/// secure row untouched.
+pub fn migrate_legacy_cookie_blob(conn: &Connection, envelope: &str) -> Result<(), String> {
+    reported(secure::migrate_legacy_cookie_blob(conn, envelope))
+}
+
+/// Compacts SQLite after an intentional plaintext-to-ciphertext migration.
+pub fn compact_secure_blobs(conn: &Connection) -> Result<(), String> {
+    reported(secure::compact(conn))
 }
 
 /// A collection's requests, by manual order then insertion order.

@@ -4,6 +4,7 @@
 //! I/O.
 
 pub mod domain;
+pub mod graphql;
 pub mod jwt;
 pub mod run;
 pub mod script;

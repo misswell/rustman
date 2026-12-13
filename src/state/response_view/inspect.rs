@@ -95,11 +95,10 @@ pub(crate) struct Panel {
 
 impl Panel {
     pub fn with_problem(problem: Problem) -> Self {
-        let panel = Self {
+        Self {
             result: Some(Err(problem)),
             ..Self::default()
-        };
-        panel
+        }
     }
 
     // Match the recorded send, never the editable URL or the newest entry

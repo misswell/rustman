@@ -1,6 +1,10 @@
 //! End-to-end MCP over an in-memory duplex: discovery, tools, resources and
 //! prompts through the real rmcp client.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::{Duration, Instant};
+
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, GetPromptRequestParams, ReadResourceRequestParams};
 use rustman_mcp::{Backend, RustmanServer};
@@ -18,6 +22,9 @@ const TOOL_NAMES: &[&str] = &[
     "search_requests",
     "send_request",
     "send_raw_request",
+    "start_sse_stream",
+    "poll_sse_stream",
+    "cancel_sse_stream",
     "get_last_response",
     "capture_response_value",
     "list_collections",
@@ -83,6 +90,7 @@ async fn connect_with(
     tokio::task::JoinHandle<()>,
 ) {
     let service = Service::in_memory(settings).expect("in-memory service");
+    service.use_in_memory_cookie_vault_for_tests();
     let server = RustmanServer::new(Backend::Local(service));
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
     let task = tokio::spawn(async move {
@@ -214,6 +222,109 @@ async fn crud_and_environment_tools_reach_the_service() {
         .await
         .expect("delete_collection");
     assert_eq!(deleted.is_error, Some(false));
+
+    client.cancel().await.expect("cancel");
+    task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn mcp_streams_sse_events_before_the_response_ends() {
+    let (client, task) = connect_with(ServiceSettings {
+        permission: PermissionMode::FullAccess,
+        ..ServiceSettings::default()
+    })
+    .await;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind stream fixture");
+    let url = format!("http://{}/events", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 4096];
+        let _ = stream.read(&mut request);
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        stream.write_all(b"id: 1\ndata: first\n\n").unwrap();
+        stream.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        stream.write_all(b"id: 2\ndata: second\n\n").unwrap();
+        stream.flush().unwrap();
+    });
+    let started = client
+        .call_tool(
+            CallToolRequestParams::new("start_sse_stream").with_arguments(
+                json!({
+                    "method": "GET",
+                    "url": url,
+                    "max_events": 8
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("start_sse_stream");
+    assert_ne!(started.is_error, Some(true), "{started:?}");
+    let started = started.structured_content.expect("stream state");
+    let stream_id = started["id"].as_str().unwrap().to_owned();
+
+    let deadline = Instant::now();
+    let first = loop {
+        let polled = client
+            .call_tool(
+                CallToolRequestParams::new("poll_sse_stream").with_arguments(
+                    json!({"stream_id": stream_id.clone(), "after": 0})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            )
+            .await
+            .expect("poll_sse_stream");
+        let poll = polled.structured_content.expect("stream poll");
+        if poll["events"]
+            .as_array()
+            .is_some_and(|events| !events.is_empty())
+        {
+            break poll;
+        }
+        assert!(deadline.elapsed() < Duration::from_secs(3));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(first["events"][0]["data"], "first");
+    assert_eq!(first["events"][0]["raw"], "id: 1\ndata: first\n\n");
+    assert_eq!(first["last_event_id"], "1");
+    assert_eq!(first["next_after"], 1);
+    assert!(matches!(
+        first["status"].as_str(),
+        Some("running" | "completed")
+    ));
+    server.join().unwrap();
+
+    let unsafe_reconnect = client
+        .call_tool(
+            CallToolRequestParams::new("start_sse_stream").with_arguments(
+                json!({
+                    "method": "POST",
+                    "url": "http://127.0.0.1:9/reconnect",
+                    "auto_reconnect": true
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("unsafe reconnect response");
+    assert_eq!(unsafe_reconnect.is_error, Some(true));
+    assert!(
+        unsafe_reconnect
+            .content
+            .iter()
+            .any(|content| format!("{content:?}").contains("Last-Event-ID"))
+    );
 
     client.cancel().await.expect("cancel");
     task.await.expect("server task");

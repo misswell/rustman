@@ -10,8 +10,7 @@ use std::process::ExitCode;
 
 use rustman_core::domain::group::{Group, ImportedCollection};
 use rustman_core::store::Change;
-use rustman_service::{Origin, PermissionMode, SendRequestOptions, Service, ServiceSettings};
-use tokio_util::sync::CancellationToken;
+use rustman_service::{Origin, PermissionMode, Service, ServiceSettings};
 
 use crate::args::{Command, RunOptions, USAGE};
 use crate::report::Outcome;
@@ -64,6 +63,7 @@ impl log::Log for StderrLog {
 
 /// Sends the requests in order, reporting each as it finishes, and returns
 /// how many failed.
+#[allow(clippy::too_many_lines)]
 fn run(options: &RunOptions) -> Result<usize, String> {
     let loaded = source::load(options)?;
     let requests: Vec<(String, String)> = loaded
@@ -91,33 +91,53 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
 
     let output_error = |e: io::Error| format!("cannot write the results: {e}");
-    let (outcomes, cookies_json) = runtime.block_on(async {
+    let ids: Vec<String> = requests.into_iter().map(|(id, _)| id).collect();
+    let (outcomes, cookies_json, globals) = runtime.block_on(async {
         let service = service_for(&loaded, options).await?;
         let mut out = io::stdout().lock();
-        let mut outcomes = Vec::with_capacity(requests.len());
-        for (id, name) in requests {
-            let outcome = service
-                .send_request(
-                    &id,
-                    SendRequestOptions {
-                        environment_id: Some(loaded.env.id.clone()),
-                        timeout: Some(options.timeout),
-                        record_history: false,
-                        variable_overrides: loaded.overrides.clone(),
-                        ..SendRequestOptions::default()
-                    },
-                    CancellationToken::new(),
-                    Origin::Cli,
-                )
-                .await
-                .map_or_else(
-                    |error| Outcome::failed(&name, error.to_string()),
-                    |sent| Outcome::from_send(&name, &sent),
-                );
-            if !options.json {
-                report::line(&mut out, &outcome).map_err(output_error)?;
+        let iteration_data = options
+            .data
+            .as_deref()
+            .map(load_iteration_data)
+            .transpose()?
+            .unwrap_or_default();
+        let run_id = service
+            .start_run(
+                "requests",
+                ids,
+                rustman_service::RunOptions {
+                    origin: Origin::Cli,
+                    environment_id: Some(loaded.env.id.clone()),
+                    timeout: Some(options.timeout),
+                    concurrency: options.concurrency,
+                    stop_on_error: options.stop_on_error,
+                    record_history: false,
+                    iterations: options.iterations,
+                    delay: options.delay,
+                    iteration_data,
+                    variable_overrides: loaded.overrides.clone(),
+                    ..rustman_service::RunOptions::default()
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let mut outcomes = Vec::new();
+        let mut printed = 0;
+        loop {
+            let state = service
+                .run_state(&run_id)
+                .map_err(|error| error.to_string())?;
+            for result in state.results.iter().skip(printed) {
+                let outcome = Outcome::from_run(result);
+                if !options.json {
+                    report::line(&mut out, &outcome).map_err(output_error)?;
+                }
+                outcomes.push(outcome);
             }
-            outcomes.push(outcome);
+            printed = state.results.len();
+            if state.status != "running" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
         if options.json {
             report::json(&mut out, &outcomes)
@@ -126,12 +146,19 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         }
         .map_err(output_error)?;
         out.flush().map_err(output_error)?;
-        Ok::<_, String>((outcomes, service.cookie_jar_json().ok()))
+        Ok::<_, String>((
+            outcomes,
+            service.cookie_jar_json().ok(),
+            service.settings().globals,
+        ))
     })?;
     if let Some(cookies_json) = cookies_json
         && loaded.cookies_json.as_deref().unwrap_or("[]") != cookies_json
     {
-        match source::persist_cookie_jar(&loaded.data_dir, &cookies_json) {
+        match runtime.block_on(Service::persist_cookie_jar_to_data_dir(
+            &loaded.data_dir,
+            &cookies_json,
+        )) {
             Ok(true) => {}
             Ok(false) => eprintln!(
                 "rustman-cli: cookies from this run were not saved because no writable Rustman data directory is available"
@@ -139,7 +166,84 @@ fn run(options: &RunOptions) -> Result<usize, String> {
             Err(error) => eprintln!("rustman-cli: cookies from this run were not saved: {error}"),
         }
     }
+    if globals != loaded.globals {
+        match rustman_service::persist_globals_to_data_dir(&loaded.data_dir, &globals) {
+            Ok(true) => {}
+            Ok(false) => eprintln!(
+                "rustman-cli: Globals from this run were applied in memory but not saved because no writable Rustman data directory is available"
+            ),
+            Err(error) => eprintln!("rustman-cli: Globals from this run were not saved: {error}"),
+        }
+    }
+    if let (Some(kind), Some(path)) = (options.report.as_deref(), options.output.as_deref()) {
+        report::write_report(path, kind, &outcomes)?;
+    }
     Ok(report::failures(&outcomes))
+}
+
+fn load_iteration_data(
+    path: &std::path::Path,
+) -> Result<Vec<std::collections::HashMap<String, String>>, String> {
+    let extension = path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let rows: Vec<std::collections::HashMap<String, String>> = match extension.as_str() {
+        "json" => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            let values: Vec<serde_json::Map<String, serde_json::Value>> =
+                serde_json::from_str(&text)
+                    .map_err(|error| format!("iteration JSON is invalid: {error}"))?;
+            values
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|(key, value)| {
+                            let value = match value {
+                                serde_json::Value::String(value) => value,
+                                other => other.to_string(),
+                            };
+                            (key, value)
+                        })
+                        .collect()
+                })
+                .collect()
+        }
+        "csv" => {
+            let mut reader = csv::ReaderBuilder::new()
+                .trim(csv::Trim::All)
+                .from_path(path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            let headers = reader
+                .headers()
+                .map_err(|error| format!("iteration CSV has no header: {error}"))?
+                .clone();
+            reader
+                .records()
+                .map(|record| {
+                    let record =
+                        record.map_err(|error| format!("iteration CSV is invalid: {error}"))?;
+                    Ok(headers
+                        .iter()
+                        .zip(record.iter())
+                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                        .collect())
+                })
+                .collect::<Result<_, String>>()?
+        }
+        _ => {
+            return Err(format!(
+                "iteration data must be a .json or .csv file, not {}",
+                path.display()
+            ));
+        }
+    };
+    if rows.is_empty() {
+        return Err(format!("iteration data in {} is empty", path.display()));
+    }
+    Ok(rows)
 }
 
 /// Loads the CLI's sources into an in-memory service. The service owns the

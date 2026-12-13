@@ -1,10 +1,16 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use rustman_service::{Origin, RunOptions, Service, validate_openapi};
 use rustman_testkit::{TempDir, serve_ntlm, serve_once};
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 
 async fn wait_for(service: &Service, run_id: &str) -> rustman_service::RunState {
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -16,6 +22,59 @@ async fn wait_for(service: &Service, run_id: &str) -> rustman_service::RunState 
         assert!(Instant::now() < deadline, "run did not finish: {state:?}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+async fn wait_for_count(
+    service: &Service,
+    run_id: &str,
+    completed: usize,
+) -> rustman_service::RunState {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let state = service.run_state(run_id).expect("run state");
+        if state.completed >= completed {
+            return state;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "run did not reach {completed} completed requests: {state:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn gated_server(
+    requests: usize,
+) -> (
+    String,
+    Arc<AtomicUsize>,
+    mpsc::UnboundedSender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&accepted);
+    let (release, mut released) = mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        for _ in 0..requests {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0_u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let Some(()) = released.recv().await else {
+                return;
+            };
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+                )
+                .await;
+        }
+    });
+    (url, accepted, release, server)
 }
 
 #[tokio::test]
@@ -545,6 +604,84 @@ async fn a_run_reports_per_request_results() {
 }
 
 #[tokio::test]
+async fn postman_events_run_in_collection_folder_request_order() {
+    let dir = TempDir::new("service-postman-order");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let (url, server) = serve_once(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}",
+    );
+    let document = serde_json::json!({
+        "info": {"name": "Ordered", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "event": [
+            {"listen": "prerequest", "script": {"exec": ["pm.environment.set('order', 'c');"]}},
+            {"listen": "test", "script": {"exec": ["pm.environment.set('order', pm.environment.get('order') + 'C');"]}}
+        ],
+        "item": [{
+            "name": "Folder",
+            "event": [
+                {"listen": "prerequest", "script": {"exec": ["pm.environment.set('order', pm.environment.get('order') + 'f');"]}},
+                {"listen": "test", "script": {"exec": ["pm.environment.set('order', pm.environment.get('order') + 'F');"]}}
+            ],
+            "item": [{
+                "name": "Request",
+                "request": {"method": "GET", "url": "{{base}}"},
+                "event": [
+                    {"listen": "prerequest", "script": {"exec": ["pm.environment.set('order', pm.environment.get('order') + 'r');"]}},
+                    {"listen": "test", "script": {"exec": ["pm.environment.set('order', pm.environment.get('order') + 'R');"]}}
+                ]
+            }]
+        }]
+    })
+    .to_string();
+    let summary = service
+        .import_postman(&document, None, Origin::Mcp)
+        .await
+        .unwrap();
+    assert_eq!(summary.requests, 1);
+    let collection = service
+        .list_collections()
+        .into_iter()
+        .find(|collection| collection.name == "Ordered")
+        .unwrap();
+    let tree = service.collection_tree(&collection.id).unwrap();
+    let request = tree.all_requests()[0].clone();
+    let environment = service
+        .create_environment(
+            "staging",
+            [("base".to_owned(), url)].into_iter().collect(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&environment.id), Origin::Mcp)
+        .await
+        .unwrap();
+
+    let outcome = service
+        .send_request(
+            &request.id,
+            rustman_service::SendRequestOptions::default(),
+            tokio_util::sync::CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcome.response.status, 200);
+    assert_eq!(
+        outcome
+            .environment
+            .unwrap()
+            .variables
+            .get("order")
+            .map(String::as_str),
+        Some("cfrRFC")
+    );
+    assert!(server.join().unwrap().starts_with("GET "));
+}
+
+#[tokio::test]
 async fn a_run_can_be_cancelled() {
     let dir = TempDir::new("service-run-cancel");
     let service = Service::open_owned(dir.path()).await.unwrap();
@@ -581,6 +718,128 @@ async fn a_run_can_be_cancelled() {
     let state = wait_for(&service, &run).await;
     assert_eq!(state.status, "cancelled");
     drop(server);
+}
+
+#[tokio::test]
+async fn pause_finishes_in_flight_work_and_resume_continues_at_the_next_boundary() {
+    let dir = TempDir::new("service-run-pause");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service.create_collection("Run", Origin::Mcp).await.unwrap();
+    let (url, accepted, release, server) = gated_server(3).await;
+    let mut draft = rustman_service::RequestDraft {
+        name: Some("gated".into()),
+        url: Some(url),
+        ..rustman_service::RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let run = service
+        .start_run(
+            "requests",
+            vec![request.id.clone(); 3],
+            RunOptions {
+                record_history: false,
+                ..RunOptions::default()
+            },
+        )
+        .unwrap();
+
+    let first_accepted = Instant::now() + Duration::from_secs(10);
+    while accepted.load(Ordering::SeqCst) == 0 {
+        assert!(
+            Instant::now() < first_accepted,
+            "the first request never arrived"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let paused = service.pause_run(&run).unwrap();
+    assert_eq!(paused.status, "running");
+    assert!(paused.paused);
+    release.send(()).unwrap();
+    let state = wait_for_count(&service, &run, 1).await;
+    assert!(state.paused, "{state:?}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        1,
+        "a paused run dispatched another request"
+    );
+
+    let resumed = service.resume_run(&run).unwrap();
+    assert!(!resumed.paused);
+    let second_accepted = Instant::now() + Duration::from_secs(10);
+    while accepted.load(Ordering::SeqCst) < 2 {
+        assert!(Instant::now() < second_accepted, "resume did not dispatch");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    release.send(()).unwrap();
+
+    let third_accepted = Instant::now() + Duration::from_secs(10);
+    while accepted.load(Ordering::SeqCst) < 3 {
+        assert!(
+            Instant::now() < third_accepted,
+            "the run stopped after resume"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    release.send(()).unwrap();
+
+    let state = wait_for(&service, &run).await;
+    assert_eq!(state.status, "completed");
+    assert!(!state.paused);
+    assert_eq!(state.completed, 3);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_a_paused_run_terminates_without_dispatching_more() {
+    let dir = TempDir::new("service-run-pause-cancel");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service.create_collection("Run", Origin::Mcp).await.unwrap();
+    let (url, accepted, release, server) = gated_server(2).await;
+    let mut draft = rustman_service::RequestDraft {
+        name: Some("gated".into()),
+        url: Some(url),
+        ..rustman_service::RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let run = service
+        .start_run(
+            "requests",
+            vec![request.id.clone(); 2],
+            RunOptions {
+                record_history: false,
+                ..RunOptions::default()
+            },
+        )
+        .unwrap();
+
+    let first_accepted = Instant::now() + Duration::from_secs(10);
+    while accepted.load(Ordering::SeqCst) == 0 {
+        assert!(
+            Instant::now() < first_accepted,
+            "the first request never arrived"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    service.pause_run(&run).unwrap();
+    let cancelling = service.cancel_run(&run).unwrap();
+    assert!(!cancelling.paused);
+    release.send(()).unwrap();
+
+    let state = wait_for(&service, &run).await;
+    assert_eq!(state.status, "cancelled");
+    assert!(!state.paused);
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    server.abort();
 }
 
 #[tokio::test]

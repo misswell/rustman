@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::app::AppState;
-use crate::app::request_ops::{current_placement, format_body, save_request, send_request};
+use crate::app::request_ops::{
+    current_placement, fetch_graphql_schema, format_body, save_request, send_request,
+};
 use crate::consts::{IMPORT_FILE_LIMIT, PASTE_GUARD_LEN, URL_GUARD_LEN};
 use crate::domain::request::{AuthType, BodyType, sync_params_from_url, sync_url_from_params};
 use crate::jobs::JobKind;
@@ -214,6 +216,21 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::CopyTabCurl(id) => return copy_tab_curl(state, id.clone()),
         _ => {}
     }
+    let target_tab_id = match &msg {
+        RequestMsg::ForTab(tab_id, _) => tab_id.clone(),
+        _ => state.tabs.active_tab().id.clone(),
+    };
+    crate::app::request_ops::invalidate_stale_graphql_context(state, &target_tab_id);
+    let graphql_before = state
+        .tabs
+        .get(&target_tab_id)
+        .filter(|tab| {
+            tab.graphql_schema.is_some()
+                || tab.graphql_schema_loading
+                || tab.graphql_schema_identity.is_some()
+                || tab.graphql_schema_request_identity.is_some()
+        })
+        .map(|tab| crate::app::request_ops::graphql_schema_identity(state, tab));
     let (tab, edit) = match &msg {
         RequestMsg::ForTab(tab_id, edit) => (state.tabs.get_mut(tab_id), &**edit),
         edit => (Some(state.tabs.active_tab_mut()), edit),
@@ -223,6 +240,14 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     let task = apply(state, msg);
     if own_step {
         state.tabs.active_tab_mut().last_edit = None;
+    }
+    if let Some(before) = graphql_before
+        && state.tabs.get(&target_tab_id).is_some_and(|tab| {
+            crate::app::request_ops::graphql_schema_identity(state, tab) != before
+        })
+        && let Some(tab) = state.tabs.get_mut(&target_tab_id)
+    {
+        tab.invalidate_graphql_context();
     }
     task
 }
@@ -406,6 +431,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 };
                 tab.body_editor.set_syntax(syntax);
             }
+            if tab.body_type == BodyType::GraphQL && tab.graphql_schema.is_some() {
+                tab.refresh_graphql_assistance();
+            }
             return for_tab(&tab.id, task, RequestMsg::BodyEdited);
         }
         RequestMsg::GraphQLVariablesEdited(msg) => {
@@ -416,6 +444,29 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.graphql_variables_editor.set_syntax("json");
             let task = tab.graphql_variables_editor.update(&msg);
             return for_tab(&tab.id, task, RequestMsg::GraphQLVariablesEdited);
+        }
+        RequestMsg::GraphQLSchemaRefresh => {
+            return fetch_graphql_schema(state);
+        }
+        RequestMsg::GraphQLCandidateSelected(name) => {
+            if tab.body_type != BodyType::GraphQL {
+                return Task::none();
+            }
+            tab.modified = true;
+            let task = tab
+                .body_editor
+                .update(&iced_code_editor::Message::Paste(name));
+            tab.refresh_graphql_assistance();
+            return for_tab(&tab.id, task, RequestMsg::BodyEdited);
+        }
+        RequestMsg::GraphQLDiagnosticSelected(line, column) => {
+            if tab.body_type != BodyType::GraphQL {
+                return Task::none();
+            }
+            let task = tab
+                .body_editor
+                .set_cursor(line.saturating_sub(1), column.saturating_sub(1));
+            return for_tab(&tab.id, task, RequestMsg::BodyEdited);
         }
         RequestMsg::PreRequestScriptEdited(msg) => {
             if editor_message_edits_content(&msg) {
@@ -852,7 +903,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     Some("The tab was closed before the command finished importing.".to_owned());
                 return Task::none();
             };
-            let (status, reads) = import_into(target, parsed, cmd_len);
+            let (status, reads) = import_into(target, *parsed, cmd_len);
             state.status_message = Some(status);
             return reads;
         }
@@ -1031,6 +1082,11 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 // so switching to JSON highlights an existing buffer.
                 tab.body_editor.set_syntax(body_syntax(&tab.body_type));
                 tab.modified = true;
+                if tab.body_type == BodyType::GraphQL {
+                    tab.refresh_graphql_assistance();
+                } else {
+                    tab.invalidate_graphql_context();
+                }
             }
         }
         RequestMsg::FormFieldAdded => {
@@ -2062,7 +2118,7 @@ mod command_import_tests {
             &mut state,
             RequestMsg::ImportCommandParsed {
                 tab_id: background.clone(),
-                parsed: curl::parse(cmd),
+                parsed: Box::new(curl::parse(cmd)),
                 cmd_len: cmd.len(),
             },
         );
@@ -2092,7 +2148,7 @@ mod command_import_tests {
             &mut state,
             RequestMsg::ImportCommandParsed {
                 tab_id,
-                parsed: curl::parse(&big),
+                parsed: Box::new(curl::parse(&big)),
                 cmd_len: big.len(),
             },
         );
@@ -2885,7 +2941,7 @@ async fn parse_off_thread(
     match tokio::task::spawn_blocking(move || parse(&cmd)).await {
         Ok(parsed) => RequestMsg::ImportCommandParsed {
             tab_id,
-            parsed,
+            parsed: Box::new(parsed),
             cmd_len,
         },
         Err(e) => RequestMsg::ImportCommandFailed(e.to_string()),
@@ -4263,5 +4319,126 @@ mod mirrored_auth_row_tests {
             assert_eq!(tab.auth_type, AuthType::None);
             assert!(tab.headers.is_empty(), "the row is derived, never stored");
         }
+    }
+}
+
+#[cfg(test)]
+mod graphql_cache_tests {
+    use super::*;
+    use crate::domain::collection::{Collection, PostmanCollectionMetadata, SavedRequest};
+    use crate::domain::environment::AppEnvironment;
+    use crate::test_support::TempDir;
+
+    const QUERY: &str = "query { user }";
+
+    fn app(name: &str) -> (TempDir, AppState) {
+        let dir = TempDir::new(name);
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        (dir, state)
+    }
+
+    fn schema() -> rustman_core::graphql::Schema {
+        rustman_core::graphql::Schema::parse(include_str!(
+            "../../../crates/rustman-core/src/graphql/fixtures/schema.json"
+        ))
+        .unwrap()
+    }
+
+    fn prime(state: &mut AppState) {
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.body_type = BodyType::GraphQL;
+            tab.set_url("https://graphql.test/graphql".to_owned());
+            tab.reset_body_editor(QUERY);
+            tab.graphql_schema = Some(schema());
+            tab.graphql_candidates = vec![rustman_core::graphql::Candidate {
+                name: "user".to_owned(),
+                kind: rustman_core::graphql::CandidateKind::Field,
+                description: None,
+                type_name: Some("User".to_owned()),
+            }];
+            tab.graphql_diagnostics = vec![rustman_core::graphql::Diagnostic {
+                message: "old schema diagnostic".to_owned(),
+                position: rustman_core::graphql::Position { line: 1, column: 1 },
+            }];
+        }
+        let identity = {
+            let tab = state.tabs.active_tab();
+            crate::app::request_ops::graphql_schema_identity(state, tab)
+        };
+        state.tabs.active_tab_mut().graphql_schema_identity = Some(identity);
+    }
+
+    fn assert_cleared(state: &AppState) {
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.body_editor.content(), QUERY, "the query is editor text");
+        assert!(tab.graphql_schema.is_none());
+        assert!(tab.graphql_schema_identity.is_none());
+        assert!(tab.graphql_schema_request_identity.is_none());
+        assert!(tab.graphql_candidates.is_empty());
+        assert!(tab.graphql_diagnostics.is_empty());
+        assert!(tab.graphql_documentation.is_none());
+    }
+
+    #[test]
+    fn endpoint_param_header_and_auth_edits_clear_the_schema_cache() {
+        let changes = [
+            (
+                "url",
+                RequestMsg::UrlChanged("https://other.test/graphql".to_owned()),
+            ),
+            ("params", RequestMsg::ParamAdded),
+            ("headers", RequestMsg::HeaderAdded),
+            ("auth", RequestMsg::AuthTypeChanged("bearer".to_owned())),
+            (
+                "auth-value",
+                RequestMsg::BearerTokenChanged("new-token".to_owned()),
+            ),
+        ];
+        for (name, message) in changes {
+            let (_dir, mut state) = app(&format!("graphql-clear-{name}"));
+            prime(&mut state);
+            let _ = handle(&mut state, message);
+            assert_cleared(&state);
+        }
+    }
+
+    #[test]
+    fn environment_and_collection_changes_clear_the_schema_cache() {
+        let (_env_dir, mut env_state) = app("graphql-clear-environment");
+        env_state.environments = vec![AppEnvironment {
+            id: "env".to_owned(),
+            name: "env".to_owned(),
+            variables: [("endpoint".to_owned(), "one".to_owned())].into(),
+            secret_keys: Default::default(),
+            is_active: true,
+        }];
+        prime(&mut env_state);
+        env_state.environments[0]
+            .variables
+            .insert("endpoint".to_owned(), "two".to_owned());
+        let tab_id = env_state.tabs.active_tab().id.clone();
+        crate::app::request_ops::invalidate_stale_graphql_context(&mut env_state, &tab_id);
+        assert_cleared(&env_state);
+
+        let (_collection_dir, mut collection_state) = app("graphql-clear-collection");
+        let collection = Collection::new("collection".to_owned());
+        let collection_id = collection.id.clone();
+        collection_state.collections.push(collection);
+        let mut saved = SavedRequest::new_in(collection_id.clone(), "request".to_owned());
+        saved.url = "https://graphql.test/graphql".to_owned();
+        collection_state.tabs.active_tab_mut().saved_as =
+            Some((collection_id.clone(), saved.id.clone()));
+        collection_state
+            .requests
+            .entry(collection_id)
+            .or_default()
+            .push(saved);
+        prime(&mut collection_state);
+        collection_state.collections[0].postman =
+            Some(Box::new(PostmanCollectionMetadata::default()));
+        let tab_id = collection_state.tabs.active_tab().id.clone();
+        crate::app::request_ops::invalidate_stale_graphql_context(&mut collection_state, &tab_id);
+        assert_cleared(&collection_state);
     }
 }

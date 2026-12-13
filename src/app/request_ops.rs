@@ -10,7 +10,7 @@ use crate::{
     message::{AppMsg, FormatTarget, Message},
     services::format,
     services::http::HttpResult,
-    state::tabs::RequestTabState,
+    state::tabs::{GraphqlEnvironmentIdentity, GraphqlSchemaIdentity, RequestTabState},
 };
 
 use super::AppState;
@@ -73,6 +73,206 @@ fn fail_before_sending(state: &mut AppState, tab_id: &str, error: String) {
 pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let tab_id = state.tabs.active_tab().id.clone();
     start_request(state, tab_id, None)
+}
+
+fn key_value_identity(rows: &[crate::domain::request::KeyValue]) -> Vec<(String, String, bool)> {
+    rows.iter()
+        .map(|row| (row.key.clone(), row.value.clone(), row.enabled))
+        .collect()
+}
+
+fn serialize_postman<T: serde::Serialize>(metadata: Option<&T>) -> Option<String> {
+    metadata.and_then(|metadata| serde_json::to_string(metadata).ok())
+}
+
+/// The exact context a GraphQL schema was fetched for. `RequestTabState` does
+/// not carry its folder id, so recover it from the saved request that the
+/// service will use for inherited collection/folder auth.
+pub(crate) fn graphql_schema_identity(
+    state: &AppState,
+    tab: &RequestTabState,
+) -> GraphqlSchemaIdentity {
+    let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
+    let saved_request = tab
+        .saved_as
+        .as_ref()
+        .and_then(|(collection_id, request_id)| {
+            state
+                .requests
+                .get(collection_id)?
+                .iter()
+                .find(|request| &request.id == request_id)
+        });
+    let group_id = saved_request.and_then(|request| request.group_id.clone());
+    let collection = collection_id.as_deref().and_then(|id| {
+        state
+            .collections
+            .iter()
+            .find(|collection| collection.id == id)
+    });
+    let collection_postman =
+        collection.and_then(|collection| serialize_postman(collection.postman.as_deref()));
+    let folder_postman = match (collection_id.as_deref(), group_id.as_deref()) {
+        (Some(collection_id), Some(group_id)) => rustman_core::domain::group::Group::ancestors(
+            &state.groups,
+            Some(group_id),
+            collection_id,
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .map(|group| {
+            (
+                group.id.clone(),
+                group.parent_id.clone(),
+                group.parent_is_collection,
+                serialize_postman(group.postman.as_deref()),
+            )
+        })
+        .collect(),
+        _ => Vec::new(),
+    };
+    let environment = state.active_env().map(|environment| {
+        let mut variables = environment
+            .variables
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<Vec<_>>();
+        variables.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        GraphqlEnvironmentIdentity {
+            id: environment.id.clone(),
+            variables,
+            secret_keys: environment.secret_keys.iter().cloned().collect(),
+        }
+    });
+    GraphqlSchemaIdentity {
+        method: tab.method.clone(),
+        url: tab.url.clone(),
+        params: key_value_identity(&tab.params),
+        headers: key_value_identity(&tab.headers),
+        auth: tab.auth_settings(),
+        timeout_ms: tab.timeout_ms,
+        follow_redirects: tab.follow_redirects,
+        collection_id,
+        group_id,
+        collection_postman,
+        folder_postman,
+        environment,
+        global_variables: state.global_variables_editor.text(),
+    }
+}
+
+fn graphql_identity_is_stale(tab: &RequestTabState, current: &GraphqlSchemaIdentity) -> bool {
+    (tab.graphql_schema.is_some() && tab.graphql_schema_identity.is_none())
+        || tab
+            .graphql_schema_identity
+            .as_ref()
+            .is_some_and(|identity| identity != current)
+        || tab
+            .graphql_schema_request_identity
+            .as_ref()
+            .is_some_and(|identity| identity != current)
+        || (tab.graphql_schema_loading && tab.graphql_schema_request_identity.is_none())
+}
+
+/// Environment, collection and folder edits arrive outside `RequestMsg`.
+/// Compare their live identity whenever the app handles a later update, and
+/// cancel any schema result from the old context.
+pub(crate) fn invalidate_stale_graphql_context(state: &mut AppState, tab_id: &str) {
+    let stale = state.tabs.get(tab_id).is_some_and(|tab| {
+        let current = graphql_schema_identity(state, tab);
+        graphql_identity_is_stale(tab, &current)
+    });
+    if stale && let Some(tab) = state.tabs.get_mut(tab_id) {
+        tab.invalidate_graphql_context();
+    }
+}
+
+pub(crate) fn invalidate_stale_graphql_schemas(state: &mut AppState) {
+    let stale_ids = state
+        .tabs
+        .tabs
+        .iter()
+        .filter_map(|tab| {
+            if tab.graphql_schema.is_none()
+                && !tab.graphql_schema_loading
+                && tab.graphql_schema_identity.is_none()
+                && tab.graphql_schema_request_identity.is_none()
+            {
+                return None;
+            }
+            let current = graphql_schema_identity(state, tab);
+            graphql_identity_is_stale(tab, &current).then(|| tab.id.clone())
+        })
+        .collect::<Vec<_>>();
+    for tab_id in stale_ids {
+        if let Some(tab) = state.tabs.get_mut(&tab_id) {
+            tab.invalidate_graphql_context();
+        }
+    }
+}
+
+pub(crate) fn fetch_graphql_schema(state: &mut AppState) -> Task<Message> {
+    let tab_id = state.tabs.active_tab().id.clone();
+    invalidate_stale_graphql_context(state, &tab_id);
+    let Some(service) = state.service.clone() else {
+        let tab = state.tabs.active_tab_mut();
+        tab.jobs.cancel(JobKind::Graphql);
+        tab.graphql_schema_request_identity = None;
+        tab.graphql_schema_loading = false;
+        tab.graphql_schema_error = Some("The shared workspace service isn't available.".into());
+        return Task::none();
+    };
+    super::ipc::sync_service_settings(state);
+    let environment = state.active_env().cloned();
+    let identity = {
+        let tab = state.tabs.active_tab();
+        graphql_schema_identity(state, tab)
+    };
+    let tab = state.tabs.active_tab_mut();
+    let mut request = SavedRequest::from(tab.to_request());
+    if let Some((collection_id, _)) = &tab.saved_as {
+        request.collection_id.clone_from(collection_id);
+        request.group_id = state
+            .requests
+            .get(collection_id)
+            .and_then(|requests| {
+                requests
+                    .iter()
+                    .find(|saved| Some(&saved.id) == tab.saved_as.as_ref().map(|(_, id)| id))
+            })
+            .and_then(|saved| saved.group_id.clone());
+    }
+    tab.graphql_schema_loading = true;
+    tab.graphql_schema_error = None;
+    tab.graphql_schema_request_identity = Some(identity.clone());
+    let (generation, cancel) = tab.jobs.start(JobKind::Graphql);
+    Task::perform(
+        async move {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => None,
+                result = service.introspect_graphql_draft(
+                    request,
+                    environment,
+                    SendRequestOptions {
+                        timeout: None,
+                        ..SendRequestOptions::default()
+                    },
+                    cancel.clone(),
+                    Origin::Gui,
+                ) => Some(result.map_err(|error| error.to_string())),
+            }
+        },
+        move |result| match result {
+            Some(result) => Message::App(AppMsg::GraphQLSchemaLoaded {
+                tab_id,
+                generation,
+                identity: Box::new(identity),
+                result,
+            }),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
 }
 
 pub(crate) fn send_and_save(state: &mut AppState) -> Task<Message> {
@@ -157,6 +357,7 @@ fn start_request(
     tab.response = None;
     tab.test_results.clear();
     tab.script_error = None;
+    tab.graphql_diagnostics.clear();
     tab.set_script_logs(Vec::new());
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
 
@@ -321,6 +522,7 @@ fn send_error_result(tab_id: String, error: String) -> HttpResult {
             url: String::new(),
             request: SavedRequest::new_in(String::new(), String::new()),
             environment: None,
+            globals: rustman_core::variables::Variables::default(),
             response: HttpResponse {
                 error: Some(error),
                 ..HttpResponse::default()
@@ -407,6 +609,18 @@ pub(crate) fn save_request(
     request_id: String,
     placement: Placement,
 ) -> Task<Message> {
+    invalidate_stale_graphql_context(state, tab_id);
+    let previous_binding = state.tabs.get(tab_id).and_then(|tab| tab.saved_as.clone());
+    let previous_group = previous_binding
+        .as_ref()
+        .and_then(|(collection_id, saved_id)| {
+            state
+                .requests
+                .get(collection_id)?
+                .iter()
+                .find(|request| &request.id == saved_id)
+                .and_then(|request| request.group_id.clone())
+        });
     let Some(tab) = state.tabs.get_mut(tab_id) else {
         return Task::none();
     };
@@ -416,6 +630,15 @@ pub(crate) fn save_request(
     model.group_id = placement.group_id.clone().map(Into::into);
     model.sort_order = placement.sort_order;
     let req = SavedRequest::from(model);
+    if previous_binding
+        .as_ref()
+        .is_none_or(|(collection_id, saved_id)| {
+            collection_id != &placement.collection_id || saved_id != &request_id
+        })
+        || previous_group != placement.group_id
+    {
+        tab.invalidate_graphql_context();
+    }
     tab.saved_as = Some((placement.collection_id.clone(), request_id.clone()));
     tab.last_edit = None;
     // Saved once the write is queued; one that fails marks the tab unsaved

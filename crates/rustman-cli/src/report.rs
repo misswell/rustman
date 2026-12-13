@@ -1,10 +1,11 @@
 use std::io::{self, Write};
+use std::path::Path;
 
 #[cfg(test)]
 use rustman_core::run::Run;
 use rustman_core::secrets::redact_url;
 use rustman_core::text::human_size;
-use rustman_service::SendOutcome;
+use rustman_service::RunResult;
 use serde::Serialize;
 
 /// How one request went.
@@ -22,6 +23,10 @@ pub(crate) struct Outcome {
     pub(crate) tests: Vec<TestOutcome>,
     pub(crate) variable_issues: Vec<String>,
     pub(crate) passed: bool,
+    #[serde(skip)]
+    pub(crate) iteration: usize,
+    #[serde(skip)]
+    pub(crate) logs: Vec<rustman_core::script::ScriptLog>,
 }
 
 #[derive(Debug, Serialize)]
@@ -55,17 +60,15 @@ impl Outcome {
             error,
             tests,
             variable_issues: Vec::new(),
+            iteration: 1,
+            logs: Vec::new(),
         }
     }
 
-    /// The service returns the request after scripts ran, the response, and
-    /// the same test results the GUI shows. A request fails when nothing
-    /// came back, a script failed, its status is 400 or more, or one of its
-    /// tests failed. The URL's credentials are masked.
-    pub(crate) fn from_send(name: &str, sent: &SendOutcome) -> Self {
-        let response = &sent.response;
-        let error = response.error.clone().or_else(|| sent.script_error.clone());
-        let tests: Vec<TestOutcome> = sent
+    /// Project the shared Runner result into the CLI's stable report shape.
+    pub(crate) fn from_run(result: &RunResult) -> Self {
+        let error = result.error.clone().or_else(|| result.script_error.clone());
+        let tests: Vec<TestOutcome> = result
             .tests
             .iter()
             .map(|test| TestOutcome {
@@ -74,36 +77,20 @@ impl Outcome {
             })
             .collect();
         Self {
-            name: name.to_owned(),
-            method: sent.request.method.to_string(),
-            url: redact_url(&sent.url),
-            status: response.status,
-            duration_ms: response.duration_ms,
-            size: response.body_size,
-            passed: error.is_none() && response.status < 400 && tests.iter().all(|t| t.passed),
+            name: result.name.clone(),
+            method: result.method.clone(),
+            url: redact_url(&result.url),
+            status: result.status.unwrap_or(0),
+            duration_ms: result.duration_ms,
+            size: result.body_size,
+            passed: error.is_none()
+                && result.status.is_some_and(|status| status < 400)
+                && tests.iter().all(|test| test.passed),
             error,
             tests,
-            variable_issues: sent
-                .variable_issues
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-        }
-    }
-
-    /// A request the service refused before it reached the transport.
-    pub(crate) fn failed(name: &str, error: String) -> Self {
-        Self {
-            name: name.to_owned(),
-            method: "?".to_owned(),
-            url: String::new(),
-            status: 0,
-            duration_ms: 0,
-            size: 0,
-            error: Some(error),
-            tests: Vec::new(),
-            variable_issues: Vec::new(),
-            passed: false,
+            variable_issues: result.variable_issues.clone(),
+            iteration: result.iteration,
+            logs: result.logs.clone(),
         }
     }
 }
@@ -166,6 +153,160 @@ pub(crate) fn json(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()>
 
 pub(crate) fn failures(outcomes: &[Outcome]) -> usize {
     outcomes.iter().filter(|o| !o.passed).count()
+}
+
+pub(crate) fn write_report(path: &Path, kind: &str, outcomes: &[Outcome]) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct FileOutcome<'a> {
+        #[serde(flatten)]
+        outcome: &'a Outcome,
+        iteration: usize,
+        logs: &'a [rustman_core::script::ScriptLog],
+    }
+    let requests: Vec<_> = outcomes
+        .iter()
+        .map(|outcome| FileOutcome {
+            outcome,
+            iteration: outcome.iteration,
+            logs: &outcome.logs,
+        })
+        .collect();
+    let bytes = match kind {
+        "json" => serde_json::to_vec_pretty(&serde_json::json!({
+            "requests": requests,
+            "total": outcomes.len(),
+            "passed": outcomes.len() - failures(outcomes),
+            "failed": failures(outcomes),
+            "skipped": 0,
+            "duration_ms": outcomes.iter().map(|outcome| outcome.duration_ms).sum::<u64>(),
+        }))
+        .map_err(|error| format!("cannot serialize JSON report: {error}"))?,
+        "html" => html_report(outcomes).into_bytes(),
+        "junit" => junit_report(outcomes).into_bytes(),
+        other => return Err(format!("unknown report kind '{other}'")),
+    };
+    std::fs::write(path, bytes).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn html_report(outcomes: &[Outcome]) -> String {
+    let mut html = String::from(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Rustman report</title>\
+         <style>body{font-family:system-ui,sans-serif;margin:2rem;color:#202124}\
+         table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.45rem}\
+         .pass{color:#16794b}.fail{color:#b42318}</style></head><body>",
+    );
+    html.push_str(&format!(
+        "<h1>Rustman report</h1><p>{} requests, {} passed, {} failed, 0 skipped</p><table>\
+         <tr><th>Result</th><th>Status</th><th>Duration</th><th>Method</th><th>Name</th><th>Iteration</th><th>Tests</th><th>Logs</th><th>Error</th></tr>",
+        outcomes.len(),
+        outcomes.len() - failures(outcomes),
+        failures(outcomes)
+    ));
+    for outcome in outcomes {
+        let class = if outcome.passed { "pass" } else { "fail" };
+        html.push_str(&format!(
+            "<tr><td class=\"{class}\">{}</td><td>{}</td><td>{} ms</td><td>{}</td><td>{}</td>\
+             <td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            if outcome.passed { "PASS" } else { "FAIL" },
+            outcome.status,
+            outcome.duration_ms,
+            html_escape(&outcome.method),
+            html_escape(&outcome.name),
+            outcome.iteration,
+            html_escape(&test_details(outcome)),
+            html_escape(&log_details(outcome)),
+            html_escape(outcome.error.as_deref().unwrap_or(""))
+        ));
+    }
+    html.push_str("</table></body></html>");
+    html
+}
+
+fn junit_report(outcomes: &[Outcome]) -> String {
+    let failed = failures(outcomes);
+    let seconds = outcomes
+        .iter()
+        .map(|outcome| outcome.duration_ms)
+        .sum::<u64>() as f64
+        / 1000.0;
+    let mut xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <testsuite name=\"Rustman\" tests=\"{}\" failures=\"{failed}\" skipped=\"0\" time=\"{seconds:.3}\">",
+        outcomes.len()
+    );
+    for outcome in outcomes {
+        xml.push_str(&format!(
+            "<testcase name=\"{}\" classname=\"{}\" time=\"{:.3}\">",
+            xml_escape(&outcome.name),
+            xml_escape(&outcome.url),
+            outcome.duration_ms as f64 / 1000.0
+        ));
+        xml.push_str(&format!(
+            "<system-out>{}</system-out>",
+            xml_escape(&format!(
+                "status={} iteration={} tests={} logs={}",
+                outcome.status,
+                outcome.iteration,
+                test_details(outcome),
+                log_details(outcome)
+            ))
+        ));
+        if !outcome.passed {
+            xml.push_str(&format!(
+                "<failure message=\"{}\">{}</failure>",
+                xml_escape(
+                    outcome
+                        .error
+                        .as_deref()
+                        .unwrap_or("request or assertion failed")
+                ),
+                xml_escape(&format!(
+                    "status={} method={} tests={}",
+                    outcome.status,
+                    outcome.method,
+                    outcome.tests.len()
+                ))
+            ));
+        }
+        xml.push_str("</testcase>");
+    }
+    xml.push_str("</testsuite>");
+    xml
+}
+
+fn test_details(outcome: &Outcome) -> String {
+    outcome
+        .tests
+        .iter()
+        .map(|test| {
+            format!(
+                "{}: {}",
+                test.name,
+                if test.passed { "passed" } else { "failed" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn log_details(outcome: &Outcome) -> String {
+    outcome
+        .logs
+        .iter()
+        .map(|log| log.text.as_str())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn xml_escape(text: &str) -> String {
+    html_escape(text).replace('\'', "&apos;")
 }
 
 #[cfg(test)]

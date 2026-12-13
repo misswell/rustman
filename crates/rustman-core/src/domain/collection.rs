@@ -104,6 +104,43 @@ pub struct PostmanRequestMetadata {
     pub request: serde_json::Map<String, serde_json::Value>,
 }
 
+impl PostmanRequestMetadata {
+    /// Concatenate the executable lines of one Postman event. Postman stores
+    /// `script.exec` as either a string or an array of source lines.
+    pub fn event_source(&self, listen: &str) -> Option<String> {
+        postman_event_source(&self.item, listen)
+    }
+}
+
+/// Concatenate the executable source of one Postman event from collection,
+/// folder or request metadata. Postman stores `script.exec` as a string or
+/// a string array.
+pub fn postman_event_source(metadata: &Map<String, Value>, listen: &str) -> Option<String> {
+    let events = metadata.get("event")?.as_array()?;
+    events
+        .iter()
+        .filter(|event| event.get("listen").and_then(Value::as_str) == Some(listen))
+        .filter_map(|event| {
+            let exec = event.get("script")?.get("exec")?;
+            match exec {
+                Value::String(source) => Some(source.clone()),
+                Value::Array(lines) => Some(
+                    lines
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                _ => None,
+            }
+        })
+        .reduce(|mut all, source| {
+            all.push('\n');
+            all.push_str(&source);
+            all
+        })
+}
+
 /// A request as saved in a collection, a history entry or a git file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedRequest {

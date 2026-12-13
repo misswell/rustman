@@ -17,6 +17,7 @@ const MIGRATIONS: &[Migration] = &[
     collection_source,
     history_response,
     postman_metadata,
+    secure_blobs,
 ];
 
 /// Opens (creating if needed) `rustman.db` in `data_dir` and brings its
@@ -145,6 +146,17 @@ fn postman_metadata(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     add_column(tx, "collections", "postman", "TEXT")?;
     add_column(tx, "groups", "postman", "TEXT")?;
     add_column(tx, "environments", "secret_keys", "TEXT")
+}
+
+/// Small opaque encrypted values, kept apart from the rewritten session blob.
+fn secure_blobs(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS secure_blobs (
+             kind TEXT PRIMARY KEY,
+             envelope TEXT NOT NULL,
+             updated_at INTEGER NOT NULL
+         );",
+    )
 }
 
 pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {

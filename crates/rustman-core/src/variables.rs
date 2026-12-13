@@ -132,6 +132,20 @@ impl Variables {
         }
     }
 
+    pub fn remove(&mut self, name: &str) {
+        self.values.remove(name);
+        self.secrets.remove(name);
+    }
+
+    pub fn to_lines(&self) -> String {
+        self.iter()
+            .map(|(name, value, secret)| {
+                format!("{}{name}={value}", if secret { "secret:" } else { "" })
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn from_postman(
         metadata: Option<&crate::domain::collection::PostmanCollectionMetadata>,
     ) -> Self {
@@ -207,6 +221,59 @@ impl<'a> VariableContext<'a> {
         self.scopes.insert(scope, variables);
         self.cache.clear();
         self
+    }
+
+    /// Snapshot one scope for a script host without exposing the context's
+    /// cached expansions or redaction set.
+    pub fn variables_for_scope(&self, scope: Scope) -> Variables {
+        self.scopes.get(&scope).cloned().unwrap_or_default()
+    }
+
+    /// Flattens every active scope using the resolver's precedence. The
+    /// result is used when a nested Postman request must see the same values
+    /// that its parent script does, including earlier script mutations.
+    pub fn effective_variables(&self) -> Variables {
+        let mut effective = Variables::default();
+        for scope in [
+            Scope::Global,
+            Scope::Collection,
+            Scope::Environment,
+            Scope::Iteration,
+            Scope::Local,
+            Scope::Request,
+        ] {
+            if let Some(variables) = self.scopes.get(&scope) {
+                for (name, value, secret) in variables.iter() {
+                    effective.insert(
+                        name.to_owned(),
+                        value.to_owned(),
+                        secret || self.secrets.contains(name),
+                    );
+                }
+            }
+        }
+        effective
+    }
+
+    /// Apply a script's scoped writes and removals, preserving transitive
+    /// secret classification for new values.
+    pub fn apply_script_scope(
+        &mut self,
+        scope: Scope,
+        set: &BTreeMap<String, String>,
+        unset: &[String],
+    ) {
+        let variables = self.scopes.entry(scope).or_default();
+        for name in unset {
+            variables.values.remove(name);
+            variables.secrets.remove(name);
+        }
+        for (name, value) in set {
+            let sensitive = self.secrets.iter().any(|secret| value.contains(secret))
+                || crate::secrets::is_credential_name(name);
+            variables.insert(name.clone(), value.clone(), sensitive);
+        }
+        self.cache.clear();
     }
 
     pub fn set_environment(&mut self, environment: Option<&AppEnvironment>) {

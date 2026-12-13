@@ -167,6 +167,39 @@ impl RustmanServer {
     }
 
     #[tool(
+        name = "start_sse_stream",
+        description = "Open a bounded SSE stream and return a stream_id immediately. Poll with poll_sse_stream while the network connection remains open. Events are redacted by default. Automatic reconnect must be requested explicitly and is rejected when no safe replacement policy exists."
+    )]
+    async fn start_sse_stream(
+        &self,
+        Parameters(input): Parameters<StartSseStreamInput>,
+    ) -> CallToolResult {
+        self.dispatch("streams.start", &input).await
+    }
+
+    #[tool(
+        name = "poll_sse_stream",
+        description = "Return parsed and raw SSE events after the given sequence, plus connection, truncation, Last-Event-ID and terminal status. Use next_after for the next call."
+    )]
+    async fn poll_sse_stream(
+        &self,
+        Parameters(input): Parameters<PollSseStreamInput>,
+    ) -> CallToolResult {
+        self.dispatch("streams.poll", &input).await
+    }
+
+    #[tool(
+        name = "cancel_sse_stream",
+        description = "Cancel an open SSE stream and release its network resources."
+    )]
+    async fn cancel_sse_stream(
+        &self,
+        Parameters(input): Parameters<CancelSseStreamInput>,
+    ) -> CallToolResult {
+        self.dispatch("streams.cancel", &input).await
+    }
+
+    #[tool(
         name = "get_last_response",
         description = "The last response this process kept in memory for a request, if any."
     )]

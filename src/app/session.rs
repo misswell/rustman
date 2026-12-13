@@ -84,10 +84,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         mcp_allow_public: state.mcp_allow_public,
         mcp_denied_hosts: denied_hosts(&state.mcp_denied_hosts_text),
         oauth_profiles: state.oauth.profiles.clone(),
-        http_cookies_json: state
-            .service
-            .as_ref()
-            .and_then(|service| service.cookie_jar_json().ok()),
+        // Cookie persistence goes through the service's encrypted secure
+        // blob. This field remains only to read legacy workspaces.
+        http_cookies_json: None,
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
@@ -194,6 +193,7 @@ fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
         "History" => SidebarPanel::History,
         "Environments" => SidebarPanel::Environments,
         "Git" => SidebarPanel::Git,
+        "Runner" => SidebarPanel::Runner,
         _ => SidebarPanel::Collections,
     }
 }
@@ -344,6 +344,10 @@ mod round_trip_tests {
         // What autosave / window close do.
         persist_session(&mut state);
         let expected = session_from_state(&state);
+        assert!(
+            expected.http_cookies_json.is_none(),
+            "session autosave must not contain plaintext cookies"
+        );
         drop(state);
 
         let restored = crate::app::boot::load(dir.path().to_path_buf());
@@ -368,13 +372,10 @@ mod round_trip_tests {
         );
         assert_eq!(restored.default_timeout_ms, 4500);
         assert_eq!(restored.default_timeout_text, "4500");
-        assert_eq!(
-            restored.cookies.len(),
-            1,
-            "the persistent cookie jar survives restart"
+        assert!(
+            restored.cookies.is_empty(),
+            "an unpersisted in-memory cookie jar must not be smuggled through session JSON"
         );
-        assert_eq!(restored.cookies[0].name, "sid");
-        assert_eq!(restored.cookies[0].value, "persisted-cookie");
         assert_eq!(restored.git_user_name, "Ada Lovelace");
         assert!(restored.tls_options.accept_invalid_certs);
         assert!(restored.tls_options.http1_only);
@@ -553,6 +554,7 @@ mod round_trip_tests {
             SidebarPanel::Collections
         );
         assert_eq!(super::parse_sidebar_panel("Git"), SidebarPanel::Git);
+        assert_eq!(super::parse_sidebar_panel("Runner"), SidebarPanel::Runner);
     }
 }
 

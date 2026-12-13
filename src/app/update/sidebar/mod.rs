@@ -3,6 +3,7 @@ mod environments;
 mod folder_dialog;
 mod history;
 mod postman;
+mod runner;
 mod tree;
 
 use iced::Task;
@@ -23,6 +24,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::HistoryRequestLoaded(result) => history::loaded(state, result),
         SidebarMsg::FolderDialog(msg) => return folder_dialog::handle(state, msg),
         SidebarMsg::Postman(msg) => return postman::handle(state, msg),
+        SidebarMsg::Runner(msg) => return runner::handle(state, msg),
         SidebarMsg::ClearHistory => {
             state.history.clear();
             if let Some(store) = &state.store {

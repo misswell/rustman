@@ -197,9 +197,18 @@ pub(crate) fn start(
                 let feed = events.clone();
                 tokio::spawn(async move {
                     while let Ok(event) = subscription.recv().await {
-                        if matches!(event, ServiceEvent::WorkspaceChanged { origin, .. } if origin != rustman_service::Origin::Gui)
-                        {
-                            let _ = feed.send(Message::App(AppMsg::ExternalWorkspaceChanged));
+                        match event {
+                            ServiceEvent::WorkspaceChanged { origin, .. }
+                                if origin != rustman_service::Origin::Gui =>
+                            {
+                                let _ = feed.send(Message::App(AppMsg::ExternalWorkspaceChanged));
+                            }
+                            ServiceEvent::GlobalsChanged { globals, origin }
+                                if origin != rustman_service::Origin::Gui =>
+                            {
+                                let _ = feed.send(Message::App(AppMsg::GlobalsChanged(globals)));
+                            }
+                            _ => {}
                         }
                     }
                 });
