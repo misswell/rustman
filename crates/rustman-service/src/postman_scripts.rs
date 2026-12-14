@@ -28,6 +28,7 @@ pub(crate) async fn run(
     context: &mut VariableContext<'_>,
     response: Option<&HttpResponse>,
     iteration: u64,
+    persist_shared_scopes: bool,
     cancel: &CancellationToken,
 ) -> ScriptsOutcome {
     let Some(source) = postman_event_source(metadata, phase.event()) else {
@@ -228,7 +229,8 @@ pub(crate) async fn run(
         .filter(|(_, _, secret)| *secret)
         .map(|(name, _, _)| name.to_owned())
         .collect();
-    if (!output.collection_set.is_empty() || !output.collection_unset.is_empty())
+    if persist_shared_scopes
+        && (!output.collection_set.is_empty() || !output.collection_unset.is_empty())
         && let Err(error) = persist_collection_variables(
             service,
             &collection_id,
@@ -243,7 +245,8 @@ pub(crate) async fn run(
         return outcome;
     }
     context.apply_script_scope(Scope::Global, &output.globals_set, &output.globals_unset);
-    if !output.globals_set.is_empty() || !output.globals_unset.is_empty() {
+    if persist_shared_scopes && (!output.globals_set.is_empty() || !output.globals_unset.is_empty())
+    {
         let mut globals = service.settings().globals;
         for name in &output.globals_unset {
             globals.remove(name);

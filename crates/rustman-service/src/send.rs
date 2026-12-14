@@ -384,6 +384,7 @@ impl Service {
                 &mut context,
                 None,
                 options.script_iteration,
+                options.persist_shared_script_scopes,
                 &cancel,
             )
             .await;
@@ -679,6 +680,7 @@ impl Service {
                 request.context,
                 Some(&response),
                 request.options.script_iteration,
+                request.options.persist_shared_script_scopes,
                 request.cancel,
             )
             .await;

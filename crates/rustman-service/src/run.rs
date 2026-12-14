@@ -551,6 +551,7 @@ impl Service {
             body_limit: None,
             record_history: options.record_history,
             persist_environment: !options.isolate_environment,
+            persist_shared_script_scopes: !options.isolate_environment,
             iteration_variables: rustman_core::variables::Variables::from_pairs(iteration_data),
             variable_overrides: options.variable_overrides.clone(),
             script_iteration: u64::try_from(position.iteration.saturating_add(1))
