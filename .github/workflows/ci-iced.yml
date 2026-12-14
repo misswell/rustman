@@ -63,6 +63,7 @@ jobs:
       - name: Build (release)
         run: |
           cargo build --release
+          cargo build --release -p rustman-cli
           cargo build --release -p rustman-mcp
 
       - name: Check distro build (no self-update feature)
@@ -74,6 +75,7 @@ jobs:
           name: rustman-linux-${{ matrix.arch }}
           path: |
             target/release/rustman
+            target/release/rustman-cli
             target/release/rustman-mcp
           if-no-files-found: error
           retention-days: 7
