@@ -48,6 +48,25 @@ universal-binary size:
 | Empty-profile desktop process, retained from the previous Phase 2 baseline because the AgentSpace worker was unavailable for a fresh six-second run | 107,872,256 bytes |
 | `rustman-cli --help`, cold-start peak RSS | 6,389,760 bytes |
 
+The Phase 2.2 release build captured later on 2026-12-14 added the process-level
+JavaScript helper, SQLite Run Ledger and WebSocket session controls. A combined
+`rustman`/CLI/MCP release build, including the current dependency graph, took
+240.41 seconds on the same arm64 machine:
+
+| Final release artefact or process | Measurement |
+| --- | ---: |
+| Desktop `rustman` binary | 29,070,016 bytes |
+| `rustman-cli` binary | 9,531,888 bytes |
+| `rustman-mcp` binary | 14,974,208 bytes |
+| `rustman-cli --help`, cold-start peak RSS | 6,356,992 bytes |
+| Helper-process frame limit | 16 MiB |
+| Durable Run Ledger retention | 100 runs |
+
+The desktop idle process retains the previous measured 107,872,256-byte
+baseline because the AgentSpace worker was unavailable for a fresh six-second
+run. QuickJS and its helper remain absent from an idle workspace; the helper is
+spawned only when an imported Postman event runs.
+
 The desktop figure includes wgpu/window/font initialisation. QuickJS is absent
 from an idle workspace because the service creates no interpreter until an
 imported Postman event is dispatched.
@@ -80,13 +99,18 @@ large increase while changing editor or response code.
   exchange. An unchanged jar performs no SQLite write. A changed jar writes one
   secure envelope, including changes from redirects and authentication retries.
   Read-only workspaces keep the in-memory jar and return a non-fatal warning.
-- QuickJS is created only when an imported Postman event runs. Each call has a
-  32 MiB heap, 512 KiB stack, 256 KiB source, two-second JavaScript CPU deadline,
-  a separate request-configured network deadline and at most 256 console rows of
-  64 KiB each. Serial Collection and Global writes involve one store write and
-  are not kept in an idle workspace. Concurrent runs keep those writes local.
+- One disposable QuickJS helper process is created only when an imported
+  Postman event runs. Each call has a 32 MiB heap, 512 KiB stack, 256 KiB
+  source, two-second JavaScript CPU deadline, a separate request-configured
+  network deadline and at most 256 console rows of 64 KiB each. Parent/child
+  messages use one 16 MiB frame ceiling and a ten-minute hard wall limit. Serial
+  Collection and Global writes involve one store write and are not kept in an
+  idle workspace. Concurrent runs keep those writes local.
 - History stores at most 10 MiB of a response body and omits larger request
   bodies or form files.
+- The Run Ledger keeps at most 100 compact run states. Response bodies remain in
+  normal History and are referenced by id, so the ledger does not duplicate
+  them.
 
 ## Automated regression gate
 

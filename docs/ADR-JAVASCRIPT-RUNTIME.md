@@ -1,7 +1,7 @@
 # ADR: JavaScript runtime for Postman compatibility
 
-**Status:** implemented for the Postman compatibility MVP. Process-level FFI
-crash isolation is designed below and remains unimplemented.
+**Status:** implemented for the Postman compatibility MVP, including a
+disposable process-level QuickJS helper.
 
 The native script engine remains the default for locally authored scripts.
 Imported Postman JavaScript now runs through an explicit, bounded compatibility
@@ -56,24 +56,28 @@ cannot overwrite another worker's values.
 Cookie Jar reads and writes are URL-scoped, support callbacks and Promises,
 and report Cookie values as redactions before script logs leave the runtime.
 
-The current worker is a dedicated blocking thread with QuickJS memory, stack,
-interrupt and CPU limits. QuickJS exceptions and Rust task failures are reported
-to the application. A native FFI abort or segmentation fault would still affect
-the process. `spawn_blocking` is thread isolation and is not process isolation.
+The current worker is a separate, short-lived helper process with QuickJS
+memory, stack, interrupt and CPU limits. QuickJS exceptions and Rust task
+failures are reported to the parent. A native FFI abort or segmentation fault
+ends only the helper. The parent treats the current script as failed and never
+replays it, then starts a fresh helper for the next script.
 
-## Proposed worker-process isolation
+## Implemented worker-process isolation
 
 The release-hardening design is a separate, on-demand helper process that embeds
 QuickJS. The app keeps all network, credential, Cookie, store and workspace
 capabilities. It starts the helper only when imported JavaScript is about to
 run and reuses it until an idle timeout.
 
-IPC uses length-prefixed, versioned frames over a local Unix domain socket or a
-Windows named pipe. Every frame carries a magic value, protocol version, kind,
-request id, payload length and payload. Payloads contain script source, bounded
-variable/request views, typed host capability calls and bounded output. Only a
-child process created by Rustman may connect. The parent validates the socket or
-pipe and peer identity where the platform exposes it.
+The first implementation uses private stdin/stdout pipes inherited only by the
+child. Each frame is one newline-delimited JSON envelope with a protocol version
+and tagged message kind. Parent frames carry a bounded `ScriptInput`, source and
+CPU timeout or typed host responses. Child frames carry typed `pm.sendRequest`
+calls or the bounded `ScriptOutput`/error. Frames above 16 MiB, empty frames,
+invalid JSON and unsupported versions fail closed. The Rustman app, CLI and MCP
+executables can all become the helper through the hidden
+`--rustman-postman-worker` mode. A package-local
+`rustman-postman-worker` binary is also used by integration tests and tooling.
 
 `pm.sendRequest` is not a generic network primitive in the child. The child
 sends a typed host-call frame and waits. The parent enforces authentication
@@ -83,12 +87,12 @@ transactions. The child cannot read arbitrary files, environment variables,
 credentials or workspace data.
 
 CPU and source limits stay inside QuickJS. The parent independently enforces a
-wall deadline, bounded frame and output sizes, and one active script per child.
-On timeout or cancel it sends a cancel frame, closes the connection, and
-terminates the process if the child does not acknowledge within a short grace
-period. Resource limits use a Unix rlimit/sandbox-compatible profile and a
-Windows Job Object: bounded memory, CPU, file descriptors, child-process
-creation, stderr size and no ambient network.
+10-minute hard wall limit, bounded frame and output sizes, and one active script
+per child. On timeout or cancel it kills the child and waits briefly for exit.
+The helper has no generic network, file, process or credential API and stderr is
+discarded. Unix rlimit and Windows Job Object hardening remain platform
+packaging follow-ups; the process boundary already contains a native QuickJS
+abort instead of taking down Rustman.
 
 If the helper exits, crashes or violates the protocol before committing a result,
 the parent marks the current script failed and discards it. It never retries a
@@ -97,7 +101,8 @@ Global writes can have side effects. A later script starts a fresh helper at the
 next on-demand boundary. Logs and errors are bounded and redacted before leaving
 the parent.
 
-Acceptance requires crash, hang, cancel, malformed-frame, oversized-frame,
-restart, and release-build memory tests on macOS, Windows and Linux. Until those
-tests and the helper exist, process isolation remains unverified in the roadmap
-and feature matrix.
+Automated tests cover a basic script, real `pm.sendRequest`, CPU timeout,
+immediate parent cancellation, helper crash recovery, malformed/empty/oversized
+frames and an unsupported protocol version. Cross-platform release execution and
+rlimit/Job Object resource profiles remain required before the runtime can be
+marked fully verified on all three operating systems.

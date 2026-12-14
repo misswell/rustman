@@ -209,7 +209,7 @@ connection counts.
 
 ### 7.1 Tools
 
-There are 61 tools, all discoverable through `tools/list`:
+There are 65 tools, all discoverable through `tools/list`:
 
 - requests: `list_requests`, `get_request`, `create_request`, `update_request`,
   `delete_request`, `duplicate_request`, `search_requests`, `send_request`,
@@ -223,7 +223,8 @@ There are 61 tools, all discoverable through `tools/list`:
   `delete_environment_variable`;
 - cookies: `list_cookies`, `set_cookie`, `delete_cookie`, `clear_cookies`;
 - runs: `run_collection`, `run_group`, `run_requests`, `run_test`,
-  `get_test_results`, `get_run_report`, `cancel_run`;
+  `get_test_results`, `get_run_report`, `cancel_run`, `list_run_history`,
+  `get_run_history_detail`, `clear_run_history`, `rerun_failed_run`;
 - SSE: `start_sse_stream`, `poll_sse_stream`, `cancel_sse_stream`;
 - history: `list_history`, `get_history_detail`, `compare_responses`,
   `clear_history`;
