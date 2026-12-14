@@ -478,19 +478,19 @@ async fn postman_subrequests_do_not_inherit_collection_authentication() {
         serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
     let (outer_url, outer_server) =
         serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
-    let imported = rustman_formats::import::postman::import(&format!(
-        r#"{{
-          "info": {{
+    let imported = rustman_formats::import::postman::import(
+        r#"{
+          "info": {
             "name": "Collection auth isolation",
             "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
-          }},
-          "auth": {{
+          },
+          "auth": {
             "type": "bearer",
-            "bearer": [{{"key": "token", "value": "collection-private-token"}}]
-          }},
+            "bearer": [{"key": "token", "value": "collection-private-token"}]
+          },
           "item": []
-        }}"#
-    ))
+        }"#,
+    )
     .unwrap();
     let collection = imported.collections[0].collection.clone();
     service
@@ -544,6 +544,126 @@ async fn postman_subrequests_do_not_inherit_collection_authentication() {
             .to_ascii_lowercase()
             .contains("authorization: bearer collection-private-token"),
         "the parent request did not inherit Collection auth: {outer_wire}"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn postman_cookies_use_native_url_matching_for_views_and_subrequests() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (allowed_url, allowed_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let (public_url, public_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let (outer_url, outer_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    service
+        .upsert_cookie(
+            "path=visible; Path=/allowed; Max-Age=3600",
+            "http://127.0.0.1/",
+        )
+        .unwrap();
+    service
+        .upsert_cookie(
+            "secure=hidden; Path=/allowed; Secure; Max-Age=3600",
+            "https://127.0.0.1/",
+        )
+        .unwrap();
+    service
+        .upsert_cookie(
+            "wrong-path=hidden; Path=/private; Max-Age=3600",
+            "http://127.0.0.1/",
+        )
+        .unwrap();
+    service
+        .upsert_cookie(
+            "other-host=hidden; Path=/allowed; Max-Age=3600",
+            "http://localhost/",
+        )
+        .unwrap();
+
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Native cookie matching".into(),
+    );
+    request.url = format!("{outer_url}/allowed/child");
+    let pre_request = format!(
+        r#"const matching = await pm.sendRequest("{allowed_url}/allowed/child");
+const unrelated = await pm.sendRequest("{public_url}/public");
+pm.environment.set("matching-status", matching.code);
+pm.environment.set("unrelated-status", unrelated.code);"#
+    );
+    let tests = r#"pm.test("native request cookies", function () {
+  pm.expect(pm.cookies.get("path")).to.equal("visible");
+  pm.expect(pm.cookies.has("secure")).to.be.false;
+  pm.expect(pm.cookies.has("wrong-path")).to.be.false;
+  pm.expect(pm.cookies.has("other-host")).to.be.false;
+});"#;
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [
+                    {
+                        "listen": "prerequest",
+                        "script": {"exec": [pre_request]}
+                    },
+                    {
+                        "listen": "test",
+                        "script": {"exec": [tests]}
+                    }
+                ]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    assert_eq!(outcome.tests.len(), 1, "{:?}", outcome.tests);
+    assert!(outcome.tests.iter().all(|test| test.passed));
+    let allowed_wire = allowed_server.join().unwrap();
+    assert!(
+        allowed_wire.to_ascii_lowercase().contains("cookie:"),
+        "{allowed_wire}"
+    );
+    assert!(
+        !allowed_wire.contains("secure=hidden"),
+        "a Secure cookie leaked over HTTP"
+    );
+    assert!(
+        !allowed_wire.contains("wrong-path=hidden"),
+        "a path-mismatched cookie leaked into pm.sendRequest"
+    );
+    assert!(
+        !allowed_wire.contains("other-host=hidden"),
+        "a cross-domain cookie leaked into pm.sendRequest"
+    );
+    let public_wire = public_server.join().unwrap();
+    assert!(
+        !public_wire.to_ascii_lowercase().contains("cookie:"),
+        "a path-mismatched cookie leaked into pm.sendRequest: {public_wire}"
+    );
+    let outer_wire = outer_server.join().unwrap();
+    assert!(
+        outer_wire.to_ascii_lowercase().contains("cookie:"),
+        "{outer_wire}"
+    );
+    assert!(
+        !outer_wire.contains("secure=hidden"),
+        "a Secure cookie leaked over HTTP: {outer_wire}"
     );
 }
 

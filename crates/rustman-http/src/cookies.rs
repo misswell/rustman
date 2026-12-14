@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use cookie_store::{Cookie, CookieDomain, CookieExpiration, CookieStore};
 use reqwest::Url;
+use reqwest::header::HeaderValue;
 use reqwest_cookie_store::CookieStoreRwLock;
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,80 @@ pub fn cookie_records(jar: &CookieStoreRwLock) -> Vec<CookieRecord> {
             raw: cookie.to_string(),
         })
         .collect()
+}
+
+/// Cookies the native jar would send to exactly this URL.
+///
+/// The store applies domain, path, secure and expiry rules. Script views use
+/// this instead of duplicating RFC 6265 matching in JavaScript.
+pub fn cookie_records_for_url(
+    jar: &CookieStoreRwLock,
+    request_url: &str,
+) -> Result<Vec<CookieRecord>, String> {
+    let url = Url::parse(request_url.trim())
+        .map_err(|error| format!("cookie request URL is invalid: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("cookie request URL must use http or https".to_owned());
+    }
+    let store = jar
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Ok(store
+        .matches(&url)
+        .into_iter()
+        .filter(|cookie| cookie_is_secure_for_url(cookie, &url))
+        .map(record_from_cookie)
+        .collect())
+}
+
+/// A reqwest cookie provider that applies Rustman's stricter HTTPS-only
+/// interpretation of `Secure`. The upstream store treats loopback HTTP as a
+/// secure context, which would expose Secure cookies to local plaintext HTTP.
+#[derive(Clone, Debug)]
+pub(crate) struct StrictCookieProvider {
+    jar: SharedCookieJar,
+}
+
+impl StrictCookieProvider {
+    pub(crate) fn new(jar: SharedCookieJar) -> Self {
+        Self { jar }
+    }
+}
+
+impl reqwest::cookie::CookieStore for StrictCookieProvider {
+    fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
+        <CookieStoreRwLock as reqwest::cookie::CookieStore>::set_cookies(
+            self.jar.as_ref(),
+            cookie_headers,
+            url,
+        );
+    }
+
+    fn cookies(&self, url: &Url) -> Option<HeaderValue> {
+        strict_cookie_header(self.jar.as_ref(), url)
+    }
+}
+
+pub(crate) fn strict_cookie_header(jar: &CookieStoreRwLock, url: &Url) -> Option<HeaderValue> {
+    let store = jar
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let header = store
+        .matches(url)
+        .into_iter()
+        .filter(|cookie| cookie_is_secure_for_url(cookie, url))
+        .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if header.is_empty() {
+        None
+    } else {
+        HeaderValue::from_bytes(header.as_bytes()).ok()
+    }
+}
+
+fn cookie_is_secure_for_url(cookie: &Cookie<'static>, url: &Url) -> bool {
+    !cookie.secure().unwrap_or(false) || url.scheme() == "https"
 }
 
 pub fn upsert_cookie(
@@ -174,5 +249,74 @@ mod tests {
         assert!(cookie_records(&jar).is_empty());
         clear_cookies(&jar);
         assert!(cookie_records(&jar).is_empty());
+    }
+
+    #[test]
+    fn native_url_matching_applies_domain_path_and_secure_rules() {
+        let jar = new_shared_cookie_jar(None).unwrap();
+        upsert_cookie(
+            &jar,
+            "path=visible; Path=/allowed; Max-Age=3600",
+            "https://api.example.test",
+        )
+        .unwrap();
+        upsert_cookie(
+            &jar,
+            "secure=secret; Path=/allowed; Secure; Max-Age=3600",
+            "https://api.example.test",
+        )
+        .unwrap();
+        upsert_cookie(
+            &jar,
+            "wrong-path=hidden; Path=/private; Max-Age=3600",
+            "https://api.example.test",
+        )
+        .unwrap();
+        upsert_cookie(
+            &jar,
+            "other=hidden; Path=/allowed; Max-Age=3600",
+            "https://other.example.test",
+        )
+        .unwrap();
+
+        let http = cookie_records_for_url(&jar, "http://api.example.test/allowed/child").unwrap();
+        assert_eq!(
+            http.iter()
+                .map(|cookie| cookie.name.as_str())
+                .collect::<Vec<_>>(),
+            ["path"]
+        );
+        let https = cookie_records_for_url(&jar, "https://api.example.test/allowed/child").unwrap();
+        let mut https_names = https
+            .iter()
+            .map(|cookie| cookie.name.as_str())
+            .collect::<Vec<_>>();
+        https_names.sort_unstable();
+        assert_eq!(https_names, ["path", "secure"]);
+        let http_header = strict_cookie_header(
+            &jar,
+            &Url::parse("http://api.example.test/allowed/child").unwrap(),
+        )
+        .unwrap();
+        assert!(!http_header.to_str().unwrap().contains("secure=secret"));
+
+        let ip_jar = new_shared_cookie_jar(None).unwrap();
+        upsert_cookie(
+            &ip_jar,
+            "ipsecure=secret; Path=/allowed; Secure; Max-Age=3600",
+            "https://127.0.0.1/",
+        )
+        .unwrap();
+        assert!(cookie_records(&ip_jar)[0].secure);
+        assert!(
+            cookie_records_for_url(&ip_jar, "http://127.0.0.1/allowed")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            strict_cookie_header(&ip_jar, &Url::parse("http://127.0.0.1/allowed").unwrap())
+                .is_none()
+        );
+        assert!(cookie_records_for_url(&jar, "ftp://api.example.test/allowed").is_err());
     }
 }

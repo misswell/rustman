@@ -114,8 +114,9 @@ pub(crate) fn build_with_shared_cookies(
     options: TlsOptions,
     cookies: &crate::SharedCookieJar,
 ) -> Result<Client, String> {
+    let provider = crate::StrictCookieProvider::new(cookies.clone());
     ordinary_client_builder(options)
-        .cookie_provider(cookies.clone())
+        .cookie_provider(std::sync::Arc::new(provider))
         .build()
         .map_err(|e| e.to_string())
 }

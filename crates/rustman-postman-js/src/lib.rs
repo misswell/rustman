@@ -109,6 +109,10 @@ pub struct ScriptInput {
     pub scopes: VariableScopes,
     pub request: RequestView,
     pub response: Option<ResponseView>,
+    /// Cookies selected by the host's native jar for the current request URL.
+    #[serde(default)]
+    pub request_cookies: Vec<CookieView>,
+    /// Full unexpired jar snapshot, for APIs that explicitly query another URL.
     pub cookies: Vec<CookieView>,
     pub info: ScriptInfo,
 }
@@ -518,20 +522,7 @@ const __collection = __scope("collection", "collection_set", "collection_unset")
 const __globals = __scope("globals", "globals_set", "globals_unset");
 const __locals = __scope("variables", "variables_set", "variables_unset");
 const __iteration = Object.assign({{}}, __input.scopes.iteration_data || {{}});
-function __hostOf(url) {{
-  const match = String(url || "").match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i);
-  if (!match) return "";
-  const authority = match[1].replace(/^.*@/, "");
-  return authority.startsWith("[") ? authority.slice(1, authority.indexOf("]")) : authority.split(":")[0].toLowerCase();
-}}
-function __requestHost() {{ return __hostOf(__input.request.url); }}
-function __cookieMatches(cookie) {{
-  const host = __requestHost();
-  const domain = String(cookie.domain || "").replace(/^\./, "").toLowerCase();
-  return !!host && (host === domain || host.endsWith("." + domain));
-}}
-const __cookieValues = Object.assign({{}}, __input.cookies
-  .filter(__cookieMatches)
+const __cookieValues = Object.assign({{}}, __input.request_cookies
   .reduce((all, cookie) => {{ all[cookie.name] = cookie.value; return all; }}, {{}}));
 const __cookieJarState = __input.cookies.map(cookie => Object.assign({{}}, cookie));
 function __parseCookieUrl(url) {{
@@ -1011,11 +1002,6 @@ function __subrequest(value) {{
   }}
   if (!value || typeof value !== "object") throw new TypeError("pm.sendRequest needs a URL or request object");
   const headers = __headerList(value.headers || value.header);
-  if (__hostOf(value.url) === __requestHost()
-      && !headers.some(h => h.key.toLowerCase() === "cookie")) {{
-    const cookie = Object.keys(__cookieValues).map(name => name + "=" + __cookieValues[name]).join("; ");
-    if (cookie) headers.push({{ key: "Cookie", value: cookie }});
-  }}
   return {{
     method: String(value.method || "GET").toUpperCase(),
     url: String(value.url || ""),
@@ -1495,6 +1481,7 @@ pm.sendRequest("https://example.test").catch(error => console.error(error.messag
                 session: true,
             },
         ];
+        input.request_cookies = input.cookies[..1].to_vec();
         let output = execute(
             input,
             r#"

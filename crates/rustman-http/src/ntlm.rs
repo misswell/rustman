@@ -317,7 +317,7 @@ async fn send_one(
     url: &Url,
     cookies: &reqwest_cookie_store::CookieStoreRwLock,
 ) -> Result<http::Response<Incoming>, NtlmError> {
-    if let Some(cookie) = cookies.cookies(url) {
+    if let Some(cookie) = crate::cookies::strict_cookie_header(cookies, url) {
         request.headers_mut().entry(COOKIE).or_insert(cookie);
     }
     sender.ready().await.map_err(|_| NtlmError::Exchange)?;

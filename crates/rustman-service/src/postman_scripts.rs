@@ -35,6 +35,9 @@ pub(crate) async fn run(
     let source_kind = phase.script_source();
     let before_headers = request_view(request);
     let cookie_records = service.cookie_records();
+    let request_cookie_records = service
+        .cookie_records_for_url(&request.url)
+        .unwrap_or_default();
     let mut cookie_redactions: Vec<_> = cookie_records
         .iter()
         .map(|cookie| cookie.value.clone())
@@ -44,19 +47,11 @@ pub(crate) async fn run(
         scopes: variable_scopes(environment.as_ref(), context),
         request: before_headers.clone(),
         response: response.map(to_response),
-        cookies: cookie_records
+        request_cookies: request_cookie_records
             .into_iter()
-            .map(|cookie| CookieView {
-                domain: cookie.domain,
-                path: cookie.path,
-                name: cookie.name,
-                value: cookie.value,
-                secure: cookie.secure,
-                http_only: cookie.http_only,
-                expires: cookie.expires,
-                session: cookie.session,
-            })
+            .map(to_cookie_view)
             .collect(),
+        cookies: cookie_records.into_iter().map(to_cookie_view).collect(),
         info: ScriptInfo {
             event_name: phase.event().to_owned(),
             iteration: 0,
@@ -286,6 +281,19 @@ pub(crate) async fn run(
         outcome.error = Some(format!("Postman {} error: {error}", phase.label()));
     }
     outcome
+}
+
+fn to_cookie_view(cookie: rustman_http::CookieRecord) -> CookieView {
+    CookieView {
+        domain: cookie.domain,
+        path: cookie.path,
+        name: cookie.name,
+        value: cookie.value,
+        secure: cookie.secure,
+        http_only: cookie.http_only,
+        expires: cookie.expires,
+        session: cookie.session,
+    }
 }
 
 async fn persist_collection_variables(

@@ -16,7 +16,7 @@ use rustman_core::domain::request::{
 use rustman_core::store::{Change, SessionStore, StoreError, Workspace, WorkspaceStore};
 use rustman_http::{
     CookieRecord, ReqwestTransport, SharedCookieJar, TlsOptions, clear_cookies, cookie_jar_json,
-    cookie_records, delete_cookie, new_shared_cookie_jar, upsert_cookie,
+    cookie_records, cookie_records_for_url, delete_cookie, new_shared_cookie_jar, upsert_cookie,
 };
 use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
 use tokio::sync::broadcast;
@@ -665,6 +665,10 @@ impl Service {
 
     pub fn cookie_records(&self) -> Vec<CookieRecord> {
         cookie_records(&self.inner.cookies)
+    }
+
+    pub fn cookie_records_for_url(&self, url: &str) -> Result<Vec<CookieRecord>, ServiceError> {
+        cookie_records_for_url(&self.inner.cookies, url).map_err(ServiceError::Invalid)
     }
 
     pub fn cookie_jar_json(&self) -> Result<String, ServiceError> {
