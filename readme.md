@@ -62,7 +62,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 
 ### Interface
 
-- **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview, no Electron, no JavaScript runtime.
+- **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview or Electron. Imported Postman JavaScript runs in the bounded local QuickJS helper described under Scripting.
 - **The 0.4.0 layout.** Underline tabs, one URL field with the method inside it, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
@@ -194,7 +194,7 @@ Each release ships the CLI and MCP server as separate archives beside the app.
 
 - **Transports.** STDIO is the default. `--http` serves Streamable HTTP at `/mcp` on loopback only; non-loopback binds are refused.
 - **Shared data.** When Rustman is open, the MCP server connects to its local Unix socket or Windows named pipe. The GUI keeps the data-directory lock and refreshes itself after agent writes. When Rustman is closed, `--headless` opens SQLite through the same single-writer lock; it never starts a second writer.
-- **Surface.** 61 tools cover requests, collections and folders, environments, cookies, scripts, runs, pollable SSE, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
+- **Surface.** 65 tools cover requests, collections and folders, environments, cookies, scripts, runs, pollable SSE, history, cURL/Postman/OpenAPI import and export, response comparison, schema checks, benchmarks and bounded load tests. Resources expose collections, requests, environments, recent history and run reports, with prompts for common debugging and testing workflows.
 - **Permissions.** Settings → MCP offers Read only, Read write and Full access. Secrets are masked by default and are only revealed in Full access with `include_secrets: true`. Every delete requires `confirm: true`, including in Full access.
 - **Safety.** Cloud metadata addresses are blocked before sends and on redirects. Response previews, batch runs, load tests and timeouts have hard caps. STDIO logs go to stderr, never stdout.
 
@@ -213,7 +213,7 @@ A few things are still missing.
 - **Concurrent script mutation is intentionally isolated.** Serial runs persist Postman Environment, Collection and Global writes in order. Runs with concurrency greater than 1 keep those writes inside each task so stale snapshots cannot overwrite another task.
 - **Git commits are manual.** Nothing commits on save. Merge conflicts aren't resolved in the app: resolve them with git, and Rustman reads the result back.
 - **Query params are not treated as secrets.** Git commits and exports blank auth fields, cookies and credential headers, but a key typed into a query param stays in the file.
-- **Postman JavaScript is a compatibility subset.** The native engine remains the default. QuickJS covers the APIs and common Chai assertions listed above, while plugin/extended Chai, Cookie creation attributes and process-level FFI crash isolation remain open.
+- **Postman JavaScript is a compatibility subset.** The native engine remains the default. QuickJS covers the APIs and common Chai assertions listed above. Plugin/extended Chai compatibility and Unix rlimit / Windows Job Object resource profiles remain open.
 - **The CLI doesn't save what scripts change.** `set_env` in a `rustman-cli` run lasts for that run only.
 
 ## Download

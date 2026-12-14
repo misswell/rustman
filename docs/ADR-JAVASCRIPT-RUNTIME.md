@@ -55,6 +55,9 @@ cannot overwrite another worker's values.
 
 Cookie Jar reads and writes are URL-scoped, support callbacks and Promises,
 and report Cookie values as redactions before script logs leave the runtime.
+The parent now distinguishes inserted, replaced and expired native Store
+actions and propagates Cookie Store errors, so a rejected or missing write
+cannot resolve as a successful JavaScript operation.
 
 The current worker is a separate, short-lived helper process with QuickJS
 memory, stack, interrupt and CPU limits. QuickJS exceptions and Rust task

@@ -25,3 +25,9 @@
 | 18 | M21 AI Assistant | 依赖可复用的请求、响应和测试模型，为建议与执行建立可选入口。 |
 
 M18 本地数据安全和 M19 MCP Server 随每项服务改动进入验收。M22–M25 的 UI 体验与各功能同步推进。跨入口一致性用同一组请求、环境和本地测试服务校验。性能在加入依赖、解析器或大数据路径前后对比。
+
+Phase 2.1.2 closeout adds typed Cookie Store write results and bundled Public
+Suffix validation, and replaces positional Postman row metadata matching with
+stable local row IDs. The next expansion remains Postman history-file coverage,
+Chai extension compatibility, and platform resource limits for the JavaScript
+helper process.
