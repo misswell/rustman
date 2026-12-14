@@ -324,8 +324,11 @@ jobs:
       - name: Build (release)
         run: |
           cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release -p rustman-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release -p rustman-mcp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package binary
         shell: pwsh
