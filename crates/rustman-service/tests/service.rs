@@ -188,6 +188,64 @@ async fn scripts_run_the_way_the_gui_runs_them() {
 }
 
 #[tokio::test]
+async fn disabled_postman_events_are_preserved_but_never_run() {
+    let service = Service::in_memory(settings()).unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Disabled events".into(),
+    );
+    request.url = url;
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [
+                    {
+                        "listen": "prerequest",
+                        "disabled": true,
+                        "script": {"exec": ["pm.environment.set('disabled-ran', 'yes');"]}
+                    },
+                    {
+                        "listen": "test",
+                        "script": {"exec": [
+                            "pm.test('enabled event still runs', function () {",
+                            "  pm.expect(pm.response.code).to.equal(200);",
+                            "});"
+                        ]}
+                    }
+                ]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    server.join().unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    assert!(
+        outcome
+            .environment
+            .as_ref()
+            .is_none_or(|environment| !environment.variables.contains_key("disabled-ran"))
+    );
+    assert_eq!(outcome.tests.len(), 1, "{:?}", outcome.tests);
+    assert!(outcome.tests[0].passed);
+}
+
+#[tokio::test]
 async fn imported_postman_scripts_run_pre_request_and_tests() {
     let service = Service::in_memory(settings()).unwrap();
     let (url, server) = serve_once(

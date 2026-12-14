@@ -120,6 +120,17 @@ pub fn postman_event_source(metadata: &Map<String, Value>, listen: &str) -> Opti
     events
         .iter()
         .filter(|event| event.get("listen").and_then(Value::as_str) == Some(listen))
+        .filter(|event| {
+            !event
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && !event
+                    .get("script")
+                    .and_then(|script| script.get("disabled"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        })
         .filter_map(|event| {
             let exec = event.get("script")?.get("exec")?;
             match exec {
@@ -291,7 +302,7 @@ pub const fn follow_redirects_is_default(value: &bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_valid_collection_id;
+    use super::{is_valid_collection_id, postman_event_source};
 
     #[test]
     fn collection_ids_are_safe_file_names() {
@@ -314,5 +325,34 @@ mod tests {
         ] {
             assert!(!is_valid_collection_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn disabled_postman_events_are_preserved_but_never_executed() {
+        let metadata = serde_json::json!({
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {"exec": "enabled();"}
+                },
+                {
+                    "listen": "prerequest",
+                    "disabled": true,
+                    "script": {"exec": "event_disabled();"}
+                },
+                {
+                    "listen": "prerequest",
+                    "script": {"disabled": true, "exec": "script_disabled();"}
+                }
+            ]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert_eq!(
+            postman_event_source(&metadata, "prerequest").as_deref(),
+            Some("enabled();")
+        );
+        assert_eq!(metadata["event"].as_array().unwrap().len(), 3);
     }
 }

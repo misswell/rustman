@@ -39,8 +39,15 @@ pub struct ImportOutcome {
 pub struct PostmanReport {
     pub requests: usize,
     pub folders: usize,
+    /// Enabled variable names after duplicate rows are collapsed.
     pub variables: usize,
+    /// Every variable row retained in the source collection metadata.
+    pub variable_rows: usize,
+    pub disabled_variable_rows: usize,
+    /// Every enabled and disabled Postman event retained in raw metadata.
     pub scripts_preserved: usize,
+    pub scripts_enabled: usize,
+    pub scripts_disabled: usize,
     pub examples_preserved: usize,
     pub files_to_attach: usize,
     pub compatibility: PostmanCompatibility,
@@ -63,11 +70,14 @@ impl PostmanReport {
             PostmanCompatibility::Unsupported => "Unsupported for execution",
         };
         format!(
-            "{status} · {} requests · {} folders · {} variables · {} scripts and {} examples preserved · {} files to attach",
+            "{status} · {} requests · {} folders · {} variables from {} rows · {} scripts ({} enabled, {} disabled) and {} examples preserved · {} files to attach",
             self.requests,
             self.folders,
             self.variables,
+            self.variable_rows,
             self.scripts_preserved,
+            self.scripts_enabled,
+            self.scripts_disabled,
             self.examples_preserved,
             self.files_to_attach,
         )

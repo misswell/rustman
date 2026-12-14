@@ -24,6 +24,15 @@ fn postman_metadata_round_trips_after_a_native_save() {
         (report.scripts_preserved, report.examples_preserved),
         (4, 2)
     );
+    assert_eq!(
+        (
+            report.scripts_enabled,
+            report.scripts_disabled,
+            report.variable_rows,
+            report.disabled_variable_rows
+        ),
+        (3, 1, 2, 0)
+    );
     assert_eq!(report.files_to_attach, 1);
     assert!(
         outcome
@@ -36,6 +45,12 @@ fn postman_metadata_round_trips_after_a_native_save() {
             .warnings
             .iter()
             .all(|warning| !warning.contains("local-example-secret"))
+    );
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains("cannot run yet"))
     );
 
     let native = native_export(&outcome.collections[0], PRIVATE);

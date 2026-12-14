@@ -459,6 +459,23 @@ fn variables(list: Option<&Value>) -> Vec<(String, String)> {
 pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let file: PostmanCollection =
         serde_json::from_str(json).map_err(|e| format!("Invalid Postman JSON: {e}"))?;
+    let variable_rows = file
+        .variable
+        .as_ref()
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let disabled_variable_rows = file
+        .variable
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            row.get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .count();
     let variables = variables(file.variable.as_ref());
     let (collection, mut warnings) = convert(file)?;
     validate_metadata_depth(&collection)?;
@@ -468,19 +485,21 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
         requests: requests.len(),
         folders: collection.all_groups().len(),
         variables: variables.len(),
+        variable_rows,
+        disabled_variable_rows,
         ..PostmanReport::default()
     };
     if let Some(metadata) = &collection.collection.postman {
-        report.scripts_preserved += script_count(&metadata.document);
+        record_script_counts(&mut report, &metadata.document);
     }
     for folder in collection.all_groups() {
         if let Some(metadata) = &folder.postman {
-            report.scripts_preserved += script_count(metadata);
+            record_script_counts(&mut report, metadata);
         }
     }
     for request in requests {
         if let Some(metadata) = &request.postman {
-            report.scripts_preserved += script_count(&metadata.item);
+            record_script_counts(&mut report, &metadata.item);
             report.examples_preserved += metadata
                 .item
                 .get("response")
@@ -496,10 +515,13 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
                     && field.file_data.is_none()
             })
             .count();
+        if request.body_type == BodyType::Binary {
+            report.files_to_attach += 1;
+        }
     }
     if report.files_to_attach > 0 {
         warnings.push(format!(
-            "{} multipart fields need a local file selected before sending",
+            "{} file references need a local file selected before sending",
             report.files_to_attach
         ));
     }
@@ -519,16 +541,30 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
     })
 }
 
-fn script_count(metadata: &Map<String, Value>) -> usize {
+fn record_script_counts(report: &mut PostmanReport, metadata: &Map<String, Value>) {
     metadata
         .get("event")
         .and_then(Value::as_array)
-        .map_or(0, |events| {
-            events
-                .iter()
-                .filter(|event| event.get("script").is_some())
-                .count()
-        })
+        .into_iter()
+        .flatten()
+        .filter(|event| event.get("script").is_some())
+        .for_each(|event| {
+            report.scripts_preserved += 1;
+            if event
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || event
+                    .get("script")
+                    .and_then(|script| script.get("disabled"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            {
+                report.scripts_disabled += 1;
+            } else {
+                report.scripts_enabled += 1;
+            }
+        });
 }
 
 /// Postman fields gain enclosing objects in Rustman's saved request and
@@ -621,7 +657,6 @@ fn convert(file: PostmanCollection) -> Result<(ImportedCollection, Vec<String>),
     if let Some(variables) = file.variable {
         document.insert("variable".to_owned(), variables);
     }
-    importer.check_events(&document, "Collection");
     importer.check_extensions(&document, &["event", "auth", "variable"], "The collection");
     collection.postman = Some(Box::new(PostmanCollectionMetadata {
         document,
@@ -670,16 +705,6 @@ impl Importer {
         }
     }
 
-    fn check_events(&mut self, metadata: &Map<String, Value>, location: &str) {
-        if let Some(events) = metadata.get("event")
-            && events.as_array().is_none_or(|events| !events.is_empty())
-        {
-            self.warnings.push(format!(
-                "{location} has Postman events preserved for export; its JavaScript cannot run yet"
-            ));
-        }
-    }
-
     /// One `item` list as (requests, folders). Both share one ordering
     /// sequence, as they do in Postman.
     fn items(
@@ -705,7 +730,6 @@ impl Importer {
         sort_order: i64,
     ) -> ImportedGroup {
         let id = uuid::Uuid::new_v4().to_string();
-        self.check_events(&folder.extra, "A folder");
         self.check_extensions(
             &folder.extra,
             &["id", "description", "event", "auth"],
@@ -796,7 +820,6 @@ impl Importer {
             &["method", "url", "header", "body", "auth", "description"],
             "A request",
         );
-        self.check_events(&item.extra, "A request");
         req.postman = Some(Box::new(PostmanRequestMetadata {
             item: item.extra,
             request: original,
@@ -966,12 +989,7 @@ impl ImportedBody {
             Some("graphql") => Self::graphql(body.graphql.as_ref()),
             Some("file") => Self::new(
                 BodyType::Binary,
-                body.file
-                    .as_ref()
-                    .and_then(|file| file.get("_rustman_binary_name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                postman_binary_name(body.file.as_ref()).unwrap_or_default(),
             ),
             Some("formdata") => Self::form(
                 BodyType::FormData,
@@ -1040,6 +1058,22 @@ impl ImportedBody {
                     && a.mime_type == b.mime_type
             })
     }
+}
+
+fn postman_binary_name(file: Option<&Value>) -> Option<String> {
+    let file = file?;
+    file.get("_rustman_binary_name")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            let source = file.get("src").unwrap_or(file);
+            match source {
+                Value::String(path) => Some(path.as_str()),
+                Value::Array(paths) => paths.iter().find_map(Value::as_str),
+                _ => None,
+            }
+        })
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
 }
 
 /// A raw body's type from Postman's `language`. XML and HTML keep their editor
@@ -1406,6 +1440,8 @@ fn export_request(req: &SavedRequest, inherited: &Auth) -> Value {
         for (key, value) in &metadata.request {
             if !request.contains_key(key) || original_matches(key, value, req) {
                 request.insert(key.clone(), value.clone());
+            } else if let Some(current) = request.get_mut(key) {
+                merge_editable_field(key, value, current);
             }
         }
         normalize_auth(&mut request);
@@ -1413,6 +1449,126 @@ fn export_request(req: &SavedRequest, inherited: &Auth) -> Value {
     item.insert("name".to_owned(), json!(req.name));
     item.insert("request".to_owned(), Value::Object(request));
     Value::Object(item)
+}
+
+fn merge_editable_field(key: &str, original: &Value, current: &mut Value) {
+    match key {
+        "url" => {
+            let (Some(original), Some(current)) = (original.as_object(), current.as_object_mut())
+            else {
+                return;
+            };
+            merge_unknown_fields(
+                current,
+                original,
+                &["raw", "query", "host", "port", "path", "protocol", "hash"],
+            );
+            merge_row_extensions(
+                current.get_mut("query"),
+                original.get("query"),
+                &["key", "value", "disabled"],
+            );
+        }
+        "header" => {
+            merge_row_extensions(Some(current), Some(original), &["key", "value", "disabled"]);
+        }
+        "body" => {
+            let (Some(original), Some(current)) = (original.as_object(), current.as_object_mut())
+            else {
+                return;
+            };
+            merge_unknown_fields(
+                current,
+                original,
+                &[
+                    "mode",
+                    "raw",
+                    "graphql",
+                    "formdata",
+                    "urlencoded",
+                    "file",
+                    "disabled",
+                ],
+            );
+            if current.get("mode") == original.get("mode") {
+                if let (
+                    Some(Value::Object(current_options)),
+                    Some(Value::Object(original_options)),
+                ) = (current.get_mut("options"), original.get("options"))
+                {
+                    merge_unknown_fields(current_options, original_options, &[]);
+                }
+                for (field, mutable) in [
+                    (
+                        "formdata",
+                        &["key", "value", "type", "disabled", "src", "contentType"][..],
+                    ),
+                    ("urlencoded", &["key", "value", "disabled"][..]),
+                ] {
+                    merge_row_extensions(current.get_mut(field), original.get(field), mutable);
+                }
+                merge_form_file_sources(current.get_mut("formdata"), original.get("formdata"));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn merge_unknown_fields(
+    current: &mut Map<String, Value>,
+    original: &Map<String, Value>,
+    known: &[&str],
+) {
+    for (key, value) in original {
+        if known.contains(&key.as_str()) {
+            continue;
+        }
+        match (current.get_mut(key), value) {
+            (Some(Value::Object(current)), Value::Object(original)) => {
+                merge_unknown_fields(current, original, &[]);
+            }
+            (None, _) => {
+                current.insert(key.clone(), value.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn merge_row_extensions(current: Option<&mut Value>, original: Option<&Value>, known: &[&str]) {
+    let (Some(Value::Array(current)), Some(Value::Array(original))) = (current, original) else {
+        return;
+    };
+    for (current, original) in current.iter_mut().zip(original) {
+        if let (Some(current), Some(original)) = (current.as_object_mut(), original.as_object()) {
+            merge_unknown_fields(current, original, known);
+        }
+    }
+}
+
+fn merge_form_file_sources(current: Option<&mut Value>, original: Option<&Value>) {
+    let (Some(Value::Array(current)), Some(Value::Array(original))) = (current, original) else {
+        return;
+    };
+    for (current, original) in current.iter_mut().zip(original) {
+        let (Some(current), Some(original)) = (current.as_object_mut(), original.as_object())
+        else {
+            continue;
+        };
+        let original_source = original.get("src");
+        let current_source = current.get("src").and_then(Value::as_str);
+        if original_source.is_some_and(Value::is_array)
+            && current_source
+                == original_source
+                    .and_then(Value::as_array)
+                    .and_then(|sources| sources.iter().find_map(Value::as_str))
+        {
+            current.insert(
+                "src".to_owned(),
+                original_source.cloned().unwrap_or_default(),
+            );
+        }
+    }
 }
 
 /// Reuse the original Postman spelling while the corresponding editable
@@ -1960,6 +2116,96 @@ mod import_export_tests {
         }"#;
         let ic = import_one(text);
         assert_eq!(ic.requests[0].graphql_variables, "{\n  \"id\": 7\n}");
+    }
+
+    #[test]
+    fn standard_postman_binary_file_bodies_keep_the_selected_path() {
+        let text = r#"{
+            "info": {"name": "Binary", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "item": [{
+                "name": "Upload",
+                "request": {
+                    "method": "PUT",
+                    "url": "https://example.invalid/binary",
+                    "body": {
+                        "mode": "file",
+                        "file": {"src": ["fixtures/front.bin", "fixtures/back.bin"]}
+                    }
+                }
+            }]
+        }"#;
+        let outcome = import(text).unwrap();
+        let request = outcome.collections[0].all_requests()[0];
+        assert_eq!(request.body_type, BodyType::Binary);
+        assert_eq!(request.body, "fixtures/front.bin");
+        let report = outcome.postman_report.unwrap();
+        assert_eq!(report.files_to_attach, 1);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("local file selected"))
+        );
+    }
+
+    #[test]
+    fn edited_fields_keep_postman_sibling_and_row_extensions() {
+        let text = r#"{
+            "info": {"name": "Extensions", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+            "item": [{
+                "name": "Keep extras",
+                "request": {
+                    "method": "POST",
+                    "x-request-meta": {"owner": "api"},
+                    "header": [{
+                        "key": "X-Value",
+                        "value": "old",
+                        "x-row-meta": {"header": true}
+                    }],
+                    "url": {
+                        "raw": "https://example.invalid/old?a=1",
+                        "query": [{
+                            "key": "a",
+                            "value": "1",
+                            "disabled": false,
+                            "x-row-meta": {"query": true}
+                        }],
+                        "variable": [{"key": "id", "value": "7"}],
+                        "x-url-meta": {"url": true}
+                    },
+                    "body": {
+                        "mode": "urlencoded",
+                        "urlencoded": [{
+                            "key": "field",
+                            "value": "old",
+                            "disabled": false,
+                            "x-row-meta": {"body": true}
+                        }],
+                        "x-body-meta": {"body": true}
+                    }
+                }
+            }]
+        }"#;
+        let mut outcome = import(text).unwrap();
+        let req = &mut outcome.collections[0].requests[0];
+        req.url = "https://example.invalid/changed".into();
+        req.params[0].value = "2".into();
+        req.headers[0].value = "new".into();
+        req.form_data_fields[0].value = "new".into();
+
+        let output: Value =
+            serde_json::from_str(&export(&outcome.collections[0], WITH_SECRETS)).unwrap();
+        let request = &output["item"][0]["request"];
+        assert_eq!(request["x-request-meta"]["owner"], "api");
+        assert_eq!(request["url"]["x-url-meta"]["url"], true);
+        assert_eq!(request["url"]["variable"][0]["key"], "id");
+        assert_eq!(request["url"]["query"][0]["x-row-meta"]["query"], true);
+        assert_eq!(request["header"][0]["x-row-meta"]["header"], true);
+        assert_eq!(request["body"]["x-body-meta"]["body"], true);
+        assert_eq!(request["body"]["urlencoded"][0]["x-row-meta"]["body"], true);
+        assert_eq!(request["url"]["query"][0]["value"], "2");
+        assert_eq!(request["header"][0]["value"], "new");
+        assert_eq!(request["body"]["urlencoded"][0]["value"], "new");
     }
 
     // ── v2.0 ──────────────────────────────────────────────────────────────
