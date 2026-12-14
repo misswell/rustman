@@ -448,7 +448,6 @@ async fn postman_subrequests_do_not_inherit_parent_basic_authentication() {
             request: Default::default(),
         },
     ));
-
     let outcome = service
         .send_draft(
             request,
@@ -549,6 +548,136 @@ async fn postman_subrequests_do_not_inherit_collection_authentication() {
             .contains("authorization: bearer collection-private-token"),
         "the parent request did not inherit Collection auth: {outer_wire}"
     );
+}
+
+#[tokio::test]
+async fn postman_subrequests_do_not_inherit_bearer_within_the_same_origin() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (origin, server) = serve_many(2, 200);
+    let nested_url = format!("{origin}/nested");
+    let outer_url = format!("{origin}/outer");
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Same-origin isolation".into(),
+    );
+    request.url = outer_url;
+    request.auth_type = rustman_core::domain::request::AuthType::Bearer;
+    request.bearer_token = "same-origin-private-token".into();
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [
+                        format!("await pm.sendRequest(\"{nested_url}\");")
+                    ]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    let wires = server.join().unwrap();
+    assert!(wires[0].starts_with("GET /nested HTTP/1.1"), "{wires:?}");
+    assert!(
+        !wires[0].to_ascii_lowercase().contains("authorization:"),
+        "same-origin parent auth leaked into pm.sendRequest: {wires:?}"
+    );
+    assert!(
+        wires[1]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer same-origin-private-token"),
+        "the outer request lost its auth: {wires:?}"
+    );
+}
+
+#[tokio::test]
+async fn postman_subrequests_do_not_inherit_auth_across_hosts_or_https() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (nested_url, nested_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let cross_host_url = nested_url.replacen("127.0.0.1", "localhost", 1);
+    let (outer_url, outer_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Cross-origin isolation".into(),
+    );
+    request.url = outer_url;
+    request.auth_type = rustman_core::domain::request::AuthType::Bearer;
+    request.bearer_token = "outer-bearer-value".into();
+    let script = format!(
+        r#"await pm.sendRequest("{cross_host_url}");
+try {{
+  await pm.sendRequest("https://127.0.0.1:9/secure");
+}} catch (error) {{
+  pm.environment.set("scheme-error", error.message);
+}}"#
+    );
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [script]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+    let environment = Some(rustman_core::domain::environment::AppEnvironment {
+        id: "scheme-env".into(),
+        name: "Scheme isolation".into(),
+        variables: Default::default(),
+        secret_keys: Default::default(),
+        is_active: true,
+    });
+
+    let outcome = service
+        .send_draft(
+            request,
+            environment,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    let nested_wire = nested_server.join().unwrap();
+    assert!(
+        !nested_wire.to_ascii_lowercase().contains("authorization:"),
+        "cross-host parent auth leaked into pm.sendRequest: {nested_wire}"
+    );
+    let outer_wire = outer_server.join().unwrap();
+    assert!(
+        outer_wire
+            .to_ascii_lowercase()
+            .contains("authorization: bearer outer-bearer-value"),
+        "the outer request lost its auth: {outer_wire}"
+    );
+    let environment = outcome.environment.unwrap();
+    let error = environment.variables.get("scheme-error").unwrap();
+    assert!(!error.contains("outer-bearer-value"), "{error}");
 }
 
 #[tokio::test]
