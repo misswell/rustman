@@ -14,6 +14,8 @@ use crate::service::{Origin, RawRequest, SendRequestOptions, Service};
 
 const MAX_RETAINED_SESSIONS: usize = 64;
 const FINISHED_SESSION_TTL_MS: u64 = 10 * 60 * 1000;
+const MAX_RETAINED_STREAM_BYTES: usize = 64 * 1024 * 1024;
+const MAX_POLL_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct StreamStartOptions {
@@ -83,6 +85,7 @@ pub(crate) struct StreamRegistry {
 pub(crate) struct StreamSession {
     pub(crate) state: StreamState,
     pub(crate) max_events: usize,
+    pub(crate) retained_bytes: usize,
 }
 
 fn now_ms() -> u64 {
@@ -118,7 +121,7 @@ impl Service {
             ServiceError::Invalid("no async runtime is running to open an SSE stream".to_owned())
         })?;
         let id = format!("stream-{}", uuid::Uuid::new_v4());
-        let max_events = stream.max_events.clamp(1, 10_000);
+        let max_events = stream.max_events.clamp(1, rustman_http::DEFAULT_MAX_EVENTS);
         let cancel = CancellationToken::new();
         let state = StreamState {
             id: id.clone(),
@@ -150,6 +153,7 @@ impl Service {
             StreamSession {
                 state: state.clone(),
                 max_events,
+                retained_bytes: 0,
             },
         );
         drop(sessions);
@@ -173,7 +177,9 @@ impl Service {
         })
         .with_limits(
             max_events,
-            stream.max_event_bytes.clamp(1, 16 * 1024 * 1024),
+            stream
+                .max_event_bytes
+                .clamp(1, rustman_http::DEFAULT_MAX_EVENT_BYTES),
         );
         send_options.sse = Some(observe);
         let auto_reconnect = stream.auto_reconnect;
@@ -244,14 +250,22 @@ impl Service {
             id: id.to_owned(),
         })?;
         let limit = limit.clamp(1, 1_000);
-        let events: Vec<_> = session
+        let mut events = Vec::new();
+        let mut bytes = 0_usize;
+        for event in session
             .state
             .events
             .iter()
             .filter(|event| event.sequence > after)
             .take(limit)
-            .cloned()
-            .collect();
+        {
+            let event_bytes = event.event.stored_bytes();
+            if bytes.saturating_add(event_bytes) > MAX_POLL_BYTES {
+                break;
+            }
+            bytes = bytes.saturating_add(event_bytes);
+            events.push(event.clone());
+        }
         let next_after = events.last().map_or(after, |event| event.sequence);
         Ok(StreamPoll {
             id: session.state.id.clone(),
@@ -315,6 +329,11 @@ impl Service {
             .sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let retained_elsewhere = sessions
+            .iter()
+            .filter(|(session_id, _)| session_id.as_str() != id)
+            .map(|(_, session)| session.retained_bytes)
+            .sum::<usize>();
         let Some(session) = sessions.get_mut(id) else {
             return;
         };
@@ -332,9 +351,16 @@ impl Service {
                     return;
                 }
                 session.state.last_event_id.clone_from(&event.id);
-                if session.state.events.len() < session.max_events {
+                let event_bytes = event.stored_bytes();
+                if session.state.events.len() < session.max_events
+                    && retained_elsewhere
+                        .saturating_add(session.retained_bytes)
+                        .saturating_add(event_bytes)
+                        <= MAX_RETAINED_STREAM_BYTES
+                {
                     let sequence = session.state.next_sequence;
                     session.state.next_sequence = sequence.saturating_add(1);
+                    session.retained_bytes = session.retained_bytes.saturating_add(event_bytes);
                     session.state.events.push(StreamedEvent { sequence, event });
                 } else {
                     session.state.truncated = true;
@@ -475,6 +501,7 @@ mod tests {
                 error: None,
             },
             max_events: 1,
+            retained_bytes: 0,
         }
     }
 
@@ -536,5 +563,54 @@ mod tests {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         assert_eq!(sessions.len(), MAX_RETAINED_SESSIONS - 1);
+    }
+
+    #[test]
+    fn aggregate_retained_budget_caps_all_64_sessions() {
+        let service = Service::in_memory(crate::ServiceSettings::default()).unwrap();
+        let per_other_session = MAX_RETAINED_STREAM_BYTES / (MAX_RETAINED_SESSIONS - 1);
+        {
+            let mut sessions = service
+                .inner
+                .streams
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for index in 0..(MAX_RETAINED_SESSIONS - 1) {
+                let id = format!("other-{index}");
+                let mut other = session(&id, "running", None);
+                other.retained_bytes = per_other_session;
+                sessions.insert(id, other);
+            }
+            sessions.insert("target".to_owned(), session("target", "running", None));
+        }
+        assert!(per_other_session.saturating_mul(MAX_RETAINED_SESSIONS - 1) > 0);
+        service.record_stream_update(
+            "target",
+            SseUpdate::Event(SseEvent {
+                event: None,
+                data: "x".to_owned(),
+                id: None,
+                retry: None,
+                comments: Vec::new(),
+                raw: "data: x\n\n".to_owned(),
+                received_at_ms: 0,
+                truncated: false,
+            }),
+        );
+        let sessions = service
+            .inner
+            .streams
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let target = sessions.get("target").unwrap();
+        assert!(target.state.events.is_empty());
+        assert!(target.state.truncated);
+        let retained = sessions
+            .values()
+            .map(|session| session.retained_bytes)
+            .sum::<usize>();
+        assert!(retained <= MAX_RETAINED_STREAM_BYTES);
     }
 }

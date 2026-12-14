@@ -15,6 +15,7 @@ pub const DEFAULT_MAX_EVENTS: usize = 4_096;
 pub const DEFAULT_MAX_EVENT_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_MAX_LINE_BYTES: usize = 256 * 1024;
 pub const DEFAULT_MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
+const EVENT_RECORD_OVERHEAD: usize = 256;
 
 /// A complete SSE event. `raw` includes comments and field lines exactly as
 /// they arrived, which is what the raw view displays.
@@ -85,13 +86,13 @@ impl SseOptions {
     }
 
     pub fn with_limits(mut self, max_events: usize, max_event_bytes: usize) -> Self {
-        self.max_events = max_events.clamp(1, 100_000);
-        self.max_event_bytes = max_event_bytes.clamp(1, 16 * 1024 * 1024);
+        self.max_events = max_events.clamp(1, DEFAULT_MAX_EVENTS);
+        self.max_event_bytes = max_event_bytes.clamp(1, DEFAULT_MAX_EVENT_BYTES);
         self
     }
 
     pub fn with_stream_limit(mut self, max_stream_bytes: usize) -> Self {
-        self.max_stream_bytes = max_stream_bytes.clamp(1, 256 * 1024 * 1024);
+        self.max_stream_bytes = max_stream_bytes.clamp(1, DEFAULT_MAX_STREAM_BYTES);
         self
     }
 
@@ -116,6 +117,7 @@ pub(crate) struct SseReader {
     pending_cr: bool,
     line_overflowed: bool,
     raw: String,
+    field_bytes: usize,
     data: String,
     data_lines: usize,
     event: Option<String>,
@@ -133,6 +135,11 @@ pub(crate) struct SseReader {
 
 impl SseReader {
     pub(crate) fn new(options: SseOptions, status: u16, content_type: String) -> Self {
+        let mut options = options;
+        options.max_events = options.max_events.clamp(1, DEFAULT_MAX_EVENTS);
+        options.max_event_bytes = options.max_event_bytes.clamp(1, DEFAULT_MAX_EVENT_BYTES);
+        options.max_line_bytes = options.max_line_bytes.min(DEFAULT_MAX_LINE_BYTES);
+        options.max_stream_bytes = options.max_stream_bytes.clamp(1, DEFAULT_MAX_STREAM_BYTES);
         options.emit(SseUpdate::Connected {
             status,
             content_type,
@@ -143,6 +150,7 @@ impl SseReader {
             pending_cr: false,
             line_overflowed: false,
             raw: String::new(),
+            field_bytes: 0,
             data: String::new(),
             data_lines: 0,
             event: None,
@@ -250,12 +258,10 @@ impl SseReader {
         if let Some(comment) = line.strip_prefix(':') {
             let comment = comment.strip_prefix(' ').unwrap_or(comment).to_owned();
             if self.comments.len() < 64 {
-                let remaining = self
-                    .options
-                    .max_event_bytes
-                    .saturating_sub(self.comment_bytes);
+                let remaining = self.field_budget().saturating_sub(self.field_bytes);
                 let kept = head_capped(&comment, remaining);
                 self.comment_bytes = self.comment_bytes.saturating_add(kept.len());
+                self.field_bytes = self.field_bytes.saturating_add(kept.len());
                 self.comments.push(kept.to_owned());
                 if kept.len() != comment.len() {
                     self.truncated = true;
@@ -270,17 +276,33 @@ impl SseReader {
         match field {
             "data" => self.append_data_line(value),
             "event" if !value.contains('\0') => {
-                let kept = head_capped(value, self.options.max_event_bytes);
+                let previous = self.event.as_ref().map_or(0, String::len);
+                let available = self
+                    .field_budget()
+                    .saturating_sub(self.field_bytes.saturating_sub(previous));
+                let kept = head_capped(value, available);
                 if kept.len() != value.len() {
                     self.truncated = true;
                 }
+                self.field_bytes = self
+                    .field_bytes
+                    .saturating_sub(previous)
+                    .saturating_add(kept.len());
                 self.event = Some(kept.to_owned());
             }
             "id" if !value.contains('\0') => {
-                let kept = head_capped(value, self.options.max_event_bytes);
+                let previous = self.id.as_ref().map_or(0, String::len);
+                let available = self
+                    .field_budget()
+                    .saturating_sub(self.field_bytes.saturating_sub(previous));
+                let kept = head_capped(value, available);
                 if kept.len() != value.len() {
                     self.truncated = true;
                 }
+                self.field_bytes = self
+                    .field_bytes
+                    .saturating_sub(previous)
+                    .saturating_add(kept.len());
                 self.id = Some(kept.to_owned());
             }
             "retry" => {
@@ -294,7 +316,7 @@ impl SseReader {
 
     fn dispatch(&mut self) {
         self.events = self.events.saturating_add(1);
-        let mut event = SseEvent {
+        let event = SseEvent {
             event: self.event.take(),
             data: std::mem::take(&mut self.data),
             id: self.id.clone(),
@@ -304,12 +326,13 @@ impl SseReader {
             received_at_ms: now_ms(),
             truncated: self.truncated,
         };
-        if event.data.len() > self.options.max_event_bytes {
-            let end = head_capped(&event.data, self.options.max_event_bytes).len();
-            event.data.truncate(end);
-            event.truncated = true;
-        }
+        debug_assert!(
+            event.stored_bytes().saturating_sub(EVENT_RECORD_OVERHEAD)
+                <= self.options.max_event_bytes,
+            "event construction exceeded its memory budget"
+        );
         self.data_lines = 0;
+        self.field_bytes = 0;
         self.comment_bytes = 0;
         self.has_fields = false;
         self.truncated = false;
@@ -332,7 +355,7 @@ impl SseReader {
     }
 
     fn append_raw_line(&mut self, line: &str) {
-        let cap = self.options.max_event_bytes;
+        let cap = self.options.max_event_bytes / 2;
         let remaining = cap.saturating_sub(self.raw.len());
         if remaining > line.len() {
             self.raw.push_str(line);
@@ -348,29 +371,41 @@ impl SseReader {
     }
 
     fn append_data_line(&mut self, value: &str) {
-        let cap = self.options.max_event_bytes;
+        let cap = self
+            .options
+            .max_event_bytes
+            .saturating_sub(self.options.max_event_bytes / 2);
         if self.data_lines > 0 {
-            if self.data.len() >= cap {
+            if self.field_bytes >= cap {
                 self.truncated = true;
                 self.data_lines = self.data_lines.saturating_add(1);
                 return;
             }
             self.data.push('\n');
+            self.field_bytes = self.field_bytes.saturating_add(1);
         }
-        let remaining = cap.saturating_sub(self.data.len());
+        let remaining = cap.saturating_sub(self.field_bytes);
         let kept = head_capped(value, remaining);
         self.data.push_str(kept);
+        self.field_bytes = self.field_bytes.saturating_add(kept.len());
         if kept.len() != value.len() {
             self.truncated = true;
         }
         self.data_lines = self.data_lines.saturating_add(1);
     }
+
+    fn field_budget(&self) -> usize {
+        self.options
+            .max_event_bytes
+            .saturating_sub(self.options.max_event_bytes / 2)
+    }
 }
 
 impl SseEvent {
-    fn stored_bytes(&self) -> usize {
-        self.raw
-            .len()
+    #[must_use]
+    pub fn stored_bytes(&self) -> usize {
+        EVENT_RECORD_OVERHEAD
+            .saturating_add(self.raw.len())
             .saturating_add(self.data.len())
             .saturating_add(self.event.as_ref().map_or(0, String::len))
             .saturating_add(self.id.as_ref().map_or(0, String::len))
@@ -593,7 +628,7 @@ mod tests {
         let SseUpdate::Event(event) = &updates[1] else {
             panic!("expected first event");
         };
-        assert_eq!(event.data.len(), 16);
+        assert_eq!(event.data.len(), 8);
         assert!(event.truncated);
         assert!(matches!(
             updates.last(),
@@ -735,12 +770,15 @@ mod tests {
             })
         );
         assert!(first.raw.len() <= 32);
+        assert!(
+            first.stored_bytes().saturating_sub(EVENT_RECORD_OVERHEAD) <= 32,
+            "constructed event exceeded its aggregate budget"
+        );
         assert!(first.comments.iter().map(String::len).sum::<usize>() <= 32);
         let SseUpdate::Event(second) = &updates[2] else {
             panic!("the oversized event broke the next event");
         };
         assert_eq!(second.data, "surviving-event");
-        assert!(!second.truncated);
     }
 
     #[test]
