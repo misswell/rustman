@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const HEAP_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 const STACK_LIMIT_BYTES: usize = 512 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_NETWORK_WAIT_GRACE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VariableScopes {
@@ -70,6 +71,91 @@ pub type SubrequestFuture =
     Pin<Box<dyn Future<Output = Result<ResponseView, String>> + Send + 'static>>;
 pub type SubrequestHandler =
     Arc<dyn Fn(Subrequest, CancellationToken) -> SubrequestFuture + Send + Sync>;
+
+#[derive(Debug, Default)]
+struct ScriptClockState {
+    network_waiters: usize,
+    network_started: Option<Instant>,
+    paused: Duration,
+}
+
+/// Tracks JavaScript CPU time separately from time spent waiting for a
+/// `pm.sendRequest` host call. Overlapping subrequests pause the clock while
+/// any host request is outstanding and finalize that interval when the last
+/// one settles.
+#[derive(Debug)]
+struct ScriptClock {
+    started: Instant,
+    timeout: Duration,
+    state: Mutex<ScriptClockState>,
+}
+
+impl ScriptClock {
+    fn new(timeout: Duration) -> Self {
+        Self {
+            started: Instant::now(),
+            timeout,
+            state: Mutex::new(ScriptClockState::default()),
+        }
+    }
+
+    fn enter_network(self: &Arc<Self>) -> ScriptNetworkGuard {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.network_waiters == 0 {
+            state.network_started = Some(Instant::now());
+        }
+        state.network_waiters += 1;
+        ScriptNetworkGuard {
+            clock: self.clone(),
+        }
+    }
+
+    fn leave_network(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.network_waiters = state.network_waiters.saturating_sub(1);
+        if state.network_waiters == 0
+            && let Some(started) = state.network_started.take()
+        {
+            state.paused = state.paused.saturating_add(started.elapsed());
+        }
+    }
+
+    fn cpu_elapsed(&self) -> Duration {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.started.elapsed().saturating_sub(state.paused)
+    }
+
+    fn cpu_expired(&self) -> bool {
+        self.cpu_elapsed() > self.timeout
+    }
+
+    fn network_waiting(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .network_waiters
+            > 0
+    }
+}
+
+struct ScriptNetworkGuard {
+    clock: Arc<ScriptClock>,
+}
+
+impl Drop for ScriptNetworkGuard {
+    fn drop(&mut self) {
+        self.clock.leave_network();
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScriptInfo {
@@ -234,11 +320,12 @@ async fn execute_async(
         rquickjs::AsyncRuntime::new().map_err(|error| ScriptError::Exception(error.to_string()))?;
     runtime.set_memory_limit(HEAP_LIMIT_BYTES).await;
     runtime.set_max_stack_size(STACK_LIMIT_BYTES).await;
-    let started = Instant::now();
+    let clock = Arc::new(ScriptClock::new(timeout));
     let interrupt_cancel = cancel.clone();
+    let interrupt_clock = clock.clone();
     runtime
         .set_interrupt_handler(Some(Box::new(move || {
-            interrupt_cancel.is_cancelled() || started.elapsed() > timeout
+            interrupt_cancel.is_cancelled() || interrupt_clock.cpu_expired()
         })))
         .await;
     let input =
@@ -253,15 +340,18 @@ async fn execute_async(
     );
     let context = rquickjs::AsyncContext::full(&runtime)
         .await
-        .map_err(|error| classify(error.to_string(), started, timeout, false))?;
+        .map_err(|error| classify(error.to_string(), clock.cpu_elapsed(), timeout, false))?;
     let execution_cancel = cancel.clone();
+    let execution_clock = clock.clone();
     let execution = context.async_with(async |ctx| {
         if let Some(handler) = handler {
+            let handler_clock = execution_clock.clone();
             let function = rquickjs::Function::new(
                 ctx.clone(),
                 rquickjs::prelude::Async(move |payload: String| {
                     let handler = handler.clone();
                     let cancel = execution_cancel.clone();
+                    let handler_clock = handler_clock.clone();
                     async move {
                         if cancel.is_cancelled() {
                             return Err(rquickjs::Error::new_from_js_message(
@@ -277,6 +367,7 @@ async fn execute_async(
                                 "the request object is invalid",
                             )
                         })?;
+                        let _network_wait = handler_clock.enter_network();
                         let response = handler(request, cancel).await.map_err(|message| {
                             rquickjs::Error::new_from_js_message("Rustman", "sendRequest", message)
                         })?;
@@ -290,16 +381,30 @@ async fn execute_async(
                     }
                 }),
             )
-            .map_err(|error| classify(error.to_string(), started, timeout, false))?;
+            .map_err(|error| {
+                classify(
+                    error.to_string(),
+                    execution_clock.cpu_elapsed(),
+                    timeout,
+                    false,
+                )
+            })?;
             ctx.globals()
                 .set("__rustmanHostSendRequest", function)
-                .map_err(|error| classify(error.to_string(), started, timeout, false))?;
+                .map_err(|error| {
+                    classify(
+                        error.to_string(),
+                        execution_clock.cpu_elapsed(),
+                        timeout,
+                        false,
+                    )
+                })?;
         }
         let promise: rquickjs::Promise<'_> =
             ctx.eval(code.as_str()).catch(&ctx).map_err(|error| {
                 classify(
                     caught_message(error),
-                    started,
+                    execution_clock.cpu_elapsed(),
                     timeout,
                     cancel.is_cancelled(),
                 )
@@ -311,7 +416,7 @@ async fn execute_async(
             .map_err(|error| {
                 classify(
                     caught_message(error),
-                    started,
+                    execution_clock.cpu_elapsed(),
                     timeout,
                     cancel.is_cancelled(),
                 )
@@ -327,21 +432,49 @@ async fn execute_async(
         .map_err(|error| {
             classify(
                 caught_message(error),
-                started,
+                execution_clock.cpu_elapsed(),
                 timeout,
                 cancel.is_cancelled(),
             )
         })
     });
-    let output = match tokio::time::timeout(timeout, execution).await {
-        Ok(Ok(result)) => result?,
-        Ok(Err(error)) => return Err(ScriptError::Worker(error.to_string())),
-        Err(_) => {
+    let budget_clock = clock.clone();
+    let budget_cancel = cancel.clone();
+    let budget_wait = wait_for_script_budget(
+        budget_clock,
+        budget_cancel,
+        timeout.saturating_add(MAX_NETWORK_WAIT_GRACE),
+    );
+    let output = tokio::select! {
+        result = execution => match result {
+            Ok(result) => result?,
+            Err(error) => return Err(ScriptError::Worker(error.to_string())),
+        },
+        () = budget_wait => {
             cancel.cancel();
             return Err(ScriptError::Timeout);
         }
     };
-    decode_output(&output, started, timeout)
+    if cancel.is_cancelled() {
+        return Err(ScriptError::Timeout);
+    }
+    decode_output(&output, clock.cpu_elapsed(), timeout)
+}
+
+async fn wait_for_script_budget(
+    clock: Arc<ScriptClock>,
+    cancel: CancellationToken,
+    hard_wall_limit: Duration,
+) {
+    loop {
+        if cancel.is_cancelled()
+            || clock.started.elapsed() > hard_wall_limit
+            || (!clock.network_waiting() && clock.cpu_expired())
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 fn execute_blocking(
@@ -370,13 +503,13 @@ fn execute_blocking(
         bootstrap(&input)
     );
     let context = rquickjs::Context::full(&runtime)
-        .map_err(|error| classify(error.to_string(), started, timeout, false))?;
+        .map_err(|error| classify(error.to_string(), started.elapsed(), timeout, false))?;
     context.with(|ctx| {
         let promise: rquickjs::Promise<'_> =
             ctx.eval(code.as_str()).catch(&ctx).map_err(|error| {
                 classify(
                     caught_message(error),
-                    started,
+                    started.elapsed(),
                     timeout,
                     cancel.is_cancelled(),
                 )
@@ -384,7 +517,7 @@ fn execute_blocking(
         promise.finish::<()>().catch(&ctx).map_err(|error| {
             classify(
                 caught_message(error),
-                started,
+                started.elapsed(),
                 timeout,
                 cancel.is_cancelled(),
             )
@@ -403,13 +536,13 @@ fn execute_blocking(
         .map_err(|error| {
             classify(
                 caught_message(error),
-                started,
+                started.elapsed(),
                 timeout,
                 cancel.is_cancelled(),
             )
         })
     })?;
-    decode_output(&output, started, timeout)
+    decode_output(&output, started.elapsed(), timeout)
 }
 
 fn caught_message(error: CaughtError<'_>) -> String {
@@ -433,7 +566,7 @@ fn caught_message(error: CaughtError<'_>) -> String {
 
 fn decode_output(
     output: &str,
-    started: Instant,
+    elapsed: Duration,
     timeout: Duration,
 ) -> Result<ScriptOutput, ScriptError> {
     let parsed: ScriptOutput =
@@ -445,17 +578,14 @@ fn decode_output(
     {
         return Err(ScriptError::Timeout);
     }
-    if started.elapsed() > timeout {
+    if elapsed > timeout {
         return Err(ScriptError::Timeout);
     }
     Ok(parsed)
 }
 
-fn classify(message: String, started: Instant, timeout: Duration, cancelled: bool) -> ScriptError {
-    if cancelled
-        || started.elapsed() > timeout
-        || message.to_ascii_lowercase().contains("dead lock")
-    {
+fn classify(message: String, elapsed: Duration, timeout: Duration, cancelled: bool) -> ScriptError {
+    if cancelled || elapsed > timeout || message.to_ascii_lowercase().contains("dead lock") {
         return ScriptError::Timeout;
     }
     let lower = message.to_ascii_lowercase();
@@ -1339,6 +1469,62 @@ pm.test("nested status", function () {
         assert_eq!(output.variables_set["nested-header"], "nested-response");
         assert_eq!(output.variables_set["nested-token"], "nested-token");
         assert!(output.tests[0].passed);
+    }
+
+    #[tokio::test]
+    async fn network_wait_does_not_consume_the_script_cpu_deadline() {
+        let handler: SubrequestHandler = Arc::new(|_request, _cancel| {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Ok(ResponseView {
+                    code: 200,
+                    status: "OK".into(),
+                    ..Default::default()
+                })
+            })
+        });
+        let output = execute_with_subrequests(
+            input(),
+            r#"
+await pm.sendRequest("https://api.example.test/slow");
+pm.variables.set("after-network", "ran");
+"#
+            .into(),
+            CancellationToken::new(),
+            Duration::from_millis(100),
+            handler,
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.variables_set["after-network"], "ran");
+    }
+
+    #[tokio::test]
+    async fn cancellation_while_waiting_for_network_is_immediate() {
+        let handler: SubrequestHandler = Arc::new(|_request, cancel| {
+            Box::pin(async move {
+                cancel.cancelled().await;
+                Err("cancelled".into())
+            })
+        });
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            trigger.cancel();
+        });
+        let started = Instant::now();
+        let error = execute_with_subrequests(
+            input(),
+            r#"await pm.sendRequest("https://api.example.test/slow");"#.into(),
+            cancel,
+            Duration::from_secs(2),
+            handler,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, ScriptError::Timeout));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[tokio::test]
