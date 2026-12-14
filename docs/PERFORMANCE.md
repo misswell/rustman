@@ -44,7 +44,7 @@ desktop process without claiming a universal-binary size:
 | --- | ---: |
 | Desktop `rustman` binary | 28,391,664 bytes |
 | `rustman-cli` binary | 9,099,936 bytes |
-| `rustman-mcp` binary | 14,211,632 bytes |
+| `rustman-mcp` binary | 14,211,648 bytes |
 | Empty-profile desktop process, peak RSS over six seconds after launch | 107,872,256 bytes |
 | `rustman-cli --help`, cold-start peak RSS | 6,356,992 bytes |
 
