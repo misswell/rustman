@@ -1094,3 +1094,83 @@ fn concurrency_starts_two_requests_before_either_finishes() {
     assert_eq!(server.join().unwrap(), 2, "requests did not overlap");
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+#[test]
+fn out_of_order_completion_keeps_all_reports_and_exit_status_consistent() {
+    let dir = TempDir::new("cli-out-of-order");
+    let file = collection_file(&dir);
+    for kind in ["json", "html", "junit"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (tx, rx) = mpsc::channel();
+            let mut workers = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let tx = tx.clone();
+                workers.push(thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    let size = stream.read(&mut buf).unwrap();
+                    let slow = String::from_utf8_lossy(&buf[..size]).starts_with("GET /ok ");
+                    if slow {
+                        thread::sleep(Duration::from_millis(500));
+                    }
+                    let status = if slow {
+                        "200 OK"
+                    } else {
+                        "500 Internal Server Error"
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    tx.send(slow).unwrap();
+                }));
+            }
+            for worker in workers {
+                worker.join().unwrap();
+            }
+            rx.try_iter().collect::<Vec<_>>()
+        });
+        let path = dir.path().join(format!("out-of-order.{kind}"));
+        let output = cli(&[
+            "run",
+            &file,
+            "--var",
+            &format!("base={base}"),
+            "--var",
+            "token=x",
+            "--concurrency",
+            "2",
+            "--json",
+            "--report",
+            kind,
+            "--output",
+            path.to_str().unwrap(),
+        ]);
+        assert_eq!(server.join().unwrap(), [false, true]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let stdout: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(stdout["total"], 2);
+        assert_eq!(stdout["failed"], 1);
+        assert_eq!(stdout["requests"].as_array().unwrap().len(), 2);
+        assert_eq!(stdout["requests"][0]["name"], "Healthy");
+        assert_eq!(stdout["requests"][1]["name"], "Broken");
+        let report = std::fs::read_to_string(path).unwrap();
+        if kind == "json" {
+            let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+            assert_eq!(report["total"], 2);
+            assert_eq!(report["requests"].as_array().unwrap().len(), 2);
+            assert_eq!(report["failed"], 1);
+        } else {
+            assert_eq!(report.matches("Healthy").count(), 1);
+            assert_eq!(report.matches("Broken").count(), 1);
+            assert!(report.contains(if kind == "html" {
+                "2 requests, 1 passed, 1 failed"
+            } else {
+                "tests=\"2\" failures=\"1\""
+            }));
+        }
+    }
+}
