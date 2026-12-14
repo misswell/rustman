@@ -27,24 +27,34 @@ pub fn wheel_horizontal<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Elemen
     Element::new(WheelHorizontal {
         content: content.into(),
         editor_scroll_id: None,
+        horizontal_scroll: true,
     })
 }
 
-/// Scrolls the viewport before a nested single-line editor can capture the wheel.
-pub fn editor_scroller<'a, M: 'a>(content: impl Into<Element<'a, M>>, id: Id) -> Element<'a, M> {
+/// Scrolls a single-line editor horizontally, or passes wheel and selection
+/// events straight to a wrapped editor. Both modes keep the same widget tree,
+/// so changing modes never resets the editor's focus or selection.
+pub fn editor_scroller<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    id: Id,
+    horizontal_scroll: bool,
+) -> Element<'a, M> {
     Element::new(WheelHorizontal {
         content: content.into(),
         editor_scroll_id: Some(id),
+        horizontal_scroll,
     })
 }
 
 struct WheelHorizontal<'a, M> {
     content: Element<'a, M>,
     editor_scroll_id: Option<Id>,
+    horizontal_scroll: bool,
 }
 
 struct ScrollState {
     editor_id: Option<Id>,
+    horizontal_scroll: bool,
     dragging: bool,
 }
 
@@ -56,6 +66,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
     fn state(&self) -> tree::State {
         tree::State::new(ScrollState {
             editor_id: self.editor_scroll_id.clone(),
+            horizontal_scroll: self.horizontal_scroll,
             dragging: false,
         })
     }
@@ -69,6 +80,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         if state.editor_id != self.editor_scroll_id {
             *tree = Tree::new(self as &dyn Widget<M, iced::Theme, iced::Renderer>);
         } else {
+            state.horizontal_scroll = self.horizontal_scroll;
             tree.diff_children(std::slice::from_ref(&self.content));
         }
     }
@@ -116,59 +128,68 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         let event = if let Some(id) = &self.editor_scroll_id {
             let bounds = layout.bounds();
             let state = tree.state.downcast_mut::<ScrollState>();
-            let mut scroll = |x| {
-                self.content.as_widget_mut().operate(
-                    &mut tree.children[0],
-                    layout,
-                    renderer,
-                    &mut operation::scrollable::scroll_by::<()>(
-                        id.clone(),
-                        operation::scrollable::AbsoluteOffset { x, y: 0.0 },
-                    ),
-                );
-            };
-            match event {
-                Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
-                    let x = match horizontal_delta(*delta) {
-                        mouse::ScrollDelta::Lines { x, .. } => x * 60.0,
-                        mouse::ScrollDelta::Pixels { x, .. } => x,
-                    };
-                    scroll(-x);
-                    shell.request_redraw();
-                    shell.capture_event();
-                    return;
-                }
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                    // The bottom of the viewport belongs to the scrollbar, not text selection.
-                    state.dragging = cursor.is_over(Rectangle {
-                        height: (bounds.height - EDGE_DISTANCE).max(0.0),
-                        ..bounds
-                    });
-                    event
-                }
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                | Event::Window(window::Event::Unfocused) => {
-                    state.dragging = false;
-                    event
-                }
-                Event::Mouse(mouse::Event::CursorMoved { .. })
-                | Event::Window(window::Event::RedrawRequested(_))
-                    if state.dragging
-                        && let Some(position) = cursor.position()
-                        && let Some(step) = edge_scroll_step(position, bounds) =>
-                {
-                    scroll(step);
-                    // The editor accepts a selection drag only within its visible bounds.
-                    let position = Point::new(
-                        position.x.clamp(bounds.x, bounds.x + bounds.width - 1.0),
-                        position.y,
+            if !state.horizontal_scroll {
+                state.dragging = false;
+                event
+            } else {
+                let mut scroll = |x| {
+                    self.content.as_widget_mut().operate(
+                        &mut tree.children[0],
+                        layout,
+                        renderer,
+                        &mut operation::scrollable::scroll_by::<()>(
+                            id.clone(),
+                            operation::scrollable::AbsoluteOffset { x, y: 0.0 },
+                        ),
                     );
-                    cursor = mouse::Cursor::Available(position);
-                    mapped = Event::Mouse(mouse::Event::CursorMoved { position });
-                    shell.request_redraw_at(std::time::Instant::now() + SCROLL_INTERVAL);
-                    &mapped
+                };
+                match event {
+                    Event::Mouse(mouse::Event::WheelScrolled { delta })
+                        if cursor.is_over(bounds) =>
+                    {
+                        let x = match horizontal_delta(*delta) {
+                            mouse::ScrollDelta::Lines { x, .. } => x * 60.0,
+                            mouse::ScrollDelta::Pixels { x, .. } => x,
+                        };
+                        scroll(-x);
+                        shell.request_redraw();
+                        shell.capture_event();
+                        return;
+                    }
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                        // The bottom of the viewport belongs to the scrollbar,
+                        // not text selection.
+                        state.dragging = cursor.is_over(Rectangle {
+                            height: (bounds.height - EDGE_DISTANCE).max(0.0),
+                            ..bounds
+                        });
+                        event
+                    }
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                    | Event::Window(window::Event::Unfocused) => {
+                        state.dragging = false;
+                        event
+                    }
+                    Event::Mouse(mouse::Event::CursorMoved { .. })
+                    | Event::Window(window::Event::RedrawRequested(_))
+                        if state.dragging
+                            && let Some(position) = cursor.position()
+                            && let Some(step) = edge_scroll_step(position, bounds) =>
+                    {
+                        scroll(step);
+                        // The editor accepts a selection drag only within its
+                        // visible bounds.
+                        let position = Point::new(
+                            position.x.clamp(bounds.x, bounds.x + bounds.width - 1.0),
+                            position.y,
+                        );
+                        cursor = mouse::Cursor::Available(position);
+                        mapped = Event::Mouse(mouse::Event::CursorMoved { position });
+                        shell.request_redraw_at(std::time::Instant::now() + SCROLL_INTERVAL);
+                        &mapped
+                    }
+                    _ => event,
                 }
-                _ => event,
             }
         } else {
             match event {

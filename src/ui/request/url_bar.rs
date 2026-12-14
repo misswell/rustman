@@ -117,6 +117,7 @@ fn url_field<'a>(
     let focused = Message::Request(RequestMsg::UrlFocusChanged(true));
     let blurred = Message::Request(RequestMsg::UrlFocusChanged(false));
     let viewport = responsive(move |size| {
+        let expanded_height = expanded.then(|| expanded_height(&tab.url, size.width));
         let editor = text_editor(&tab.url_editor)
             .id(URL_EDITOR_ID)
             .placeholder(t.tr(
@@ -127,7 +128,11 @@ fn url_field<'a>(
             .font(MONO)
             .size(TEXT_MD)
             .line_height(line(LINE_MD))
-            .height(Length::Shrink)
+            .height(if let Some(height) = expanded_height {
+                Length::Fixed(height)
+            } else {
+                Length::Shrink
+            })
             .padding(if expanded {
                 [SPACE_XS, SPACE_LG]
             } else {
@@ -139,31 +144,34 @@ fn url_field<'a>(
                 Wrapping::None
             })
             .style(move |_, _| editor_style(t));
-        // The focus watcher wraps both shapes, so the click that starts an
-        // edit is also what grows the field.
-        if expanded {
-            let height = expanded_height(&tab.url, size.width);
-            let watched: Element<'a, Message> =
-                focus_watch(editor, focused.clone(), blurred.clone()).into();
-            return container(watched)
-                .width(Length::Fill)
-                .height(Length::Fixed(height))
-                .center_y(Length::Fill)
-                .into();
-        }
+        // Both modes keep the same widget tree. Replacing the scrollable with
+        // a different container would make iced rebuild the editor on the
+        // click that expands it, losing focus and the selection that click
+        // just started.
         let width = tab.url.lines().map(text_width).fold(0.0, f32::max) + 2.0 * SPACE_LG + 2.0;
         let watched: Element<'a, Message> =
             focus_watch(editor, focused.clone(), blurred.clone()).into();
         let id = url_scroll_id(tab);
         let content = container(watched)
             .center_y(Length::Fill)
-            .width(width.max(size.width));
+            .width(Length::Fixed(if expanded {
+                size.width
+            } else {
+                width.max(size.width)
+            }))
+            .height(expanded_height.map_or(Length::Fill, Length::Fixed));
         let scrollable = scroll::horizontal(t, content)
             .id(id.clone())
             .width(Length::Fill)
-            .height(Length::Fill);
-        crate::ui::widgets::wheel_horizontal::editor_scroller(scrollable, id)
-    });
+            .height(expanded_height.map_or(Length::Fill, Length::Fixed));
+        let scroller =
+            crate::ui::widgets::wheel_horizontal::editor_scroller(scrollable, id, !expanded);
+        container(scroller)
+            .width(Length::Fill)
+            .height(Length::Fixed(expanded_height.unwrap_or(CONTROL_XL)))
+            .into()
+    })
+    .height(Length::Shrink);
     let field = container(
         row![lead, viewport]
             .align_y(if expanded {
@@ -591,6 +599,7 @@ fn expanded_url<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::advanced::widget::operation::{self, Outcome, focusable};
     use iced::advanced::{clipboard, renderer::Headless};
     use iced::{Event, Pixels, Point, Size, mouse};
     use iced_runtime::user_interface::{Cache, UserInterface};
@@ -616,6 +625,35 @@ mod tests {
         ) {
             self.bounds = bounds;
             self.offset = translation.x;
+        }
+    }
+
+    #[derive(Default)]
+    struct FocusTarget {
+        id: Option<Id>,
+        bounds: Option<Rectangle>,
+    }
+
+    impl Operation<Rectangle> for FocusTarget {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation<Rectangle>)) {
+            if self.bounds.is_none() {
+                children(&mut operation::black_box(self));
+            }
+        }
+
+        fn focusable(
+            &mut self,
+            id: Option<&Id>,
+            bounds: Rectangle,
+            _: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if id.is_some_and(|id| self.id.as_ref() == Some(id)) {
+                self.bounds = Some(bounds);
+            }
+        }
+
+        fn finish(&self) -> Outcome<Rectangle> {
+            self.bounds.map_or(Outcome::None, Outcome::Some)
         }
     }
 
@@ -681,6 +719,12 @@ mod tests {
             position.offset > before_drag,
             "dragging a selection to the edge scrolls it further"
         );
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Request(RequestMsg::UrlEdited(_)))),
+            "dragging selects the URL text while the edge scrolls: {messages:?}"
+        );
     }
 
     /// The editing textarea holds the whole address on wrapped lines and
@@ -733,6 +777,67 @@ mod tests {
                 .iter()
                 .any(|m| matches!(m, Message::Request(RequestMsg::UrlFocusChanged(true)))),
             "the field reports the focus it just took: {messages:?}"
+        );
+        let cache = ui.into_cache();
+
+        // The application handles UrlFocusChanged(true) by expanding this tab.
+        // Rebuilding the view with the preserved cache must not recreate the
+        // editor or drop the focus and cursor state from the click.
+        tab.url_expanded = true;
+        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let mut ui = UserInterface::build(view, Size::new(420.0, 100.0), cache, &mut renderer);
+        let mut focused = focusable::is_focused(URL_EDITOR_ID.into());
+        ui.operate(&renderer, &mut operation::black_box(&mut focused));
+        assert!(
+            matches!(focused.finish(), Outcome::Some(true)),
+            "expanding keeps the URL editor focused and selectable"
+        );
+
+        let mut scroll = ScrollPosition::default();
+        ui.operate(&renderer, &mut scroll);
+        assert_eq!(
+            scroll.bounds.height, CONTROL_XL,
+            "the expanded viewport keeps a full editing row"
+        );
+        let mut target = FocusTarget {
+            id: Some(URL_EDITOR_ID.into()),
+            bounds: None,
+        };
+        ui.operate(&renderer, &mut operation::black_box(&mut target));
+        let target = target.finish();
+        let target = match target {
+            Outcome::Some(target) => target,
+            _ => panic!("the expanded URL editor is on screen"),
+        };
+        assert_eq!(
+            target.height, CONTROL_XL,
+            "the editor itself fills the expanded row"
+        );
+        let expanded_point = target.center();
+        let mut messages = Vec::new();
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        ui.update(
+            &[press],
+            mouse::Cursor::Available(expanded_point),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        let moved = Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::new(expanded_point.x + 40.0, expanded_point.y),
+        });
+        ui.update(
+            &[moved],
+            mouse::Cursor::Available(Point::new(expanded_point.x + 40.0, expanded_point.y)),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Request(RequestMsg::UrlEdited(_)))),
+            "the expanded editor still receives selection updates: {messages:?}"
         );
     }
 
