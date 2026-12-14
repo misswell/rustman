@@ -55,7 +55,11 @@ pub fn view<'a>(
     };
     let mut bar = row![url_field(lead, tab, t)]
         .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
+        .align_y(if tab.url_expanded {
+            Alignment::Start
+        } else {
+            Alignment::Center
+        })
         .padding([SPACE_MD, SPACE_LG]);
     bar = bar.push(if ws {
         ws_action(tab, t)
@@ -116,6 +120,14 @@ fn url_field<'a>(
     let expanded = tab.url_expanded;
     let focused = Message::Request(RequestMsg::UrlFocusChanged(true));
     let blurred = Message::Request(RequestMsg::UrlFocusChanged(false));
+    let lead: Element<'a, Message> = if expanded {
+        container(lead)
+            .height(Length::Fixed(CONTROL_XL))
+            .align_y(Alignment::Start)
+            .into()
+    } else {
+        lead
+    };
     let viewport = responsive(move |size| {
         let expanded_height = expanded.then(|| expanded_height(&tab.url, size.width));
         let editor = text_editor(&tab.url_editor)
@@ -194,12 +206,20 @@ fn url_field<'a>(
     hover_box(field, move |hovered| container::Style {
         background: Some(Background::Color(t.surface)),
         border: Border {
-            color: field::field_border(t, Surface::Canvas, hovered),
+            color: url_field_border(t, expanded, hovered),
             width: 1.0,
             radius: RADIUS_SM.into(),
         },
         ..Default::default()
     })
+}
+
+fn url_field_border(t: &Tokens, expanded: bool, hovered: bool) -> Color {
+    if expanded {
+        t.accent
+    } else {
+        field::field_border(t, Surface::Canvas, hovered)
+    }
 }
 
 /// How tall the editing textarea is for `url` in a field `width` wide: one
@@ -740,6 +760,64 @@ mod tests {
             absurd, URL_MAX_HEIGHT,
             "a pathological URL stops at the cap"
         );
+    }
+
+    #[test]
+    fn the_focused_textarea_expands_after_the_first_wrapped_line() {
+        let mut tab = RequestTabState::new();
+        tab.url_expanded = true;
+        tab.set_url(format!(
+            "https://api.example.test/{}?query=value",
+            "very-long-segment/".repeat(8)
+        ));
+        let tokens = Tokens::for_theme(0);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(TEXT_MD),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let mut ui = UserInterface::build(
+            view,
+            Size::new(420.0, 200.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut scroll = ScrollPosition::default();
+        ui.operate(&renderer, &mut scroll);
+        assert!(
+            scroll.bounds.height > CONTROL_XL,
+            "the focused field grows for the wrapped URL: {:?}",
+            scroll.bounds
+        );
+        assert!(
+            scroll.bounds.height <= URL_MAX_HEIGHT,
+            "the focused field stays bounded: {:?}",
+            scroll.bounds
+        );
+
+        let mut target = FocusTarget {
+            id: Some(URL_EDITOR_ID.into()),
+            bounds: None,
+        };
+        ui.operate(&renderer, &mut operation::black_box(&mut target));
+        let target = match target.finish() {
+            Outcome::Some(target) => target,
+            _ => panic!("the expanded URL editor is on screen"),
+        };
+        assert_eq!(
+            target.height, scroll.bounds.height,
+            "the textarea fills the expanded field"
+        );
+    }
+
+    #[test]
+    fn the_focused_url_field_uses_the_accent_outline() {
+        let tokens = Tokens::for_theme(0);
+        assert_eq!(url_field_border(tokens, true, false), tokens.accent);
+        assert_eq!(url_field_border(tokens, false, true), tokens.border_strong);
+        assert_eq!(url_field_border(tokens, false, false), tokens.border);
     }
 
     /// The click that starts an edit is what the field grows on: the watcher
