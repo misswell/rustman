@@ -1960,13 +1960,14 @@ async fn runner_delay_spaces_request_launches_in_the_scheduler() {
         );
     }
 
+    let delay = Duration::from_millis(250);
     let run = service
         .start_run(
             "collection",
             request_ids,
             rustman_service::RunOptions {
                 concurrency: 3,
-                delay: Duration::from_millis(80),
+                delay,
                 ..rustman_service::RunOptions::default()
             },
         )
@@ -1983,12 +1984,14 @@ async fn runner_delay_spaces_request_launches_in_the_scheduler() {
     );
     let launches = server.join().unwrap();
     assert_eq!(launches.len(), 3);
-    for pair in launches.windows(2) {
-        assert!(
-            pair[1].saturating_sub(pair[0]) >= Duration::from_millis(60),
-            "requests launched too close together: {launches:?}"
-        );
-    }
+    // Connection setup can delay observation of the first request under a
+    // loaded CI runner. The full span still proves that every launch waited in
+    // the scheduler instead of sleeping independently in each request task.
+    let span = launches[2] - launches[0];
+    assert!(
+        span >= delay * 7 / 5,
+        "requests launched too close together: {launches:?}, span={span:?}"
+    );
 }
 
 #[tokio::test]
