@@ -270,3 +270,63 @@ async fn safe_get_reconnect_uses_last_event_id_and_suppresses_duplicates() {
         requests[1]
     );
 }
+
+#[tokio::test]
+async fn cancelling_an_inflight_reconnect_closes_the_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/events", listener.local_addr().unwrap());
+    let (connected, received) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut first, _) = listener.accept().unwrap();
+        let mut buffer = [0_u8; 4096];
+        assert!(first.read(&mut buffer).unwrap() > 0);
+        first.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\n\r\ndata: first\n\n").unwrap();
+        drop(first);
+        let (mut second, _) = listener.accept().unwrap();
+        second
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        assert!(second.read(&mut buffer).unwrap() > 0);
+        connected.send(()).unwrap();
+        assert_eq!(
+            second.read(&mut buffer).unwrap(),
+            0,
+            "request was not cancelled"
+        );
+    });
+    let service = Service::in_memory(settings()).unwrap();
+    let stream = service
+        .start_stream(
+            RawRequest {
+                method: rustman_core::domain::request::HttpMethod::Get,
+                url,
+                ..RawRequest::default()
+            },
+            SendRequestOptions::default(),
+            StreamStartOptions {
+                auto_reconnect: true,
+                ..StreamStartOptions::default()
+            },
+        )
+        .unwrap();
+    let started = Instant::now();
+    while received.try_recv().is_err() {
+        assert!(started.elapsed() < Duration::from_secs(3));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        service.poll_stream(&stream.id, 0, 10).unwrap().status,
+        "reconnecting"
+    );
+    service.cancel_stream(&stream.id).unwrap();
+    loop {
+        let poll = service.poll_stream(&stream.id, 0, 10).unwrap();
+        if poll.status == "cancelled" {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(3), "{poll:#?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    server.join().unwrap();
+}
+

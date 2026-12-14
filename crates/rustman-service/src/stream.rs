@@ -281,14 +281,16 @@ impl Service {
                 kind: "stream",
                 id: id.to_owned(),
             })?;
-        if matches!(state.status.as_str(), "running" | "disconnected")
-            && let Some(cancel) = self
-                .inner
-                .streams
-                .cancels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(id)
+        if matches!(
+            state.status.as_str(),
+            "running" | "disconnected" | "reconnecting"
+        ) && let Some(cancel) = self
+            .inner
+            .streams
+            .cancels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
         {
             cancel.cancel();
             if let Some(session) = self
@@ -397,6 +399,9 @@ impl Service {
             return;
         };
         match result {
+            _ if cancelled => {
+                "cancelled".clone_into(&mut session.state.status);
+            }
             Ok(outcome) => {
                 if session.state.status == "running" {
                     session.state.status = if outcome.response.error.is_some() {
@@ -408,9 +413,6 @@ impl Service {
                 if let Some(error) = outcome.response.error {
                     session.state.error = Some(error);
                 }
-            }
-            Err(_error) if cancelled => {
-                "cancelled".clone_into(&mut session.state.status);
             }
             Err(error) => {
                 "failed".clone_into(&mut session.state.status);
