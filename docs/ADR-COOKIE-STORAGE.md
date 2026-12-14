@@ -28,6 +28,18 @@ The operating-system stores are macOS Keychain, Windows Credential Manager and
 the existing keyring backends available on Linux. Native keyring tests are
 ignored by default. Automated tests use an injected in-memory secret-store.
 
+Verification status on 2026-12-14:
+
+| Platform | Evidence | Status |
+| --- | --- | --- |
+| macOS arm64 | ignored native round-trip test executed against the unlocked Keychain; set, read and delete passed | Verified |
+| Windows x64 / arm64 | compilation and release CI may cover the code path; no live Credential Manager run in this workspace | Unverified |
+| Linux x64 / arm64 | compilation and release CI may cover the code path; no live Secret Service session with an unlocked collection in this workspace | Unverified |
+
+Compilation is not accepted as native credential-store proof. The Windows and
+Linux rows stay unverified until the platform jobs run the ignored round-trip
+test against a real credential service.
+
 Legacy `http_cookies_json` values remain readable. When a writable workspace,
 the OS key store and encryption are all available, Rustman encrypts the legacy
 jar, writes the secure row and removes the legacy session field in one SQLite
@@ -60,3 +72,11 @@ legacy migration, failed migration rollback and plaintext absence from the
 session and database bytes. Read-only and restart behavior are exercised
 through the CLI and service paths. Native credential-store round trips remain
 ignored tests because they require an unlocked desktop session.
+
+Cookie URL matching is performed by the shared native store for domain, path,
+expiry and scheme. Rustman deliberately interprets `Secure` more strictly than
+the upstream store's loopback exception: a Secure Cookie is sent only when the
+request scheme is exactly `https`. It is never sent to `http://127.0.0.1` or
+`http://localhost`. The same strict provider is used by ordinary reqwest
+requests and NTLM. Postman script views receive the native URL-selected Cookie
+set, and `pm.sendRequest` no longer copies a JavaScript-computed Cookie header.

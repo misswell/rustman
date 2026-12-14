@@ -241,11 +241,14 @@ message}` object.
 immediately. `poll_sse_stream` returns parsed and raw events after a cursor,
 plus HTTP status, content type, truncation, Last-Event-ID and terminal state.
 `cancel_sse_stream` releases the network connection. Event buffers and the
-retained session registry are bounded, and a new stream is rejected explicitly
-when all 64 retained session slots are still active.
+retained session registry are bounded. Event construction, a single stream,
+a single poll response and the combined retained bytes of all sessions have
+separate limits. A new stream is rejected explicitly when all 64 retained
+session slots are still active. Cancel works while a reconnect is in flight.
 Automatic reconnect is disabled by default. A bodyless GET may explicitly
 enable one safe Last-Event-ID retry, while POST is rejected. Duplicate event IDs
-are suppressed. Stream events are always redacted and cannot request
+are suppressed, and a failed second reconnect is terminal. Stream events are
+always redacted and cannot request
 `include_secrets`.
 
 ### 7.2 Resources
