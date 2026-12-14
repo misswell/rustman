@@ -405,17 +405,44 @@ impl Service {
         let mut saw_failure = false;
         let mut cancel_seen = false;
         let mut recorded = 0_usize;
+        let mut first_launch = true;
+        let mut next_launch_at = tokio::time::Instant::now();
         while next < total || !tasks.is_empty() {
             if cancel.is_cancelled() {
                 cancel_seen = true;
                 tasks.abort_all();
                 break;
             }
-            while !*pause.borrow()
-                && tasks.len() < options.concurrency
-                && next < total
-                && !(options.stop_on_error && saw_failure)
-            {
+            let paused_now = *pause.borrow();
+            let stopped = options.stop_on_error && saw_failure;
+            if !paused_now && !stopped && tasks.len() < options.concurrency && next < total {
+                let now = tokio::time::Instant::now();
+                if !first_launch && options.delay > Duration::ZERO && now < next_launch_at {
+                    tokio::select! {
+                        joined = tasks.join_next(), if !tasks.is_empty() => {
+                            self.record_task_join(
+                                run_id,
+                                joined,
+                                &mut saw_failure,
+                                &mut recorded,
+                            );
+                        }
+                        () = tokio::time::sleep_until(next_launch_at) => {}
+                        () = cancel.cancelled() => {
+                            cancel_seen = true;
+                            tasks.abort_all();
+                            break;
+                        }
+                        changed = pause.changed() => {
+                            if changed.is_err() {
+                                cancel_seen = true;
+                                tasks.abort_all();
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let (id, iteration) = work[next].clone();
                 let position = RunPosition {
                     sequence: next,
@@ -424,23 +451,30 @@ impl Service {
                 next += 1;
                 let service = self.clone();
                 let token = cancel.child_token();
-                let options = options.clone();
+                let scheduled_delay = options.delay;
+                let task_options = options.clone();
                 let environment = isolated_environment.clone();
-                let iteration_data = if options.iteration_data.is_empty() {
+                let iteration_data = if task_options.iteration_data.is_empty() {
                     HashMap::new()
                 } else {
-                    options.iteration_data[iteration % options.iteration_data.len()].clone()
+                    task_options.iteration_data[iteration % task_options.iteration_data.len()]
+                        .clone()
                 };
-                let delay = options.delay;
-                let first = position.sequence == 0;
                 tasks.spawn(async move {
-                    if delay > Duration::ZERO && !first {
-                        tokio::time::sleep(delay).await;
-                    }
                     service
-                        .run_one(&id, position, environment, iteration_data, &options, token)
+                        .run_one(
+                            &id,
+                            position,
+                            environment,
+                            iteration_data,
+                            &task_options,
+                            token,
+                        )
                         .await
                 });
+                first_launch = false;
+                next_launch_at = now + scheduled_delay;
+                continue;
             }
             if tasks.is_empty() {
                 if next >= total || (options.stop_on_error && saw_failure) {
@@ -453,22 +487,14 @@ impl Service {
                 }
                 continue;
             }
-            let paused_now = *pause.borrow();
             tokio::select! {
                 joined = tasks.join_next() => {
-                    match joined {
-                        Some(Ok(result)) => {
-                            if !result.passed() {
-                                saw_failure = true;
-                            }
-                            self.record_run_result(run_id, result);
-                            recorded += 1;
-                        }
-                        Some(Err(error)) => {
-                            log::warn!("a run task ended abruptly: {error}");
-                        }
-                        None => break,
-                    }
+                    self.record_task_join(
+                        run_id,
+                        joined,
+                        &mut saw_failure,
+                        &mut recorded,
+                    );
                 }
                 () = cancel.cancelled() => {
                     cancel_seen = true;
@@ -497,6 +523,30 @@ impl Service {
             "completed"
         };
         self.finish_run(run_id, status);
+    }
+
+    fn record_task_join(
+        &self,
+        run_id: &str,
+        joined: Option<Result<RunResult, tokio::task::JoinError>>,
+        saw_failure: &mut bool,
+        recorded: &mut usize,
+    ) {
+        let Some(joined) = joined else {
+            return;
+        };
+        let result = match joined {
+            Ok(result) => result,
+            Err(error) => {
+                log::warn!("a run task ended abruptly: {error}");
+                return;
+            }
+        };
+        if !result.passed() {
+            *saw_failure = true;
+        }
+        self.record_run_result(run_id, result);
+        *recorded += 1;
     }
 
     fn record_run_result(&self, run_id: &str, result: RunResult) {

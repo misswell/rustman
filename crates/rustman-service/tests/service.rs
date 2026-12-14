@@ -1762,6 +1762,153 @@ async fn postman_info_uses_one_based_runner_iterations_and_zero_for_manual_sends
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn concurrent_runs_isolate_environment_collection_and_global_writes() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Concurrent variables", Origin::Mcp)
+        .await
+        .unwrap();
+    let environment = service
+        .create_environment("concurrent", Default::default(), Origin::Mcp)
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&environment.id), Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) = serve_many(2, 200);
+    let mut requests = Vec::new();
+    for (path, value) in [("one", "first"), ("two", "second")] {
+        let mut draft = RequestDraft {
+            url: Some(format!("{url}/{path}")),
+            ..RequestDraft::default()
+        };
+        draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+        let mut request = service
+            .create_request(&collection.id, None, &draft, Origin::Mcp)
+            .await
+            .unwrap();
+        request.postman = Some(Box::new(
+            rustman_core::domain::collection::PostmanRequestMetadata {
+                item: serde_json::json!({
+                    "event": [{
+                        "listen": "test",
+                        "script": {"exec": [format!(
+                            "pm.globals.set(\"winner\", \"{value}\");\
+                             pm.collectionVariables.set(\"winner\", \"{value}\");\
+                             pm.environment.set(\"winner\", \"{value}\");"
+                        )]}
+                    }]
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+                request: Default::default(),
+            },
+        ));
+        service
+            .apply(
+                vec![Change::PutRequest(Box::new(request.clone()))],
+                Origin::Mcp,
+            )
+            .await
+            .unwrap();
+        requests.push(request);
+    }
+
+    let run = service
+        .start_run(
+            "collection",
+            requests.iter().map(|request| request.id.clone()).collect(),
+            rustman_service::RunOptions {
+                concurrency: 2,
+                ..rustman_service::RunOptions::default()
+            },
+        )
+        .unwrap();
+    let state = wait_run(&service, &run).await;
+    assert_eq!(state.status, "completed", "{state:?}");
+    assert_eq!(state.completed, 2);
+    assert!(
+        service
+            .settings()
+            .globals
+            .iter()
+            .all(|(name, _, _)| name != "winner"),
+        "a concurrent task persisted a Global write"
+    );
+    let environment = service.get_environment(&environment.id).unwrap();
+    assert!(!environment.variables.contains_key("winner"));
+    let collection = service.get_collection(&collection.id).unwrap();
+    assert!(
+        collection
+            .postman
+            .as_ref()
+            .and_then(|metadata| metadata.document.get("variable"))
+            .is_none(),
+        "a concurrent task persisted a Collection write"
+    );
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn runner_delay_spaces_request_launches_in_the_scheduler() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Delay", Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) = serve_many_timed(3, 200);
+    let mut request_ids = Vec::new();
+    for name in ["one", "two", "three"] {
+        let mut draft = RequestDraft {
+            name: Some(name.into()),
+            url: Some(url.clone()),
+            ..RequestDraft::default()
+        };
+        draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+        request_ids.push(
+            service
+                .create_request(&collection.id, None, &draft, Origin::Mcp)
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+
+    let run = service
+        .start_run(
+            "collection",
+            request_ids,
+            rustman_service::RunOptions {
+                concurrency: 3,
+                delay: Duration::from_millis(80),
+                ..rustman_service::RunOptions::default()
+            },
+        )
+        .unwrap();
+    let state = wait_run(&service, &run).await;
+    assert_eq!(state.status, "completed", "{state:?}");
+    assert_eq!(
+        state
+            .results
+            .iter()
+            .map(|result| result.sequence)
+            .collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    let launches = server.join().unwrap();
+    assert_eq!(launches.len(), 3);
+    for pair in launches.windows(2) {
+        assert!(
+            pair[1].saturating_sub(pair[0]) >= Duration::from_millis(60),
+            "requests launched too close together: {launches:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn run_rejects_request_limit_before_dispatch() {
     let service = Service::in_memory(settings()).unwrap();
     let collection = service
@@ -2530,6 +2677,38 @@ fn serve_many(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec
             wires.push(String::from_utf8_lossy(&raw).into_owned());
         }
         wires
+    });
+    (url, server)
+}
+
+fn serve_many_timed(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec<Duration>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let started = Instant::now();
+        let mut launches = Vec::new();
+        for _ in 0..count {
+            let (mut stream, _) = listener.accept().unwrap();
+            launches.push(started.elapsed());
+            let mut raw = Vec::new();
+            let mut buf = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buf).unwrap();
+                assert!(read > 0, "client closed before sending the request");
+                raw.extend_from_slice(&buf[..read]);
+                if raw.windows(4).any(|window| window == b"\r\n\r\n") && raw.len() < 65536 {
+                    break;
+                }
+            }
+            let body = b"ok";
+            let head = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+        }
+        launches
     });
     (url, server)
 }
