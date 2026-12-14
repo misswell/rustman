@@ -124,6 +124,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .on_press(Message::Sidebar(SidebarMsg::Runner(
             RunnerMsg::ClearDataFile,
         )));
+    let clear_history = button(text("Clear run history").size(12))
+        .padding([5, 8])
+        .style(button::secondary)
+        .on_press(Message::Sidebar(SidebarMsg::Runner(
+            RunnerMsg::ClearHistory,
+        )));
     let data_controls: Element<'_, Message> = if let Some(name) = &state.runner.data_file_name {
         column![
             text(name).size(10).color(Palette::text_muted()),
@@ -195,6 +201,121 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         iced::widget::Space::new().height(0).into()
     };
 
+    let mut history = column![
+        row![
+            text("Past runs").size(13).color(Palette::text()),
+            iced::widget::Space::new().width(Length::Fill),
+            clear_history,
+        ]
+        .align_y(iced::Alignment::Center),
+    ]
+    .spacing(5);
+    if state.runner.history.is_empty() {
+        history = history.push(
+            text("No completed runs saved yet.")
+                .size(10)
+                .color(Palette::text_subtle()),
+        );
+    }
+    for run in &state.runner.history {
+        let result = if run.failed == 0 {
+            "PASS".to_owned()
+        } else {
+            format!("FAIL · {}", run.failed)
+        };
+        let open = button(
+            text(format!(
+                "{} · {} · {}/{} · {}",
+                format_time(run.started_at_ms),
+                result,
+                run.completed,
+                run.total,
+                run.id
+            ))
+            .size(10),
+        )
+        .padding([4, 6])
+        .width(Length::Fill)
+        .style(button::secondary)
+        .on_press(Message::Sidebar(SidebarMsg::Runner(
+            RunnerMsg::HistoryOpened(run.id.clone()),
+        )));
+        history = history.push(open);
+    }
+    if let Some(run) = &state.runner.history_detail {
+        let summary = run.summary();
+        history = history.push(
+            container(
+                column![
+                    text(format!(
+                        "{} · {} · {} ms",
+                        run.id, run.status, summary.duration_ms
+                    ))
+                    .size(11)
+                    .color(Palette::text_muted()),
+                    row![
+                        button(text("JSON").size(10))
+                            .padding([4, 7])
+                            .style(button::secondary)
+                            .on_press(Message::Sidebar(SidebarMsg::Runner(
+                                RunnerMsg::ExportReport(
+                                    rustman_service::report::ReportFormat::Json
+                                )
+                            ))),
+                        button(text("HTML").size(10))
+                            .padding([4, 7])
+                            .style(button::secondary)
+                            .on_press(Message::Sidebar(SidebarMsg::Runner(
+                                RunnerMsg::ExportReport(
+                                    rustman_service::report::ReportFormat::Html
+                                )
+                            ))),
+                        button(text("JUnit").size(10))
+                            .padding([4, 7])
+                            .style(button::secondary)
+                            .on_press(Message::Sidebar(SidebarMsg::Runner(
+                                RunnerMsg::ExportReport(
+                                    rustman_service::report::ReportFormat::Junit
+                                )
+                            ))),
+                        button(text("Rerun failed").size(10))
+                            .padding([4, 7])
+                            .style(button::secondary)
+                            .on_press_maybe((summary.failed > 0).then_some(Message::Sidebar(
+                                SidebarMsg::Runner(RunnerMsg::RerunFailed(run.id.clone()))
+                            ))),
+                    ]
+                    .spacing(5),
+                ]
+                .spacing(5),
+            )
+            .padding([6, 5]),
+        );
+        for result in &run.results {
+            history = history.push(result_view(result));
+        }
+    }
+    if let Some(entry) = &state.runner.response_detail
+        && let Some(response) = &entry.response
+    {
+        let body = rustman_core::text::head_capped(&response.body, 16 * 1024);
+        history = history.push(
+            container(
+                column![
+                    text(format!(
+                        "Response for {} · {} {}",
+                        entry.id, entry.status, response.body_size
+                    ))
+                    .size(11)
+                    .color(Palette::text_muted()),
+                    text(body).size(10).color(Palette::text()),
+                ]
+                .spacing(4),
+            )
+            .padding([6, 5]),
+        );
+    }
+
     container(scrollable(
         column![
             text("Collection Runner").size(16).color(Palette::text()),
@@ -244,12 +365,25 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             row![start, pause, cancel].spacing(8),
             error,
             results,
+            history,
         ]
         .spacing(10),
     ))
     .padding(12)
     .height(Length::Fill)
     .into()
+}
+
+fn format_time(timestamp_ms: u64) -> String {
+    i64::try_from(timestamp_ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| timestamp_ms.to_string())
 }
 
 fn folder_choices(state: &AppState, collection_id: &str) -> Vec<Choice> {
@@ -373,6 +507,16 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
             text(format!("{}: {}", log.source.label(), log.text))
                 .size(10)
                 .color(Palette::text_muted()),
+        );
+    }
+    if let Some(history_id) = &result.history_id {
+        details = details.push(
+            button(text("View response").size(10))
+                .padding([3, 6])
+                .style(button::secondary)
+                .on_press(Message::Sidebar(SidebarMsg::Runner(
+                    RunnerMsg::ResponseOpened(history_id.clone()),
+                ))),
         );
     }
     container(details).padding([5, 6]).into()

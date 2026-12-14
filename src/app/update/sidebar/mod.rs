@@ -60,10 +60,15 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
         return Task::none();
     }
     let refresh_git = panel == SidebarPanel::Git;
+    let refresh_runner = panel == SidebarPanel::Runner;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
     if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
+    } else if refresh_runner {
+        Task::done(Message::Sidebar(SidebarMsg::Runner(
+            crate::message::RunnerMsg::LoadHistory,
+        )))
     } else {
         Task::none()
     }

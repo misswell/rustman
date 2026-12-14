@@ -212,6 +212,78 @@
       "primary_key": false
     }
   ],
+  "run_history": [
+    {
+      "name": "id",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": true
+    },
+    {
+      "name": "started_at",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "finished_at",
+      "type": "INTEGER",
+      "not_null": false,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "kind",
+      "type": "TEXT",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "status",
+      "type": "TEXT",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "total",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "completed",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "passed",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "failed",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "state_json",
+      "type": "TEXT",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    }
+  ],
   "secure_blobs": [
     {
       "name": "kind",

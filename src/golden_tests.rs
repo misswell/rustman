@@ -906,6 +906,7 @@ fn pre_postman_database_reads_before_and_after_migration() {
          ALTER TABLE groups DROP COLUMN postman;
          ALTER TABLE environments DROP COLUMN secret_keys;
          DROP TABLE secure_blobs;
+         DROP TABLE run_history;
          PRAGMA user_version = 5;",
     )
     .unwrap();

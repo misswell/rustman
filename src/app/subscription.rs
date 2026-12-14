@@ -36,12 +36,14 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         .tabs
         .tabs
         .iter()
-        .filter(|t| t.ws.connecting || t.ws.connected)
+        .filter(|t| t.ws.connected || (t.ws.connecting && !t.ws.reconnecting))
         .map(|t| {
             Subscription::run_with(
                 WsConn {
                     tab_id: t.id.clone(),
                     url: t.ws.url.clone(),
+                    headers: t.ws.headers.clone(),
+                    generation: t.ws.generation,
                 },
                 ws_stream,
             )
@@ -113,21 +115,26 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
 struct WsConn {
     tab_id: String,
     url: String,
+    headers: Vec<(String, String)>,
+    generation: u64,
 }
 
 fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<> {
     let url = conn.url.clone();
+    let headers = conn.headers.clone();
     let tab_id = conn.tab_id.clone();
+    let generation = conn.generation;
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            use crate::services::websocket::WsEvent;
-            match websocket::connect(url).await {
+            use crate::services::websocket::{WsCommand, WsEvent};
+            match websocket::connect_with(websocket::WsRequest { url, headers }).await {
                 Ok((handle, mut rx)) => {
-                    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
+                    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<WsCommand>(64);
                     let _ = output
                         .send(Message::WebSocket(WsMsg::Handshake {
                             tab_id: tab_id.clone(),
+                            generation,
                             sender: out_tx,
                         }))
                         .await;
@@ -135,23 +142,68 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                         tokio::select! {
                             msg = out_rx.recv() => {
                                 match msg {
-                                    Some(m) => handle.send_text(m).await,
+                                    Some(WsCommand::Text(text)) => handle.send_text(text).await,
+                                    Some(WsCommand::Binary(data)) => handle.send_binary(data).await,
+                                    Some(WsCommand::Ping(payload)) => handle.ping(payload).await,
                                     None => break,
                                 }
                             }
                             event = rx.recv() => {
                                 match event {
                                     Some(WsEvent::Text(t)) => {
-                                        let _ = output.send(Message::WebSocket(WsMsg::TextFrame { tab_id: tab_id.clone(), text: t })).await;
+                                        let _ = output.send(Message::WebSocket(WsMsg::TextFrame {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            text: t,
+                                        })).await;
                                     }
                                     Some(WsEvent::Binary(data)) => {
-                                        let _ = output.send(Message::WebSocket(WsMsg::BinaryFrame { tab_id: tab_id.clone(), data })).await;
+                                        let _ = output.send(Message::WebSocket(WsMsg::BinaryFrame {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            data,
+                                        })).await;
                                     }
-                                    Some(WsEvent::Disconnected) | None => {
-                                        let _ = output.send(Message::WebSocket(WsMsg::Disconnected { tab_id: tab_id.clone() })).await;
+                                    Some(WsEvent::Ping(payload)) => {
+                                        let _ = output.send(Message::WebSocket(WsMsg::PingFrame {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            payload,
+                                        })).await;
+                                    }
+                                    Some(WsEvent::Pong(payload)) => {
+                                        let _ = output.send(Message::WebSocket(WsMsg::PongFrame {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            payload,
+                                        })).await;
+                                    }
+                                    Some(WsEvent::Closed { code, reason }) => {
+                                        let _ = output.send(Message::WebSocket(WsMsg::Closed {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            code,
+                                            reason,
+                                        })).await;
                                         break;
                                     }
-                                    _ => {}
+                                    Some(WsEvent::Error(error)) => {
+                                        let _ = output.send(Message::WebSocket(WsMsg::Error {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            error,
+                                        })).await;
+                                    }
+                                    None => {
+                                        let _ = output.send(Message::WebSocket(WsMsg::Closed {
+                                            tab_id: tab_id.clone(),
+                                            generation,
+                                            code: None,
+                                            reason: String::new(),
+                                        })).await;
+                                        break;
+                                    }
+                                    Some(WsEvent::Connected) => {}
                                 }
                             }
                         }
@@ -159,7 +211,11 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                 }
                 Err(e) => {
                     let _ = output
-                        .send(Message::WebSocket(WsMsg::Error { tab_id, error: e }))
+                        .send(Message::WebSocket(WsMsg::Error {
+                            tab_id,
+                            generation,
+                            error: e,
+                        }))
                         .await;
                 }
             }

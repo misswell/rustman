@@ -72,8 +72,12 @@ pub async fn dispatch(
         "runs.group" => run_group(service, params).await,
         "runs.requests" => run_requests(service, params).await,
         "runs.test" => run_test(service, params).await,
-        "runs.results" => run_results(service, params),
-        "runs.report" => run_report(service, params),
+        "runs.results" => run_results(service, params).await,
+        "runs.report" => run_report(service, params).await,
+        "runs.history" => run_history(service, params).await,
+        "runs.history_detail" => run_history_detail(service, params).await,
+        "runs.history_clear" => run_history_clear(service, params).await,
+        "runs.rerun_failed" => rerun_failed(service, params).await,
         "runs.cancel" => run_cancel(service, params),
         "streams.start" => start_stream(service, params),
         "streams.poll" => poll_stream(service, params),
@@ -1442,9 +1446,9 @@ struct RunIdParams {
     run_id: String,
 }
 
-fn run_results(service: &Service, params: Value) -> Result<Value, ServiceError> {
+async fn run_results(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: RunIdParams = from_params(params)?;
-    let state = service.run_state(&params.run_id)?;
+    let state = service.run_history_detail(&params.run_id).await?;
     to_value(&json!({
         "run_id": state.id,
         "status": state.status,
@@ -1454,9 +1458,9 @@ fn run_results(service: &Service, params: Value) -> Result<Value, ServiceError> 
     }))
 }
 
-fn run_report(service: &Service, params: Value) -> Result<Value, ServiceError> {
+async fn run_report(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: RunIdParams = from_params(params)?;
-    let state = service.run_state(&params.run_id)?;
+    let state = service.run_history_detail(&params.run_id).await?;
     let summary = state.summary();
     to_value(&json!({
         "run_id": state.id,
@@ -1470,6 +1474,79 @@ fn run_report(service: &Service, params: Value) -> Result<Value, ServiceError> {
         "summary": summary,
         "results": state.results,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct RunHistoryParams {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn run_history(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunHistoryParams = from_params(params)?;
+    let runs = service.list_run_history(params.limit.unwrap_or(50)).await?;
+    to_value(&json!({ "runs": runs }))
+}
+
+async fn run_history_detail(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RunIdParams = from_params(params)?;
+    let run = service.run_history_detail(&params.run_id).await?;
+    to_value(&json!({
+        "run": run,
+        "responses_available_via": "history.detail using each result.history_id",
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ClearRunHistoryParams {
+    confirm: bool,
+}
+
+async fn run_history_clear(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: ClearRunHistoryParams = from_params(params)?;
+    service.clear_run_history(params.confirm).await?;
+    to_value(&json!({ "cleared": true }))
+}
+
+#[derive(Debug, Deserialize)]
+struct RerunFailedParams {
+    run_id: String,
+    #[serde(default)]
+    environment_id: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    concurrency: Option<usize>,
+    #[serde(default)]
+    max_requests: Option<usize>,
+    #[serde(default)]
+    stop_on_error: bool,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    delay_ms: Option<u64>,
+    #[serde(default)]
+    iteration_data: Option<Vec<HashMap<String, String>>>,
+}
+
+async fn rerun_failed(service: &Service, params: Value) -> Result<Value, ServiceError> {
+    let params: RerunFailedParams = from_params(params)?;
+    let id = service
+        .rerun_failed(
+            &params.run_id,
+            run_options(
+                params.environment_id,
+                params.timeout_ms,
+                params.concurrency,
+                params.max_requests,
+                params.stop_on_error,
+                params.iterations,
+                params.delay_ms,
+                params.iteration_data,
+            ),
+        )
+        .await?;
+    to_value(&service.run_state(&id)?)
 }
 
 fn run_cancel(service: &Service, params: Value) -> Result<Value, ServiceError> {

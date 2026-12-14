@@ -117,7 +117,11 @@ fn private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).write(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        // A child helper process must not inherit a Service's directory lock.
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_CLOEXEC);
+    }
     options.open(path)
 }
 

@@ -360,11 +360,21 @@ fn run_scripts(
                 }
                 Effect::SetHeader { name, value } => outcome.headers.push((name, value)),
                 Effect::SetBody(body) => outcome.body = Some(body),
-                Effect::Test { name, passed } => outcome.tests.push(TestResult { name, passed }),
-                Effect::Log(text) => outcome.logs.push(ScriptLog {
-                    source: script,
-                    text,
-                }),
+                Effect::Test { mut name, passed } => {
+                    if let Some(context) = context.as_deref_mut() {
+                        context.redact(&mut name);
+                    }
+                    outcome.tests.push(TestResult { name, passed });
+                }
+                Effect::Log(mut text) => {
+                    if let Some(context) = context.as_deref_mut() {
+                        context.redact(&mut text);
+                    }
+                    outcome.logs.push(ScriptLog {
+                        source: script,
+                        text,
+                    });
+                }
             }
         }
     }
@@ -631,6 +641,36 @@ pub(crate) mod tests {
             }]
         );
         assert_eq!(env.variables["token"], "new");
+    }
+
+    #[test]
+    fn script_logs_and_assertion_names_redact_secret_variables() {
+        let host = FakeHost {
+            effects: vec![(
+                "global",
+                vec![
+                    Effect::Log("token=old".into()),
+                    Effect::Test {
+                        name: "saw old".into(),
+                        passed: true,
+                    },
+                ],
+            )],
+            ..FakeHost::default()
+        };
+        let mut env = env();
+        env.secret_keys.insert("token".into());
+        let context_variables = crate::variables::Variables::default();
+        let mut context = VariableContext::new(Some(&env), None, &context_variables);
+        let outcome = run_pre_request(
+            &host,
+            "global",
+            &request("own", ""),
+            Some(&mut env),
+            Some(&mut context),
+        );
+        assert_eq!(outcome.logs[0].text, "token=***");
+        assert_eq!(outcome.tests[0].name, "saw ***");
     }
 
     #[test]

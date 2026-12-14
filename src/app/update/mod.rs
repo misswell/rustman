@@ -419,6 +419,7 @@ mod dirty_tests {
         }
         let frame = WsMsg::TextFrame {
             tab_id: "t".into(),
+            generation: 0,
             text: "hi".into(),
         };
         assert!(!marks_session_dirty(&Message::WebSocket(frame)));

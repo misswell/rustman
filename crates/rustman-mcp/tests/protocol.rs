@@ -57,6 +57,10 @@ const TOOL_NAMES: &[&str] = &[
     "get_test_results",
     "get_run_report",
     "cancel_run",
+    "list_run_history",
+    "get_run_history_detail",
+    "clear_run_history",
+    "rerun_failed_run",
     "list_history",
     "get_history_detail",
     "compare_responses",
@@ -126,6 +130,7 @@ async fn all_tools_are_discoverable_with_schemas() {
         "delete_cookie",
         "clear_cookies",
         "clear_history",
+        "clear_run_history",
         "benchmark_request",
         "run_load_test",
     ] {

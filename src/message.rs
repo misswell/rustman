@@ -146,6 +146,18 @@ pub enum RunnerMsg {
     Resume,
     Cancel,
     Ticked(Result<rustman_service::RunState, String>),
+    LoadHistory,
+    HistoryLoaded(Result<Vec<rustman_service::RunHistorySummary>, String>),
+    HistoryOpened(String),
+    HistoryDetailLoaded(Result<rustman_service::RunState, String>),
+    ClearHistory,
+    HistoryCleared(Result<(), String>),
+    ResponseOpened(String),
+    ResponseLoaded(Box<Result<rustman_core::domain::history::HistoryEntry, String>>),
+    RerunFailed(String),
+    RerunFinished(Result<String, String>),
+    ExportReport(rustman_service::report::ReportFormat),
+    ReportExported(Result<Option<std::path::PathBuf>, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,7 +300,13 @@ pub enum RequestMsg {
     WsConnect,
     WsDisconnect,
     WsMessageChanged(String),
+    WsDraftKindChanged(String),
+    WsFilterChanged(String),
     WsSend,
+    WsPing,
+    WsExport,
+    WsAutoReconnectToggled(bool),
+    WsExportFinished(Result<Option<std::path::PathBuf>, String>),
     // Tabs
     NewTab,
     /// By tab id: an index would point at another tab once an earlier
@@ -473,24 +491,45 @@ pub enum ResponseTab {
 /// Events from a tab's WebSocket stream. Each carries the tab it belongs to:
 /// a background tab's socket must never write into whichever tab is in front.
 pub enum WsMsg {
+    Handshake {
+        tab_id: String,
+        generation: u64,
+        sender: mpsc::Sender<crate::services::websocket::WsCommand>,
+    },
     TextFrame {
         tab_id: String,
+        generation: u64,
         text: String,
     },
     BinaryFrame {
         tab_id: String,
+        generation: u64,
         data: Vec<u8>,
     },
-    Disconnected {
+    PingFrame {
         tab_id: String,
+        generation: u64,
+        payload: Vec<u8>,
+    },
+    PongFrame {
+        tab_id: String,
+        generation: u64,
+        payload: Vec<u8>,
+    },
+    Closed {
+        tab_id: String,
+        generation: u64,
+        code: Option<u16>,
+        reason: String,
     },
     Error {
         tab_id: String,
+        generation: u64,
         error: String,
     },
-    Handshake {
+    ReconnectDue {
         tab_id: String,
-        sender: mpsc::Sender<String>,
+        generation: u64,
     },
 }
 

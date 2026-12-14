@@ -16,6 +16,7 @@ mod groups;
 mod history;
 mod requests;
 mod rows;
+mod run_history;
 mod schema;
 mod secure;
 mod session;
@@ -168,6 +169,39 @@ pub fn add_history<'a>(
 /// Deletes all history.
 pub fn clear_history(conn: &Connection) -> Result<(), String> {
     reported(history::clear(conn))
+}
+
+/// Saves or replaces one collection-run record and prunes the oldest beyond
+/// the bounded history.
+pub fn save_run(
+    conn: &Connection,
+    run: &rustman_core::domain::run::RunState,
+) -> Result<(), String> {
+    reported(run_history::save(conn, run))
+}
+
+/// The newest collection-run summaries, newest first.
+pub fn run_history_summaries(
+    conn: &Connection,
+    limit: usize,
+) -> Result<Vec<rustman_core::domain::run::RunHistorySummary>, String> {
+    reported(run_history::summaries(
+        conn,
+        i64::try_from(limit).unwrap_or(i64::MAX),
+    ))
+}
+
+/// The full run state with `id`, when present and readable.
+pub fn run_history_entry(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<rustman_core::domain::run::RunState>, String> {
+    reported(run_history::get(conn, id))
+}
+
+/// Deletes every collection-run record.
+pub fn clear_run_history(conn: &Connection) -> Result<(), String> {
+    reported(run_history::clear(conn))
 }
 
 /// Saves the session blob, replacing the previous one.

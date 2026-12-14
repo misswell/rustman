@@ -17,11 +17,52 @@ use crate::jobs::{JobKind, JobManager};
 #[derive(Debug, Default)]
 pub struct WsState {
     pub url: String,
+    /// Effective Upgrade headers, including resolved auth and Cookie Jar
+    /// values. Transient: they never enter the session file.
+    pub headers: Vec<(String, String)>,
     pub connected: bool,
     pub connecting: bool,
+    pub reconnecting: bool,
+    pub reconnect_attempt: u32,
+    pub auto_reconnect: bool,
+    /// Identifies this connection attempt. Late events from a cancelled or
+    /// replaced subscription carry an old generation and are ignored.
+    pub generation: u64,
     pub draft: String,
+    pub draft_kind: WsDraftKind,
+    pub filter: WsFilter,
     pub messages: WsFeed,
-    pub outgoing_tx: Option<mpsc::Sender<String>>,
+    pub outgoing_tx: Option<mpsc::Sender<rustman_http::websocket::WsCommand>>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WsDraftKind {
+    #[default]
+    Text,
+    Binary,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WsFilter {
+    #[default]
+    All,
+    Text,
+    Binary,
+    Control,
+}
+
+impl WsFilter {
+    pub fn matches(self, message: &WsMessage) -> bool {
+        match self {
+            Self::All => true,
+            Self::Text => matches!(message.frame, WsFrame::Sent | WsFrame::Received),
+            Self::Binary => matches!(message.frame, WsFrame::Binary | WsFrame::BinarySent),
+            Self::Control => matches!(
+                message.frame,
+                WsFrame::Ping | WsFrame::PingSent | WsFrame::Pong | WsFrame::System
+            ),
+        }
+    }
 }
 
 /// Messages a WebSocket feed keeps, the oldest dropped first. Each keeps at
@@ -38,6 +79,11 @@ pub enum WsFrame {
     Sent,
     Received,
     Binary,
+    BinarySent,
+    Ping,
+    PingSent,
+    Pong,
+    System,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +93,13 @@ pub struct WsMessage {
 }
 
 impl WsMessage {
+    pub fn control(text: &str, frame: WsFrame) -> Self {
+        Self {
+            text: rustman_core::text::head_capped(text, PREVIEW_BYTES).to_owned(),
+            frame,
+        }
+    }
+
     /// A text frame, cut to the preview length.
     pub fn text(text: &str, frame: WsFrame) -> Self {
         let head = rustman_core::text::head_capped(text, PREVIEW_BYTES);
@@ -60,6 +113,14 @@ impl WsMessage {
 
     /// A binary frame: its size and its first bytes in hex.
     pub fn binary(data: &[u8]) -> Self {
+        Self::binary_with_frame(data, WsFrame::Binary)
+    }
+
+    pub fn binary_sent(data: &[u8]) -> Self {
+        Self::binary_with_frame(data, WsFrame::BinarySent)
+    }
+
+    fn binary_with_frame(data: &[u8], frame: WsFrame) -> Self {
         use std::fmt::Write as _;
         let mut text = format!("binary · {}", rustman_core::text::human_size(data.len()));
         for (i, byte) in data.iter().take(HEX_PREVIEW_BYTES).enumerate() {
@@ -68,10 +129,7 @@ impl WsMessage {
         if data.len() > HEX_PREVIEW_BYTES {
             text.push_str(" …");
         }
-        WsMessage {
-            text,
-            frame: WsFrame::Binary,
-        }
+        WsMessage { text, frame }
     }
 }
 
@@ -96,6 +154,7 @@ impl WsFeed {
         self.messages.clear();
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.messages.len()
     }
@@ -109,6 +168,24 @@ impl WsFeed {
         let skip = self.messages.len().saturating_sub(n);
         let first = self.pushed - self.messages.len() as u64 + skip as u64;
         (first..).zip(self.messages.iter().skip(skip))
+    }
+
+    pub fn newest_matching(
+        &self,
+        n: usize,
+        mut keep: impl FnMut(&WsMessage) -> bool,
+    ) -> std::vec::IntoIter<(u64, &WsMessage)> {
+        let first = self.pushed - self.messages.len() as u64;
+        let matching: Vec<_> = (first..)
+            .zip(self.messages.iter())
+            .filter(|(_, message)| keep(message))
+            .collect();
+        let skip = matching.len().saturating_sub(n);
+        matching
+            .into_iter()
+            .skip(skip)
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 }
 

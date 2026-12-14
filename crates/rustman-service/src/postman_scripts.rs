@@ -132,7 +132,7 @@ pub(crate) async fn run(
                     .map_err(|error| format!("pm.sendRequest worker failed: {error}"))?
             })
         });
-    let output = match rustman_postman_js::execute_with_subrequests(
+    let output = match rustman_postman_js::execute_with_subrequests_isolated(
         input,
         source,
         cancel.clone(),

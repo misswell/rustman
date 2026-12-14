@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+
+use rustman_core::domain::run::{RunHistorySummary, RunResult, RunState};
 
 use crate::error::ServiceError;
 use crate::policy::Action;
@@ -59,102 +60,6 @@ impl RunOptions {
         self.max_requests = self.max_requests.clamp(1, 1000);
         self.iterations = self.iterations.clamp(1, 1000);
         self
-    }
-}
-
-/// One request's outcome inside a run.
-#[derive(Debug, Clone, Serialize)]
-pub struct RunResult {
-    /// Position in the original request list, so concurrent completion
-    /// order never becomes the reporting order.
-    pub sequence: usize,
-    pub iteration: usize,
-    pub request_id: String,
-    pub name: String,
-    pub method: String,
-    pub url: String,
-    pub status: Option<u16>,
-    pub body_size: usize,
-    pub duration_ms: u64,
-    pub tests_passed: usize,
-    pub tests_failed: usize,
-    pub tests: Vec<rustman_core::script::TestResult>,
-    pub script_error: Option<String>,
-    pub error: Option<String>,
-    pub variable_issues: Vec<String>,
-    pub logs: Vec<rustman_core::script::ScriptLog>,
-    pub history_id: Option<String>,
-}
-
-impl RunResult {
-    fn passed(&self) -> bool {
-        self.error.is_none()
-            && self.script_error.is_none()
-            && self.tests_failed == 0
-            && self.status.is_some_and(|status| status < 400)
-    }
-}
-
-/// The live state of one run.
-#[derive(Debug, Clone, Serialize)]
-pub struct RunState {
-    pub id: String,
-    pub kind: String,
-    /// "running", "completed", "failed", "cancelled" or `stopped_on_error`
-    pub status: String,
-    /// No new requests are dispatched. Requests already in flight may finish.
-    pub paused: bool,
-    pub started_at_ms: u64,
-    pub finished_at_ms: Option<u64>,
-    pub total: usize,
-    pub completed: usize,
-    pub concurrency: usize,
-    pub results: Vec<RunResult>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RunSummary {
-    pub requests: usize,
-    pub completed: usize,
-    pub passed: usize,
-    pub failed: usize,
-    pub tests: usize,
-    pub tests_failed: usize,
-    pub duration_ms: u64,
-    pub average_ms: u64,
-    pub status_counts: HashMap<String, usize>,
-}
-
-impl RunState {
-    pub fn summary(&self) -> RunSummary {
-        let duration_ms = self
-            .finished_at_ms
-            .map_or(0, |finished| finished.saturating_sub(self.started_at_ms));
-        let passed = self.results.iter().filter(|result| result.passed()).count();
-        let tests = self.results.iter().map(|result| result.tests.len()).sum();
-        let tests_failed = self.results.iter().map(|result| result.tests_failed).sum();
-        let mut status_counts: HashMap<String, usize> = HashMap::new();
-        for result in &self.results {
-            let key = result
-                .status
-                .map_or_else(|| "error".to_owned(), |status| status.to_string());
-            *status_counts.entry(key).or_default() += 1;
-        }
-        RunSummary {
-            requests: self.results.len(),
-            completed: self.completed,
-            passed,
-            failed: self.results.len().saturating_sub(passed),
-            tests,
-            tests_failed,
-            duration_ms,
-            average_ms: if self.results.is_empty() {
-                0
-            } else {
-                duration_ms / u64::try_from(self.results.len()).unwrap_or(1)
-            },
-            status_counts,
-        }
     }
 }
 
@@ -283,7 +188,7 @@ impl Service {
             .runs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(run_id.clone(), state);
+            .insert(run_id.clone(), state.clone());
         let (control, pause) = RunControl::new();
         self.inner
             .run_controls
@@ -293,6 +198,7 @@ impl Service {
         let service = self.clone();
         let scheduled = run_id.clone();
         handle.spawn(async move {
+            service.persist_run_state(state).await;
             service
                 .execute_run(&scheduled, work, options, control.cancel.clone(), pause)
                 .await;
@@ -311,6 +217,83 @@ impl Service {
                 kind: "run",
                 id: id.to_owned(),
             })
+    }
+
+    pub async fn list_run_history(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<RunHistorySummary>, ServiceError> {
+        let wanted = limit.clamp(1, 100);
+        let store = self.inner.store.clone();
+        store
+            .run(move |store| {
+                rustman_store::run_history_summaries(store.connection(), wanted)
+                    .map_err(rustman_core::store::StoreError::new)
+            })
+            .await
+            .map_err(|error| ServiceError::Store(error.to_string()))
+    }
+
+    pub async fn run_history_detail(&self, id: &str) -> Result<RunState, ServiceError> {
+        if let Some(state) = self
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+        {
+            return Ok(state);
+        }
+        let lookup = id.to_owned();
+        let store = self.inner.store.clone();
+        let found = store
+            .run(move |store| {
+                rustman_store::run_history_entry(store.connection(), &lookup)
+                    .map_err(rustman_core::store::StoreError::new)
+            })
+            .await
+            .map_err(|error| ServiceError::Store(error.to_string()))?;
+        found.ok_or_else(|| ServiceError::NotFound {
+            kind: "run",
+            id: id.to_owned(),
+        })
+    }
+
+    pub async fn clear_run_history(&self, confirm: bool) -> Result<(), ServiceError> {
+        if !confirm {
+            return Err(ServiceError::Invalid(
+                "clearing run history requires confirmation".to_owned(),
+            ));
+        }
+        self.inner
+            .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, run| run.status == "running");
+        let store = self.inner.store.clone();
+        store
+            .run(|store| {
+                rustman_store::clear_run_history(store.connection())
+                    .map_err(rustman_core::store::StoreError::new)
+            })
+            .await
+            .map_err(|error| ServiceError::Store(error.to_string()))
+    }
+
+    pub async fn rerun_failed(
+        &self,
+        id: &str,
+        options: RunOptions,
+    ) -> Result<String, ServiceError> {
+        let run = self.run_history_detail(id).await?;
+        let ids = run.failed_request_ids();
+        if ids.is_empty() {
+            return Err(ServiceError::Invalid(
+                "the run has no failed requests to rerun".to_owned(),
+            ));
+        }
+        self.start_run("rerun_failed", ids, options)
     }
 
     pub fn cancel_run(&self, id: &str) -> Result<RunState, ServiceError> {
@@ -527,7 +510,7 @@ impl Service {
         } else {
             "completed"
         };
-        self.finish_run(run_id, status);
+        self.finish_run(run_id, status).await;
     }
 
     fn record_task_join(
@@ -609,13 +592,13 @@ impl Service {
         }
     }
 
-    fn finish_run(&self, run_id: &str, status: &str) {
+    async fn finish_run(&self, run_id: &str, status: &str) {
         self.inner
             .run_controls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(run_id);
-        if let Some(state) = self
+        let finished = if let Some(state) = self
             .inner
             .runs
             .lock()
@@ -625,6 +608,26 @@ impl Service {
             state.finished_at_ms = Some(now_ms());
             state.paused = false;
             status.clone_into(&mut state.status);
+            Some(state.clone())
+        } else {
+            None
+        };
+        if let Some(state) = finished {
+            self.persist_run_state(state).await;
+        }
+    }
+
+    async fn persist_run_state(&self, state: RunState) {
+        let state = crate::redact::run_state_for_storage(state);
+        let store = self.inner.store.clone();
+        if let Err(error) = store
+            .run(move |store| {
+                rustman_store::save_run(store.connection(), &state)
+                    .map_err(rustman_core::store::StoreError::new)
+            })
+            .await
+        {
+            log::warn!("run history could not be saved: {error}");
         }
     }
 
@@ -781,7 +784,7 @@ mod tests {
                 .as_deref()
                 .is_some_and(|error| error.contains("run task failed"))
         );
-        service.finish_run(run_id, "failed");
+        service.finish_run(run_id, "failed").await;
         assert_eq!(service.run_state(run_id).unwrap().status, "failed");
     }
 }

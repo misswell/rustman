@@ -4,6 +4,7 @@ use rustman_core::domain::collection::SavedRequest;
 use rustman_core::domain::environment::AppEnvironment;
 use rustman_core::domain::request::BodyType;
 use rustman_core::domain::response::HttpResponse;
+use rustman_core::domain::run::RunState;
 use rustman_core::secrets::{
     is_credential_name, is_secret_value, redact_url, strip_local_file_paths,
 };
@@ -288,6 +289,43 @@ pub(crate) fn history_response_for_output(
     (response, masking)
 }
 
+/// The run ledger never stores a response body directly. It links to the
+/// normal redacted-on-read history row and keeps only diagnostics and
+/// assertions here, with any URL, JSON credential or script-reported secret
+/// masked before SQLite sees it.
+pub(crate) fn run_state_for_storage(mut run: RunState) -> RunState {
+    for result in &mut run.results {
+        result.url = redact_url(&result.url);
+        for test in &mut result.tests {
+            mask_if_secret(&mut test.name);
+        }
+        for log in &mut result.logs {
+            redact_diagnostic(&mut log.text);
+        }
+        if let Some(error) = &mut result.script_error {
+            redact_diagnostic(error);
+        }
+        if let Some(error) = &mut result.error {
+            redact_diagnostic(error);
+        }
+    }
+    run
+}
+
+fn redact_diagnostic(text: &mut String) {
+    if let Some((json, _)) = redact_json_text(text) {
+        *text = json;
+    } else {
+        mask_if_secret(text);
+    }
+}
+
+fn mask_if_secret(text: &mut String) {
+    if is_secret_value(text) {
+        MASK.clone_into(text);
+    }
+}
+
 /// `environment` as a tool may show it. Explicit secrets and credentials
 /// recognized by name are both masked.
 pub fn environment_for_output(env: &AppEnvironment, include_secrets: bool) -> AppEnvironment {
@@ -345,6 +383,47 @@ mod tests {
         }];
         request.body_type = BodyType::Json;
         request
+    }
+
+    #[test]
+    fn durable_run_history_redacts_urls_and_diagnostics() {
+        let run = RunState {
+            id: "run".into(),
+            kind: "collection".into(),
+            status: "failed".into(),
+            paused: false,
+            started_at_ms: 1,
+            finished_at_ms: Some(2),
+            total: 1,
+            completed: 1,
+            concurrency: 1,
+            results: vec![rustman_core::domain::run::RunResult {
+                sequence: 0,
+                iteration: 1,
+                request_id: "r".into(),
+                name: "r".into(),
+                method: "GET".into(),
+                url: "https://api.test/x?api_key=real-secret".into(),
+                status: Some(500),
+                body_size: 0,
+                duration_ms: 1,
+                tests_passed: 0,
+                tests_failed: 0,
+                tests: Vec::new(),
+                script_error: Some("real-secret".into()),
+                error: Some(r#"{"token":"real-secret"}"#.into()),
+                variable_issues: Vec::new(),
+                logs: vec![rustman_core::script::ScriptLog {
+                    source: rustman_core::script::ScriptSource::PreRequest,
+                    text: "real-secret".into(),
+                }],
+                history_id: Some("h".into()),
+            }],
+        };
+        let stored = run_state_for_storage(run);
+        let json = serde_json::to_string(&stored).unwrap();
+        assert!(!json.contains("real-secret"), "{json}");
+        assert!(stored.results[0].url.contains("api_key=***"));
     }
 
     #[test]

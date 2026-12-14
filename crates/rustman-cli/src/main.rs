@@ -16,6 +16,9 @@ use crate::args::{Command, RunOptions, USAGE};
 use crate::report::Outcome;
 
 fn main() -> ExitCode {
+    if rustman_service::run_postman_worker_if_requested() {
+        return ExitCode::SUCCESS;
+    }
     if log::set_logger(&StderrLog).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }

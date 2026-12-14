@@ -16,6 +16,9 @@ pub struct RunnerState {
     pub iteration_data: Vec<std::collections::HashMap<String, String>>,
     pub run_id: Option<String>,
     pub run: Option<rustman_service::RunState>,
+    pub history: Vec<rustman_service::RunHistorySummary>,
+    pub history_detail: Option<rustman_service::RunState>,
+    pub response_detail: Option<rustman_core::domain::history::HistoryEntry>,
     pub error: Option<String>,
 }
 
@@ -33,6 +36,9 @@ impl Default for RunnerState {
             iteration_data: Vec::new(),
             run_id: None,
             run: None,
+            history: Vec::new(),
+            history_detail: None,
+            response_detail: None,
             error: None,
         }
     }

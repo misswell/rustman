@@ -18,6 +18,7 @@ const MIGRATIONS: &[Migration] = &[
     history_response,
     postman_metadata,
     secure_blobs,
+    run_history,
 ];
 
 /// Opens (creating if needed) `rustman.db` in `data_dir` and brings its
@@ -156,6 +157,27 @@ fn secure_blobs(tx: &Transaction<'_>) -> rusqlite::Result<()> {
              envelope TEXT NOT NULL,
              updated_at INTEGER NOT NULL
          );",
+    )
+}
+
+/// Durable collection-run history. The full redacted run state is JSON, while
+/// the common list fields stay columns so listing does not parse every run.
+fn run_history(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS run_history (
+             id TEXT PRIMARY KEY,
+             started_at INTEGER NOT NULL,
+             finished_at INTEGER,
+             kind TEXT NOT NULL,
+             status TEXT NOT NULL,
+             total INTEGER NOT NULL,
+             completed INTEGER NOT NULL,
+             passed INTEGER NOT NULL,
+             failed INTEGER NOT NULL,
+             state_json TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS run_history_by_start
+             ON run_history (started_at DESC);",
     )
 }
 

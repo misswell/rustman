@@ -14,6 +14,13 @@ mod oauth_vault;
 mod policy;
 mod postman_scripts;
 mod redact;
+pub mod report;
+
+/// Entry points call this before normal startup so the same executable can
+/// act as the isolated Postman JavaScript helper.
+pub fn run_postman_worker_if_requested() -> bool {
+    rustman_postman_js::run_stdio_worker_if_requested()
+}
 pub mod rpc;
 mod run;
 mod send;
@@ -28,7 +35,8 @@ pub use imports::ImportSummary;
 pub use oauth_profiles::{OAuthProfile, OAuthStatus};
 pub use policy::{Action, is_metadata_ip};
 pub use redact::{environment_for_output, request_for_output};
-pub use run::{RunOptions, RunResult, RunState, RunSummary};
+pub use run::RunOptions;
+pub use rustman_core::domain::run::{RunHistorySummary, RunResult, RunState, RunSummary};
 pub use service::{
     Origin, RawRequest, RequestDraft, RequestFilter, SendOutcome, SendRequestOptions, Service,
     ServiceEvent, WorkspaceSnapshot, load_persisted_cookie_jar, persist_globals_to_data_dir,

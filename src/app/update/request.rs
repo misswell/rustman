@@ -14,7 +14,8 @@ use crate::message::{AppMsg, FormatTarget, Message, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
 use crate::state::tabs::{
-    AUTH_ROW_ID, EditKind, Keeps, RequestTabState, body_syntax, editor_message_edits_content,
+    AUTH_ROW_ID, EditKind, Keeps, RequestTabState, WsDraftKind, WsFilter, body_syntax,
+    editor_message_edits_content,
 };
 use rustman_core::text::human_size;
 
@@ -36,6 +37,42 @@ fn export_curl_for(state: &AppState, tab: &RequestTabState) -> Result<String, St
 
 fn export_curl(state: &AppState) -> Result<String, String> {
     export_curl_for(state, state.tabs.active_tab())
+}
+
+const MAX_WEBSOCKET_BINARY_DRAFT: usize = 1024 * 1024;
+
+pub(super) fn parse_binary_draft(text: &str) -> Result<Vec<u8>, String> {
+    let compact: String = text
+        .chars()
+        .filter(|character| character.is_ascii_hexdigit())
+        .collect();
+    if text.chars().any(|character| {
+        !character.is_ascii_hexdigit() && !character.is_ascii_whitespace() && character != ','
+    }) {
+        return Err("Binary drafts accept hexadecimal bytes only, for example 00 ff 7f".to_owned());
+    }
+    if compact.is_empty() {
+        return Err("Enter at least one hexadecimal byte to send".to_owned());
+    }
+    if !compact.len().is_multiple_of(2) {
+        return Err("A hexadecimal byte needs two digits".to_owned());
+    }
+    let byte_count = compact.len() / 2;
+    if byte_count > MAX_WEBSOCKET_BINARY_DRAFT {
+        return Err(format!(
+            "A WebSocket binary frame is limited to {}",
+            human_size(MAX_WEBSOCKET_BINARY_DRAFT)
+        ));
+    }
+    let mut data = Vec::with_capacity(byte_count);
+    for pair in compact.as_bytes().chunks_exact(2) {
+        let pair =
+            std::str::from_utf8(pair).map_err(|_| "Binary draft is not valid hex".to_owned())?;
+        data.push(
+            u8::from_str_radix(pair, 16).map_err(|_| "Binary draft is not valid hex".to_owned())?,
+        );
+    }
+    Ok(data)
 }
 
 /// The tab strip's context menu for `id`, or closed when it was already
@@ -214,6 +251,16 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::DuplicateTab(id) => return duplicate_tab(state, id.clone()),
         RequestMsg::CopyTabCurl(id) => return copy_tab_curl(state, id.clone()),
+        RequestMsg::WsConnect => return super::ws::connect_active(state),
+        RequestMsg::WsDisconnect => {
+            super::ws::disconnect(state);
+            return Task::none();
+        }
+        RequestMsg::WsExport => return super::ws::export_active(state),
+        RequestMsg::WsExportFinished(result) => {
+            super::ws::finish_export(state, result.clone());
+            return Task::none();
+        }
         _ => {}
     }
     let target_tab_id = match &msg {
@@ -862,34 +909,81 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
-        RequestMsg::WsConnect => {
-            let env = state.environments.iter().find(|e| e.is_active);
-            let tab = state.tabs.active_tab_mut();
-            tab.ws.url = rustman_core::template::resolve_url(&tab.url, env);
-            tab.ws.connecting = true;
-            tab.ws.connected = false;
-            tab.ws.messages.clear();
+        RequestMsg::WsDraftKindChanged(kind) => {
+            tab.ws.draft_kind = if kind == "binary" {
+                WsDraftKind::Binary
+            } else {
+                WsDraftKind::Text
+            };
         }
-        RequestMsg::WsDisconnect => {
-            tab.ws.outgoing_tx = None;
-            tab.ws.connected = false;
-            tab.ws.connecting = false;
+        RequestMsg::WsFilterChanged(filter) => {
+            tab.ws.filter = match filter.as_str() {
+                "text" => WsFilter::Text,
+                "binary" => WsFilter::Binary,
+                "control" => WsFilter::Control,
+                _ => WsFilter::All,
+            };
+        }
+        RequestMsg::WsAutoReconnectToggled(enabled) => {
+            tab.ws.auto_reconnect = enabled;
+            if !enabled {
+                tab.ws.reconnecting = false;
+            }
         }
         RequestMsg::WsSend => {
             if let Some(tx) = tab.ws.outgoing_tx.clone() {
                 let msg = std::mem::take(&mut tab.ws.draft);
-                tab.ws.messages.push(crate::state::tabs::WsMessage::text(
-                    &msg,
-                    crate::state::tabs::WsFrame::Sent,
-                ));
+                let command = match tab.ws.draft_kind {
+                    WsDraftKind::Text => {
+                        tab.ws.messages.push(crate::state::tabs::WsMessage::text(
+                            &msg,
+                            crate::state::tabs::WsFrame::Sent,
+                        ));
+                        crate::services::websocket::WsCommand::Text(msg)
+                    }
+                    WsDraftKind::Binary => match parse_binary_draft(&msg) {
+                        Ok(data) => {
+                            tab.ws
+                                .messages
+                                .push(crate::state::tabs::WsMessage::binary_sent(&data));
+                            crate::services::websocket::WsCommand::Binary(data)
+                        }
+                        Err(error) => {
+                            tab.ws.draft = msg;
+                            tab.ws.messages.push(crate::state::tabs::WsMessage::control(
+                                &error,
+                                crate::state::tabs::WsFrame::System,
+                            ));
+                            return Task::none();
+                        }
+                    },
+                };
                 return Task::perform(
                     async move {
-                        let _ = tx.send(msg).await;
+                        let _ = tx.send(command).await;
                     },
                     |_| Message::App(AppMsg::Noop),
                 );
             }
         }
+        RequestMsg::WsPing => {
+            if let Some(tx) = tab.ws.outgoing_tx.clone() {
+                tab.ws.messages.push(crate::state::tabs::WsMessage::control(
+                    "ping",
+                    crate::state::tabs::WsFrame::PingSent,
+                ));
+                return Task::perform(
+                    async move {
+                        let _ = tx
+                            .send(crate::services::websocket::WsCommand::Ping(None))
+                            .await;
+                    },
+                    |_| Message::App(AppMsg::Noop),
+                );
+            }
+        }
+        RequestMsg::WsConnect | RequestMsg::WsDisconnect => {}
+        RequestMsg::WsExport | RequestMsg::WsExportFinished(_) => {}
         RequestMsg::ImportCurl(cmd) => return import_command(state, cmd, curl::parse),
         RequestMsg::ImportHttpie(cmd) => return import_command(state, cmd, httpie::parse),
         RequestMsg::ImportCommandParsed {

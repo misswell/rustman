@@ -524,6 +524,50 @@ impl RustmanServer {
         self.dispatch("runs.cancel", &input).await
     }
 
+    #[tool(
+        name = "list_run_history",
+        description = "List the bounded, durable Collection Runner history."
+    )]
+    async fn list_run_history(
+        &self,
+        Parameters(input): Parameters<ListRunHistoryInput>,
+    ) -> CallToolResult {
+        self.dispatch("runs.history", &input).await
+    }
+
+    #[tool(
+        name = "get_run_history_detail",
+        description = "Load one durable run with per-request assertions, diagnostics and response history ids."
+    )]
+    async fn get_run_history_detail(
+        &self,
+        Parameters(input): Parameters<RunIdInput>,
+    ) -> CallToolResult {
+        self.dispatch("runs.history_detail", &input).await
+    }
+
+    #[tool(
+        name = "clear_run_history",
+        description = "Delete every finished Run Ledger record. Requires confirm=true."
+    )]
+    async fn clear_run_history(
+        &self,
+        Parameters(input): Parameters<ClearRunHistoryInput>,
+    ) -> CallToolResult {
+        self.dispatch("runs.history_clear", &input).await
+    }
+
+    #[tool(
+        name = "rerun_failed_run",
+        description = "Start a new run containing only the failed requests from a durable run."
+    )]
+    async fn rerun_failed_run(
+        &self,
+        Parameters(input): Parameters<RerunFailedInput>,
+    ) -> CallToolResult {
+        self.dispatch("runs.rerun_failed", &input).await
+    }
+
     // -- History ------------------------------------------------------------
 
     #[tool(name = "list_history", description = "List recent history entries.")]

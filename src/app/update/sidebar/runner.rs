@@ -45,6 +45,8 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
         RunnerMsg::Started(result) => match result {
             Ok(run_id) => {
                 state.runner.run_id = Some(run_id.clone());
+                state.runner.history_detail = None;
+                state.runner.response_detail = None;
                 state.runner.error = None;
                 return poll(state, run_id);
             }
@@ -81,10 +83,74 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                 if running {
                     return poll(state, run_id);
                 }
+                return load_history(state);
             }
             Err(error) => {
                 state.runner.error = Some(error);
             }
+        },
+        RunnerMsg::LoadHistory => return load_history(state),
+        RunnerMsg::HistoryLoaded(result) => match result {
+            Ok(history) => {
+                state.runner.history = history;
+                state.runner.error = None;
+            }
+            Err(error) => state.runner.error = Some(error),
+        },
+        RunnerMsg::HistoryOpened(id) => return open_history(state, id),
+        RunnerMsg::HistoryDetailLoaded(result) => match result {
+            Ok(run) => {
+                state.runner.history_detail = Some(run);
+                state.runner.response_detail = None;
+                state.runner.error = None;
+            }
+            Err(error) => state.runner.error = Some(error),
+        },
+        RunnerMsg::ClearHistory => return clear_history(state),
+        RunnerMsg::HistoryCleared(result) => match result {
+            Ok(()) => {
+                state.runner.history.clear();
+                state.runner.history_detail = None;
+                state.runner.response_detail = None;
+                state.runner.error = None;
+            }
+            Err(error) => state.runner.error = Some(error),
+        },
+        RunnerMsg::ResponseOpened(id) => return open_response(state, id),
+        RunnerMsg::ResponseLoaded(result) => match *result {
+            Ok(entry) => {
+                state.runner.response_detail = entry.response.is_some().then_some(entry);
+                state.runner.error = None;
+            }
+            Err(error) => {
+                state.runner.error = Some(error);
+                state.runner.response_detail = None;
+            }
+        },
+        RunnerMsg::RerunFailed(id) => return rerun_failed(state, id),
+        RunnerMsg::RerunFinished(result) => match result {
+            Ok(run_id) => {
+                state.runner.run_id = Some(run_id.clone());
+                state.runner.history_detail = None;
+                state.runner.response_detail = None;
+                state.runner.error = None;
+                return poll(state, run_id);
+            }
+            Err(error) => state.runner.error = Some(error),
+        },
+        RunnerMsg::ExportReport(format) => return export_report(state, format),
+        RunnerMsg::ReportExported(result) => match result {
+            Ok(Some(path)) => {
+                state.runner.error = None;
+                state.status_message = Some(format!(
+                    "Run report exported to {}",
+                    path.file_name()
+                        .and_then(std::ffi::OsStr::to_str)
+                        .unwrap_or("the selected file")
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => state.runner.error = Some(error),
         },
     }
     Task::none()
@@ -95,24 +161,10 @@ fn start(state: &mut AppState) -> Task<Message> {
         state.runner.error = Some("The shared workspace service isn't available.".to_owned());
         return Task::none();
     };
-    let iterations = match state.runner.iterations.parse::<usize>() {
-        Ok(value) if (1..=1000).contains(&value) => value,
-        _ => {
-            state.runner.error = Some("Iterations must be between 1 and 1000.".to_owned());
-            return Task::none();
-        }
-    };
-    let delay_ms = match state.runner.delay_ms.parse::<u64>() {
-        Ok(value) => value,
-        Err(_) => {
-            state.runner.error = Some("Delay must be milliseconds.".to_owned());
-            return Task::none();
-        }
-    };
-    let concurrency = match state.runner.concurrency.parse::<usize>() {
-        Ok(value) if (1..=32).contains(&value) => value,
-        _ => {
-            state.runner.error = Some("Concurrency must be between 1 and 32.".to_owned());
+    let options = match run_options(state) {
+        Ok(options) => options,
+        Err(error) => {
+            state.runner.error = Some(error);
             return Task::none();
         }
     };
@@ -162,27 +214,10 @@ fn start(state: &mut AppState) -> Task<Message> {
     state.runner.collection_id = Some(collection_id);
     state.runner.run = None;
     state.runner.error = None;
-    let environment_id = state.runner.environment_id.clone();
-    let stop_on_error = state.runner.stop_on_error;
-    let iteration_data = state.runner.iteration_data.clone();
     Task::perform(
         async move {
             service
-                .start_run(
-                    kind,
-                    ids,
-                    rustman_service::RunOptions {
-                        origin: rustman_service::Origin::Gui,
-                        environment_id,
-                        concurrency,
-                        stop_on_error,
-                        record_history: true,
-                        iterations,
-                        delay: Duration::from_millis(delay_ms),
-                        iteration_data,
-                        ..rustman_service::RunOptions::default()
-                    },
-                )
+                .start_run(kind, ids, options)
                 .map_err(|error| error.to_string())
         },
         |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Started(result))),
@@ -206,6 +241,159 @@ fn set_paused(state: &AppState, paused: bool) -> Task<Message> {
             result.map_err(|error| error.to_string())
         },
         |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Ticked(result))),
+    )
+}
+
+fn run_options(state: &AppState) -> Result<rustman_service::RunOptions, String> {
+    let iterations = state
+        .runner
+        .iterations
+        .parse::<usize>()
+        .ok()
+        .filter(|value| (1..=1000).contains(value))
+        .ok_or_else(|| "Iterations must be between 1 and 1000.".to_owned())?;
+    let delay_ms = state
+        .runner
+        .delay_ms
+        .parse::<u64>()
+        .map_err(|_| "Delay must be milliseconds.".to_owned())?;
+    let concurrency = state
+        .runner
+        .concurrency
+        .parse::<usize>()
+        .ok()
+        .filter(|value| (1..=32).contains(value))
+        .ok_or_else(|| "Concurrency must be between 1 and 32.".to_owned())?;
+    Ok(rustman_service::RunOptions {
+        origin: rustman_service::Origin::Gui,
+        environment_id: state.runner.environment_id.clone(),
+        concurrency,
+        stop_on_error: state.runner.stop_on_error,
+        record_history: true,
+        iterations,
+        delay: Duration::from_millis(delay_ms),
+        iteration_data: state.runner.iteration_data.clone(),
+        ..rustman_service::RunOptions::default()
+    })
+}
+
+fn load_history(state: &AppState) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            service
+                .list_run_history(100)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::HistoryLoaded(result))),
+    )
+}
+
+fn open_history(state: &AppState, id: String) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            service
+                .run_history_detail(&id)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::HistoryDetailLoaded(result))),
+    )
+}
+
+fn open_response(state: &AppState, id: String) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            service
+                .history_detail(&id)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |result| {
+            Message::Sidebar(SidebarMsg::Runner(RunnerMsg::ResponseLoaded(Box::new(
+                result,
+            ))))
+        },
+    )
+}
+
+fn clear_history(state: &AppState) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            service
+                .clear_run_history(true)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::HistoryCleared(result))),
+    )
+}
+
+fn rerun_failed(state: &AppState, id: String) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return Task::none();
+    };
+    let options = match run_options(state) {
+        Ok(options) => options,
+        Err(error) => {
+            return Task::done(Message::Sidebar(SidebarMsg::Runner(
+                RunnerMsg::RerunFinished(Err(error)),
+            )));
+        }
+    };
+    Task::perform(
+        async move {
+            service
+                .rerun_failed(&id, options)
+                .await
+                .map_err(|error| error.to_string())
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::RerunFinished(result))),
+    )
+}
+
+fn export_report(state: &AppState, format: rustman_service::report::ReportFormat) -> Task<Message> {
+    let run = state
+        .runner
+        .history_detail
+        .as_ref()
+        .or(state.runner.run.as_ref())
+        .cloned();
+    let Some(run) = run else {
+        return Task::done(Message::Sidebar(SidebarMsg::Runner(
+            RunnerMsg::ReportExported(Err("There is no run to export yet.".to_owned())),
+        )));
+    };
+    Task::perform(
+        async move {
+            let bytes = rustman_service::report::render(&run, format)
+                .map_err(|error| format!("Run report couldn't be rendered: {error}"))?;
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Export Runner report")
+                .set_file_name(format!("rustman-run-{}.{}", run.id, format.extension()))
+                .save_file()
+                .await
+            else {
+                return Ok(None);
+            };
+            tokio::fs::write(file.path(), bytes)
+                .await
+                .map_err(|error| format!("Run report couldn't be written: {error}"))?;
+            Ok(Some(file.path().to_path_buf()))
+        },
+        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::ReportExported(result))),
     )
 }
 

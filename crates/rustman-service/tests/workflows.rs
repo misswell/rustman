@@ -12,6 +12,16 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+async fn reopen_service(dir: &std::path::Path) -> Service {
+    for _ in 0..50 {
+        match Service::open_owned(dir).await {
+            Ok(service) => return service,
+            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    Service::open_owned(dir).await.unwrap()
+}
+
 async fn wait_for(service: &Service, run_id: &str) -> rustman_service::RunState {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -112,7 +122,7 @@ async fn oauth1_credentials_work_for_saved_and_raw_rpc_sends_with_private_output
     let id = created["id"].as_str().unwrap();
     service.flush().await.unwrap();
     drop(service);
-    let reopened = Service::open_owned(dir.path()).await.unwrap();
+    let reopened = reopen_service(dir.path()).await;
     let stored = reopened.get_request(id).unwrap();
     assert_eq!(serde_json::to_value(&stored.oauth1).unwrap(), credentials);
 
@@ -508,7 +518,7 @@ async fn postman_migration_survives_reopening_and_respects_export_permissions() 
     assert!(service.list_environments().is_empty());
     drop(service);
 
-    let service = Service::open_owned(dir.path()).await.unwrap();
+    let service = reopen_service(dir.path()).await;
     assert!(service.export_postman(&id, true).is_err());
     let public = service.export_postman(&id, false).unwrap();
     assert!(!public.contains("local-example-secret"));

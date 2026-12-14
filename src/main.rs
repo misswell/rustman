@@ -17,6 +17,9 @@ mod golden_tests;
 mod test_support;
 
 fn main() -> iced::Result {
+    if rustman_service::run_postman_worker_if_requested() {
+        unreachable!("the Postman helper process exits from its worker loop");
+    }
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
     app::run()

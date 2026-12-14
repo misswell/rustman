@@ -20,6 +20,30 @@ fn settings() -> ServiceSettings {
     }
 }
 
+/// Child helpers are spawned by the same test binary. A fork can briefly inherit
+/// another test's directory-lock descriptor until its exec image starts, so
+/// reopens after `drop(service)` retry the normal single-writer check instead of
+/// depending on scheduler timing.
+async fn reopen_service(dir: &std::path::Path) -> Service {
+    for _ in 0..50 {
+        match Service::open_owned(dir).await {
+            Ok(service) => return service,
+            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    Service::open_owned(dir).await.unwrap()
+}
+
+async fn reopen_test_service(dir: &std::path::Path) -> Service {
+    for _ in 0..50 {
+        match Service::open_owned_for_tests(dir).await {
+            Ok(service) => return service,
+            Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    Service::open_owned_for_tests(dir).await.unwrap()
+}
+
 #[tokio::test]
 async fn a_request_survives_a_reopen_and_keeps_its_placement() {
     let dir = TempDir::new("service-crud");
@@ -46,7 +70,7 @@ async fn a_request_survives_a_reopen_and_keeps_its_placement() {
     service.flush().await.unwrap();
     drop(service);
 
-    let reopened = Service::open_owned(dir.path()).await.unwrap();
+    let reopened = reopen_service(dir.path()).await;
     let tree = reopened.collection_tree(&collection.id).unwrap();
     assert_eq!(tree.groups[0].name, "Orders");
     assert_eq!(tree.groups[0].requests[0].name, "List orders");
@@ -1183,7 +1207,7 @@ pm.test("clear respects secure and URL scope", async function () {
 
     service.flush().await.unwrap();
     drop(service);
-    let reopened = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    let reopened = reopen_test_service(dir.path()).await;
     let names: Vec<_> = reopened
         .cookie_records()
         .into_iter()
@@ -1336,7 +1360,7 @@ async fn postman_global_writes_survive_a_data_dir_reopen() {
     service.flush().await.unwrap();
     drop(service);
     assert!(rustman_service::persist_globals_to_data_dir(dir.path(), &globals).unwrap());
-    let reopened = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    let reopened = reopen_test_service(dir.path()).await;
     assert_eq!(
         reopened
             .settings()
@@ -1982,6 +2006,77 @@ async fn collection_runs_are_serial_and_report_their_status() {
             .unwrap();
     assert_eq!(cancelled["status"], "completed");
     assert_eq!(cancelled["cancelled"], false);
+}
+
+#[tokio::test]
+async fn finished_runs_and_their_redacted_response_links_survive_a_reopen() {
+    let dir = TempDir::new("run-ledger");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let collection = service
+        .create_collection("Ledger", Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail"[..]);
+    let mut draft = RequestDraft {
+        name: Some("Fails once".into()),
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let run_id = service
+        .start_run(
+            "collection",
+            vec![request.id],
+            rustman_service::RunOptions {
+                origin: Origin::Mcp,
+                record_history: true,
+                ..rustman_service::RunOptions::default()
+            },
+        )
+        .unwrap();
+    let run = wait_run(&service, &run_id).await;
+    server.join().unwrap();
+    assert_eq!(run.status, "failed");
+    let response = rustman_service::rpc::dispatch(
+        &service,
+        "runs.report",
+        serde_json::json!({"run_id": run_id}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response["summary"]["failed"], 1);
+    let history_id = response["results"][0]["history_id"]
+        .as_str()
+        .expect("history response link");
+    let history = rustman_service::rpc::dispatch(
+        &service,
+        "history.detail",
+        serde_json::json!({"id": history_id}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(history["status"], 500);
+
+    service.flush().await.unwrap();
+    drop(service);
+    let reopened = reopen_service(dir.path()).await;
+    let history = reopened.list_run_history(100).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, run_id);
+    assert_eq!((history[0].passed, history[0].failed), (0, 1));
+    let detail = reopened.run_history_detail(&run_id).await.unwrap();
+    assert_eq!(detail.results[0].history_id.as_deref(), Some(history_id));
+    assert!(
+        reopened.clear_run_history(false).await.is_err(),
+        "clearing must be explicit"
+    );
+    reopened.clear_run_history(true).await.unwrap();
+    assert!(reopened.list_run_history(100).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -2757,7 +2852,7 @@ async fn mcp_persists_set_cookie_on_success_error_and_server_failure() {
     service.flush().await.unwrap();
     drop(service);
 
-    let reopened = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    let reopened = reopen_test_service(dir.path()).await;
     let names: std::collections::BTreeSet<_> = reopened
         .cookie_records()
         .into_iter()

@@ -17,10 +17,17 @@ use tokio_util::sync::CancellationToken;
 
 use rquickjs::{CatchResultExt as _, CaughtError};
 
-const MAX_SOURCE_BYTES: usize = 256 * 1024;
+mod process;
+
+pub use process::{
+    execute_with_subrequests_isolated, execute_with_subrequests_isolated_at,
+    run_stdio_worker_if_requested, run_stdio_worker_process,
+};
+
+pub(crate) const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const HEAP_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 const STACK_LIMIT_BYTES: usize = 512 * 1024;
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_NETWORK_WAIT_GRACE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

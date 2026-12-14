@@ -330,7 +330,7 @@ pub(crate) struct Inner {
     pub(crate) oauth: crate::oauth_profiles::OAuthState,
     pub(crate) events: broadcast::Sender<ServiceEvent>,
     pub(crate) responses: RwLock<HashMap<String, rustman_core::domain::response::HttpResponse>>,
-    pub(crate) runs: Mutex<HashMap<String, crate::run::RunState>>,
+    pub(crate) runs: Mutex<HashMap<String, rustman_core::domain::run::RunState>>,
     pub(crate) run_controls: Mutex<HashMap<String, crate::run::RunControl>>,
     pub(crate) streams: crate::stream::StreamRegistry,
     pub(crate) writable: bool,

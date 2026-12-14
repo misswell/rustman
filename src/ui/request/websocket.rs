@@ -5,7 +5,7 @@ use iced::{
 
 use crate::{
     message::{Message, RequestMsg},
-    state::tabs::{RequestTabState, WsFrame, WsMessage},
+    state::tabs::{RequestTabState, WsDraftKind, WsFilter, WsFrame, WsMessage},
     ui::{
         icons,
         theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM},
@@ -25,28 +25,95 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     let status_color = if ws.connected {
         Palette::success()
+    } else if ws.connecting || ws.reconnecting {
+        Palette::accent()
     } else {
         Palette::text_muted()
     };
+    let auto_label = if ws.auto_reconnect {
+        Palette::tokens().tr("Auto reconnect on", "自动重连：开")
+    } else {
+        Palette::tokens().tr("Auto reconnect off", "自动重连：关")
+    };
     let status_bar = container(
         row![
-            icons::dot(status_color),
-            text(if ws.connected {
+            icons::dot(if ws.reconnecting {
+                Palette::accent()
+            } else {
+                status_color
+            }),
+            text(if ws.reconnecting {
+                Palette::tokens().tr("Waiting to reconnect…", "等待重连…")
+            } else if ws.connected {
                 Palette::tokens().tr("Connected", "已连接")
+            } else if ws.connecting {
+                Palette::tokens().tr("Connecting…", "正在连接…")
             } else {
                 Palette::tokens().tr("Disconnected", "未连接")
             })
             .size(TEXT_CAPTION)
             .color(status_color),
             Space::new().width(Length::Fill),
+            caption_button(
+                auto_label,
+                ws.auto_reconnect,
+                Message::Request(RequestMsg::WsAutoReconnectToggled(!ws.auto_reconnect)),
+                true,
+            ),
+            caption_button(
+                Palette::tokens().tr("Ping", "Ping"),
+                false,
+                Message::Request(RequestMsg::WsPing),
+                ws.connected,
+            ),
+            caption_button(
+                Palette::tokens().tr("Export", "导出"),
+                false,
+                Message::Request(RequestMsg::WsExport),
+                !ws.messages.is_empty(),
+            ),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
     )
     .padding([4, 12]);
 
+    let filter_bar = row![
+        caption_button(
+            Palette::tokens().tr("All", "全部"),
+            ws.filter == WsFilter::All,
+            Message::Request(RequestMsg::WsFilterChanged("all".to_owned())),
+            true,
+        ),
+        caption_button(
+            Palette::tokens().tr("Text", "文本"),
+            ws.filter == WsFilter::Text,
+            Message::Request(RequestMsg::WsFilterChanged("text".to_owned())),
+            true,
+        ),
+        caption_button(
+            Palette::tokens().tr("Binary", "二进制"),
+            ws.filter == WsFilter::Binary,
+            Message::Request(RequestMsg::WsFilterChanged("binary".to_owned())),
+            true,
+        ),
+        caption_button(
+            Palette::tokens().tr("Control", "控制"),
+            ws.filter == WsFilter::Control,
+            Message::Request(RequestMsg::WsFilterChanged("control".to_owned())),
+            true,
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .padding([5, 12]);
+
     let mut feed = column![].spacing(4).padding([8, 10]);
-    let hidden = ws.messages.len().saturating_sub(FEED_SHOWN);
+    let filtered_len = ws
+        .messages
+        .newest_matching(usize::MAX, |message| ws.filter.matches(message))
+        .count();
+    let hidden = filtered_len.saturating_sub(FEED_SHOWN);
     if hidden > 0 {
         feed = feed.push(
             text(format!(
@@ -58,11 +125,11 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             .color(Palette::text_subtle()),
         );
     }
-    if !ws.messages.is_empty() {
+    if filtered_len > 0 {
         feed = feed.push(
             keyed_list(
                 ws.messages
-                    .newest(FEED_SHOWN)
+                    .newest_matching(FEED_SHOWN, |message| ws.filter.matches(message))
                     .map(|(seq, msg)| (seq, message_bubble(msg))),
             )
             .spacing(4),
@@ -75,6 +142,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                         "Connected — send a message to start the feed",
                         "已连接，发送消息以开始",
                     )
+                } else if ws.connecting {
+                    Palette::tokens().tr("Opening the socket…", "正在打开 WebSocket 连接…")
                 } else {
                     Palette::tokens().tr(
                         "Not connected. Hit Connect to open the socket.",
@@ -90,9 +159,26 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         );
     }
 
+    let binary = ws.draft_kind == WsDraftKind::Binary;
     let send_row = row![
+        caption_button(
+            Palette::tokens().tr("Text", "文本"),
+            !binary,
+            Message::Request(RequestMsg::WsDraftKindChanged("text".to_owned())),
+            true,
+        ),
+        caption_button(
+            Palette::tokens().tr("Binary", "二进制"),
+            binary,
+            Message::Request(RequestMsg::WsDraftKindChanged("binary".to_owned())),
+            true,
+        ),
         text_input(
-            Palette::tokens().tr("Message to send…", "输入要发送的消息…"),
+            if binary {
+                Palette::tokens().tr("Hex bytes, e.g. 00 ff 7f", "十六进制字节，例如 00 ff 7f")
+            } else {
+                Palette::tokens().tr("Message to send…", "输入要发送的消息…")
+            },
             &ws.draft
         )
         .id(DRAFT_INPUT_ID)
@@ -112,7 +198,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             .spacing(6)
             .align_y(Alignment::Center),
         )
-        .on_press(Message::Request(RequestMsg::WsSend))
+        .on_press_maybe(ws.connected.then_some(Message::Request(RequestMsg::WsSend)))
         .style(send_style)
         .padding([8, 14]),
     ]
@@ -122,6 +208,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     column![
         status_bar,
+        filter_bar,
         crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), feed)
             .height(Length::Fill),
         container(send_row).style(|_| container::Style {
@@ -138,25 +225,113 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     .into()
 }
 
+fn caption_button<'a>(
+    label: &'a str,
+    selected: bool,
+    message: Message,
+    enabled: bool,
+) -> Element<'a, Message> {
+    button(text(label).size(TEXT_CAPTION))
+        .on_press_maybe(enabled.then_some(message))
+        .padding([4, 8])
+        .style(move |theme, status| {
+            if selected {
+                selected_caption_style(theme, status)
+            } else {
+                caption_style(theme, status)
+            }
+        })
+        .into()
+}
+
+fn caption_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(if status == button::Status::Hovered {
+            Palette::surface_high()
+        } else {
+            Palette::surface()
+        })),
+        text_color: Palette::text_muted(),
+        border: Border {
+            color: Palette::border_subtle(),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn selected_caption_style(_theme: &iced::Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(Palette::accent_soft())),
+        text_color: Palette::accent(),
+        border: Border {
+            color: Color {
+                a: 0.5,
+                ..Palette::accent()
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 /// Chat-style bubble: outgoing on the right in accent, incoming on the left.
 fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
-    let (bg, border_color, label, label_color) = if msg.frame == WsFrame::Sent {
-        (
+    let (bg, border_color, label, label_color) = match msg.frame {
+        WsFrame::Sent | WsFrame::BinarySent => (
             Palette::accent_soft(),
             Color {
                 a: 0.3,
                 ..Palette::accent()
             },
-            Palette::tokens().tr("→ sent", "→ 已发送"),
+            if msg.frame == WsFrame::BinarySent {
+                Palette::tokens().tr("→ binary", "→ 二进制")
+            } else {
+                Palette::tokens().tr("→ sent", "→ 已发送")
+            },
             Palette::accent(),
-        )
-    } else {
-        (
+        ),
+        WsFrame::Received => (
             Palette::surface_high(),
             Palette::border_subtle(),
             Palette::tokens().tr("← recv", "← 已接收"),
             Palette::success(),
-        )
+        ),
+        WsFrame::Binary => (
+            Palette::surface_high(),
+            Palette::border_subtle(),
+            Palette::tokens().tr("← binary", "← 二进制"),
+            Palette::text_muted(),
+        ),
+        WsFrame::Ping => (
+            Palette::surface_high(),
+            Palette::border_subtle(),
+            Palette::tokens().tr("← ping", "← Ping"),
+            Palette::text_muted(),
+        ),
+        WsFrame::PingSent => (
+            Palette::accent_soft(),
+            Color {
+                a: 0.3,
+                ..Palette::accent()
+            },
+            Palette::tokens().tr("→ ping", "→ Ping"),
+            Palette::accent(),
+        ),
+        WsFrame::Pong => (
+            Palette::surface_high(),
+            Palette::border_subtle(),
+            Palette::tokens().tr("← pong", "← Pong"),
+            Palette::text_muted(),
+        ),
+        WsFrame::System => (
+            Palette::background(),
+            Palette::border_subtle(),
+            Palette::tokens().tr("status", "状态"),
+            Palette::text_muted(),
+        ),
     };
 
     let bubble = container(
@@ -166,11 +341,21 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
                 .color(label_color),
             text(msg.text.as_str())
                 .size(12)
-                .color(if msg.frame == WsFrame::Binary {
-                    Palette::text_muted()
-                } else {
-                    Palette::text()
-                })
+                .color(
+                    if matches!(
+                        msg.frame,
+                        WsFrame::Binary
+                            | WsFrame::BinarySent
+                            | WsFrame::Ping
+                            | WsFrame::PingSent
+                            | WsFrame::Pong
+                            | WsFrame::System
+                    ) {
+                        Palette::text_muted()
+                    } else {
+                        Palette::text()
+                    }
+                )
                 .font(MONO),
         ]
         .spacing(2),
@@ -187,7 +372,10 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
     })
     .max_width(560);
 
-    let aligned: Element<Message> = if msg.frame == WsFrame::Sent {
+    let aligned: Element<Message> = if matches!(
+        msg.frame,
+        WsFrame::Sent | WsFrame::BinarySent | WsFrame::PingSent
+    ) {
         row![Space::new().width(Length::Fill), bubble].into()
     } else {
         row![bubble, Space::new().width(Length::Fill)].into()
