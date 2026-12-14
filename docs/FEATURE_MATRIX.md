@@ -18,11 +18,11 @@
 | CLI | Implemented | `rustman-cli` 使用共享 Runner Engine，自身不再维护发送循环。保留旧参数，并支持 Iterations、CSV/JSON Data、Delay、Concurrency、Stop-on-error、JSON/HTML/JUnit 报告和 Output。测试覆盖 iteration、日志、断言和三类报告内容。 | Pause/Resume 保持 GUI 交互能力，CLI 支持取消和失败停止。 |
 | MCP Server | Implemented | 通过 service RPC 提供请求、Cookie、Runner 与报告工具。Runner 新增 `runs.history`、`runs.history_detail`、`runs.history_clear` 和 `runs.rerun_failed`，与 GUI/CLI 共享 `RunState`、`RunResult`、`RunHistorySummary` 及 JSON/HTML/JUnit renderer。新增 `start_sse_stream`、`poll_sse_stream`、`cancel_sse_stream`，立即返回 stream_id，轮询 parsed/raw 事件、连接状态、截断与 Last-Event-ID。最多保留 64 个会话；事件构造、单流保留、单次轮询和全部会话保留字节分别有界。 | MCP 使用有界轮询，不依赖客户端支持 server-initiated progress notification。 |
 | Git | Partial | `rustman-git/src/vcs/`，GUI Source Control；`rustman-git/tests/vcs.rs` 验证 diff、工作树、秘密保留和文件完整性。 | 结构化冲突检测与合并解决界面。 |
-| GUI | Partial | Collection Runner 可选择 Collection、嵌套 Folder、Environment、CSV/JSON 数据文件、Iterations、Delay、Concurrency 和 Stop-on-error，支持开始、暂停、恢复和取消，并显示共享 Runner 的实时进度、逐请求测试、日志、错误与摘要。SQLite migration 8 保存最多 100 条运行记录，GUI 可浏览开始/结束、状态和通过/失败数，打开逐请求结果与链接响应、重新执行失败请求、清理历史，并导出共享模型的 JSON/HTML/JUnit 报告。调度器负责启动间隔；JoinError 记为失败请求；并发任务不写回共享脚本变量。Cookie 编辑异步加密落库，GraphQL Explorer 与 Postman 私有元数据有操作入口。 | 拖拽式 If/Else/Loop 测试控制器和断言筛选。 |
+| GUI | Partial | Collection Runner 可选择 Collection、嵌套 Folder、Environment、CSV/JSON 数据文件、Iterations、Delay、Concurrency 和 Stop-on-error，支持开始、暂停、恢复和取消，并显示共享 Runner 的实时进度、逐请求测试、日志、错误与摘要。SQLite migration 8 保存最多 100 条运行记录，异常退出遗留的 `running` 在下次独占打开时标为 `interrupted`；GUI 可浏览开始/结束、状态和通过/失败数，打开逐请求结果与链接响应、重新执行失败请求、清理历史，并导出共享模型的 JSON/HTML/JUnit 报告。调度器负责启动间隔；JoinError 记为失败请求；并发任务不写回共享脚本变量。Cookie 编辑异步加密落库，GraphQL Explorer 与 Postman 私有元数据有操作入口。 | 拖拽式 If/Else/Loop 测试控制器和断言筛选。 |
 | gRPC / MQTT / Socket.IO / MCP Client | Missing | 现有 HTTP transport 和 WebSocket 订阅，MCP 仅提供服务端入口。 | 各自协议实现与本地服务验收。 |
 
 ## 验证记录
 
-基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。Phase 2.2 门禁为 38 个测试套件，默认特性 1286 通过，无默认特性 1279 通过，两者均 0 失败、15 忽略。Workspace 严格 Clippy `-D warnings` 与 `cargo fmt --all -- --check` 通过。macOS Keychain 原生往返测试另行执行通过；Windows 与 Linux 原生凭据库、Unix rlimit、Windows Job Object 和 WebSocket 复杂认证仍未实测。JavaScript Helper Process 的协议、崩溃恢复和隔离见 [ADR](ADR-JAVASCRIPT-RUNTIME.md)。
+基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。Phase 2.2 门禁为 38 个测试套件，默认特性 1288 通过，无默认特性 1281 通过，两者均 0 失败、15 忽略。Workspace 严格 Clippy `-D warnings` 与 `cargo fmt --all -- --check` 通过。macOS Keychain 原生往返测试另行执行通过；Windows 与 Linux 原生凭据库、Unix rlimit、Windows Job Object 和 WebSocket 复杂认证仍未实测。JavaScript Helper Process 的协议、崩溃恢复和隔离见 [ADR](ADR-JAVASCRIPT-RUNTIME.md)。
 
 旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。

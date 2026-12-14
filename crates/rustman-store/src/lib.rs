@@ -204,6 +204,15 @@ pub fn clear_run_history(conn: &Connection) -> Result<(), String> {
     reported(run_history::clear(conn))
 }
 
+/// Marks runs left in `running` state by an interrupted process as
+/// `interrupted`, returning how many records changed.
+pub fn mark_running_runs_interrupted(
+    conn: &Connection,
+    finished_at_ms: u64,
+) -> Result<usize, String> {
+    reported(run_history::mark_running_interrupted(conn, finished_at_ms))
+}
+
 /// Saves the session blob, replacing the previous one.
 pub fn save_session<T: Serialize + ?Sized>(conn: &Connection, session: &T) -> Result<(), String> {
     reported(session::save(conn, session))

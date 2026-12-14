@@ -374,7 +374,14 @@ impl Service {
         let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
         let workspace = thread
-            .run(|store| store.load_workspace())
+            .run(|store| {
+                rustman_store::mark_running_runs_interrupted(
+                    store.connection(),
+                    u64::try_from(rustman_core::time::now_millis()).unwrap_or(0),
+                )
+                .map_err(rustman_core::store::StoreError::new)?;
+                store.load_workspace()
+            })
             .await
             .map_err(|e| ServiceError::Store(e.to_string()))?;
         Ok(Self::build(
@@ -405,6 +412,15 @@ impl Service {
             load_persisted_cookie_jar_with_vault(&store, writable, &vault)?;
         let thread = StoreThread::spawn(store)
             .map_err(|e| ServiceError::Store(format!("storage thread: {e}")))?;
+        thread
+            .run_blocking(|store| {
+                rustman_store::mark_running_runs_interrupted(
+                    store.connection(),
+                    u64::try_from(rustman_core::time::now_millis()).unwrap_or(0),
+                )
+                .map_err(rustman_core::store::StoreError::new)
+            })
+            .map_err(|e| ServiceError::Store(e.to_string()))?;
         Ok(Self::build(
             thread,
             workspace,

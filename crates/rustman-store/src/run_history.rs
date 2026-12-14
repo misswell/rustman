@@ -78,6 +78,41 @@ pub(crate) fn clear(conn: &Connection) -> Result<(), DbError> {
     Ok(())
 }
 
+/// A durable `running` row can only belong to a process that did not exit
+/// normally. The next owner marks it interrupted before using the workspace.
+pub(crate) fn mark_running_interrupted(
+    conn: &Connection,
+    finished_at_ms: u64,
+) -> Result<usize, DbError> {
+    let mut statement = conn.prepare(
+        "SELECT id,state_json FROM run_history WHERE status = 'running' ORDER BY started_at",
+    )?;
+    let rows: Vec<(String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .filter_map(std::result::Result::ok)
+        .collect();
+    drop(statement);
+    let finished_at = i64::try_from(finished_at_ms).unwrap_or(i64::MAX);
+    atomically(conn, || {
+        let mut changed = 0;
+        for (id, json) in &rows {
+            let Some(mut state) = decode::<RunState>(json, "run history", id) else {
+                continue;
+            };
+            "interrupted".clone_into(&mut state.status);
+            state.paused = false;
+            state.finished_at_ms = Some(finished_at_ms);
+            conn.execute(
+                "UPDATE run_history SET finished_at=?1,status='interrupted',state_json=?2 \
+                 WHERE id=?3 AND status='running'",
+                params![finished_at, serde_json::to_string(&state)?, id],
+            )?;
+            changed += 1;
+        }
+        Ok(changed)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use rustman_core::domain::run::{RunResult, RunState};
@@ -154,5 +189,24 @@ mod tests {
         assert_eq!(rows.len(), usize::try_from(KEEP).unwrap());
         assert_eq!(rows[0].id, format!("run-{KEEP}"));
         assert!(get(&conn, "run-0").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_run_left_running_is_marked_interrupted_on_reopen() {
+        let conn = schema::open_in_memory().unwrap();
+        let mut abandoned = run("run-running", 30, true, "running");
+        abandoned.finished_at_ms = None;
+        abandoned.completed = 0;
+        abandoned.total = 1;
+        save(&conn, &abandoned).unwrap();
+
+        assert_eq!(mark_running_interrupted(&conn, 100).unwrap(), 1);
+        let rows = summaries(&conn, 10).unwrap();
+        assert_eq!(rows[0].status, "interrupted");
+        assert_eq!(rows[0].finished_at_ms, Some(100));
+        let detail = get(&conn, "run-running").unwrap().unwrap();
+        assert_eq!(detail.status, "interrupted");
+        assert!(!detail.paused);
+        assert_eq!(detail.finished_at_ms, Some(100));
     }
 }

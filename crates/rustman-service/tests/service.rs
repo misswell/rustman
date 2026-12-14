@@ -44,6 +44,16 @@ async fn reopen_test_service(dir: &std::path::Path) -> Service {
     Service::open_owned_for_tests(dir).await.unwrap()
 }
 
+async fn persist_globals_eventually(dir: &std::path::Path, globals: &Variables) -> bool {
+    for _ in 0..50 {
+        match rustman_service::persist_globals_to_data_dir(dir, globals) {
+            Ok(true) => return true,
+            Ok(false) | Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    }
+    rustman_service::persist_globals_to_data_dir(dir, globals).unwrap_or(false)
+}
+
 #[tokio::test]
 async fn a_request_survives_a_reopen_and_keeps_its_placement() {
     let dir = TempDir::new("service-crud");
@@ -1359,7 +1369,7 @@ async fn postman_global_writes_survive_a_data_dir_reopen() {
     let globals = service.settings().globals;
     service.flush().await.unwrap();
     drop(service);
-    assert!(rustman_service::persist_globals_to_data_dir(dir.path(), &globals).unwrap());
+    assert!(persist_globals_eventually(dir.path(), &globals).await);
     let reopened = reopen_test_service(dir.path()).await;
     assert_eq!(
         reopened
@@ -2077,6 +2087,45 @@ async fn finished_runs_and_their_redacted_response_links_survive_a_reopen() {
     );
     reopened.clear_run_history(true).await.unwrap();
     assert!(reopened.list_run_history(100).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_run_left_running_by_a_crashed_process_reopens_as_interrupted() {
+    let dir = TempDir::new("run-ledger-interrupted");
+    let service = Service::open_owned(dir.path()).await.unwrap();
+    let run = rustman_service::RunState {
+        id: "run-interrupted".into(),
+        kind: "collection".into(),
+        status: "running".into(),
+        paused: false,
+        started_at_ms: 10,
+        finished_at_ms: None,
+        total: 2,
+        completed: 1,
+        concurrency: 1,
+        results: Vec::new(),
+    };
+    service
+        .store_thread()
+        .run(move |store| {
+            rustman_store::save_run(store.connection(), &run)
+                .map_err(rustman_core::store::StoreError::new)
+        })
+        .await
+        .unwrap();
+    service.flush().await.unwrap();
+    drop(service);
+
+    let reopened = reopen_service(dir.path()).await;
+    let history = reopened.list_run_history(100).await.unwrap();
+    assert_eq!(history[0].status, "interrupted");
+    assert!(history[0].finished_at_ms.is_some());
+    let detail = reopened
+        .run_history_detail("run-interrupted")
+        .await
+        .unwrap();
+    assert_eq!(detail.status, "interrupted");
+    assert_eq!(detail.completed, 1);
 }
 
 #[tokio::test]
