@@ -1,9 +1,9 @@
 //! Serializable HTTP cookies shared by every transport client.
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use cookie_store::{Cookie, CookieDomain, CookieExpiration, CookieStore};
+use cookie_store::{Cookie, CookieDomain, CookieExpiration, CookieStore, StoreAction};
 use reqwest::Url;
 use reqwest::header::HeaderValue;
 use reqwest_cookie_store::CookieStoreRwLock;
@@ -40,13 +40,49 @@ pub struct CookieWrite {
     pub same_site: Option<String>,
 }
 
+/// The verified result of a cookie write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookieWriteOutcome {
+    pub action: StoreAction,
+    /// For expiry this identifies the cookie that was removed.
+    pub record: CookieRecord,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CookieWriteError {
+    #[error("{0}")]
+    Validation(String),
+    #[error("cookie store rejected the cookie: {0}")]
+    Store(#[from] cookie_store::CookieError),
+    #[error("cookie store did not retain the expected state")]
+    StateMismatch,
+}
+
+impl From<String> for CookieWriteError {
+    fn from(value: String) -> Self {
+        Self::Validation(value)
+    }
+}
+
 pub fn new_shared_cookie_jar(json: Option<&str>) -> Result<SharedCookieJar, String> {
     let store = match json.filter(|json| !json.trim().is_empty()) {
         Some(json) => cookie_store::serde::json::load(Cursor::new(json))
             .map_err(|error| format!("couldn't load saved cookies: {error}"))?,
         None => CookieStore::default(),
     };
-    Ok(Arc::new(CookieStoreRwLock::new(store)))
+    let suffixes = bundled_public_suffix_list()?;
+    Ok(Arc::new(CookieStoreRwLock::new(
+        store.with_suffix_list(suffixes.clone()),
+    )))
+}
+
+fn bundled_public_suffix_list() -> Result<publicsuffix::List, String> {
+    static LIST: OnceLock<Result<publicsuffix::List, String>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        publicsuffix::List::from_bytes(include_bytes!("../data/public_suffix_list.dat"))
+            .map_err(|error| format!("couldn't load the bundled public suffix list: {error}"))
+    })
+    .clone()
 }
 
 pub fn cookie_jar_json(jar: &CookieStoreRwLock) -> Result<String, String> {
@@ -148,45 +184,42 @@ pub fn upsert_cookie(
     jar: &CookieStoreRwLock,
     set_cookie: &str,
     request_url: &str,
-) -> Result<CookieRecord, String> {
+) -> Result<CookieWriteOutcome, CookieWriteError> {
     let url = Url::parse(request_url.trim())
         .map_err(|error| format!("cookie origin isn't a valid URL: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("cookie origin must use http or https".to_owned());
+        return Err("cookie origin must use http or https".to_owned().into());
     }
-    let cookie = Cookie::parse(set_cookie.trim(), &url)
-        .map_err(|error| format!("Set-Cookie value is invalid: {error}"))?
-        .into_owned();
-    let record = record_from_cookie(&cookie);
-    let mut store = jar
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let _ = store.insert(cookie, &url);
-    Ok(record)
+    let cookie = Cookie::parse(set_cookie.trim(), &url)?.into_owned();
+    insert_verified(jar, cookie, &url)
 }
 
 pub fn upsert_structured_cookie(
     jar: &CookieStoreRwLock,
     cookie: &CookieWrite,
     request_url: &str,
-) -> Result<CookieRecord, String> {
+) -> Result<CookieWriteOutcome, CookieWriteError> {
     let url = Url::parse(request_url.trim())
         .map_err(|error| format!("cookie origin isn't a valid URL: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("cookie origin must use http or https".to_owned());
+        return Err("cookie origin must use http or https".to_owned().into());
     }
     validate_cookie_name_value(&cookie.name, &cookie.value)?;
     if cookie.secure && url.scheme() != "https" {
-        return Err("a Secure cookie cannot be created from an HTTP URL".to_owned());
+        return Err("a Secure cookie cannot be created from an HTTP URL"
+            .to_owned()
+            .into());
     }
     if cookie.session && cookie.expires.is_some() {
-        return Err("a session cookie cannot also have an expiry".to_owned());
+        return Err("a session cookie cannot also have an expiry"
+            .to_owned()
+            .into());
     }
     if !cookie.session && cookie.expires.is_none() {
-        return Err("a persistent cookie requires an expiry".to_owned());
+        return Err("a persistent cookie requires an expiry".to_owned().into());
     }
     if !cookie.host_only && cookie.domain.as_deref().is_none_or(str::is_empty) {
-        return Err("a Domain cookie requires a domain".to_owned());
+        return Err("a Domain cookie requires a domain".to_owned().into());
     }
     let same_site = cookie
         .same_site
@@ -194,7 +227,7 @@ pub fn upsert_structured_cookie(
         .map(validate_same_site)
         .transpose()?;
     if same_site == Some("None") && !cookie.secure {
-        return Err("SameSite=None requires a Secure cookie".to_owned());
+        return Err("SameSite=None requires a Secure cookie".to_owned().into());
     }
 
     let mut set_cookie = format!("{}={}", cookie.name, cookie.value);
@@ -226,24 +259,57 @@ pub fn upsert_structured_cookie(
         set_cookie.push_str(same_site);
     }
 
-    let parsed = Cookie::parse(set_cookie.as_str(), &url)
-        .map_err(|error| format!("Set-Cookie value is invalid: {error}"))?
-        .into_owned();
+    let parsed = Cookie::parse(set_cookie.as_str(), &url)?.into_owned();
     if parsed.secure().unwrap_or(false) != cookie.secure {
-        return Err("the native cookie store did not preserve Secure".to_owned());
+        return Err("the native cookie store did not preserve Secure"
+            .to_owned()
+            .into());
     }
     if matches!(parsed.domain, CookieDomain::HostOnly(_)) != cookie.host_only {
-        return Err("the native cookie store did not preserve HostOnly".to_owned());
+        return Err("the native cookie store did not preserve HostOnly"
+            .to_owned()
+            .into());
     }
     if cookie.session == parsed.is_persistent() {
-        return Err("the native cookie store did not preserve the cookie lifetime".to_owned());
+        return Err(
+            "the native cookie store did not preserve the cookie lifetime"
+                .to_owned()
+                .into(),
+        );
     }
-    let record = record_from_cookie(&parsed);
+    insert_verified(jar, parsed, &url)
+}
+
+fn insert_verified(
+    jar: &CookieStoreRwLock,
+    cookie: Cookie<'static>,
+    url: &Url,
+) -> Result<CookieWriteOutcome, CookieWriteError> {
+    let mut record = record_from_cookie(&cookie);
     let mut store = jar
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let _ = store.insert(parsed, &url);
-    Ok(record)
+    let existing = store
+        .get(&record.domain, &record.path, &record.name)
+        .map(record_from_cookie);
+    let action = store.insert(cookie, url)?;
+    let stored = store.get(&record.domain, &record.path, &record.name);
+    match action {
+        StoreAction::Inserted | StoreAction::UpdatedExisting => {
+            let actual = stored.ok_or(CookieWriteError::StateMismatch)?;
+            if actual.value() != record.value {
+                return Err(CookieWriteError::StateMismatch);
+            }
+            record = record_from_cookie(actual);
+        }
+        StoreAction::ExpiredExisting => {
+            if stored.is_some() {
+                return Err(CookieWriteError::StateMismatch);
+            }
+            record = existing.ok_or(CookieWriteError::StateMismatch)?;
+        }
+    }
+    Ok(CookieWriteOutcome { action, record })
 }
 
 pub fn delete_cookie(jar: &CookieStoreRwLock, domain: &str, path: &str, name: &str) -> bool {
@@ -280,7 +346,7 @@ pub fn clear_cookies(jar: &CookieStoreRwLock) {
         .clear();
 }
 
-fn record_from_cookie(cookie: &Cookie<'static>) -> CookieRecord {
+fn record_from_cookie(cookie: &Cookie<'_>) -> CookieRecord {
     CookieRecord {
         domain: domain_name(&cookie.domain),
         path: cookie.path.to_string(),
@@ -388,6 +454,106 @@ fn domain_name(domain: &CookieDomain) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_report_verified_actions_and_rejections() {
+        let jar = new_shared_cookie_jar(None).unwrap();
+        let url = "https://api.example.com/";
+        let first = upsert_cookie(&jar, "sid=one; Path=/", url).unwrap();
+        assert_eq!(first.action, StoreAction::Inserted);
+        assert!(first.record.host_only && first.record.session);
+        let updated = upsert_cookie(&jar, "sid=two; Path=/", url).unwrap();
+        assert_eq!(updated.action, StoreAction::UpdatedExisting);
+        assert_eq!(updated.record.value, "two");
+        assert!(matches!(
+            upsert_cookie(&jar, "bad=secret; Domain=other.com", url),
+            Err(CookieWriteError::Store(
+                cookie_store::CookieError::DomainMismatch
+            ))
+        ));
+        assert!(matches!(
+            upsert_cookie(&jar, "bad=secret; Domain=com", url),
+            Err(CookieWriteError::Store(
+                cookie_store::CookieError::PublicSuffix
+            ))
+        ));
+        let expired = upsert_cookie(&jar, "sid=gone; Path=/; Max-Age=0", url).unwrap();
+        assert_eq!(expired.action, StoreAction::ExpiredExisting);
+        assert!(cookie_records(&jar).is_empty());
+        assert!(matches!(
+            upsert_cookie(&jar, "missing=x; Max-Age=0", url),
+            Err(CookieWriteError::Store(cookie_store::CookieError::Expired))
+        ));
+        let domain = upsert_cookie(
+            &jar,
+            "shared=x; Domain=example.com; Path=/; Secure; SameSite=None; Max-Age=3600",
+            url,
+        )
+        .unwrap();
+        assert!(!domain.record.host_only && !domain.record.session && domain.record.secure);
+        assert_eq!(domain.record.same_site.as_deref(), Some("None"));
+        assert_eq!(
+            cookie_records_for_url(&jar, "https://other.example.com/")
+                .unwrap()
+                .len(),
+            1
+        );
+        let restored = new_shared_cookie_jar(Some(&cookie_jar_json(&jar).unwrap())).unwrap();
+        assert!(matches!(
+            upsert_cookie(&restored, "bad=secret; Domain=com", url),
+            Err(CookieWriteError::Store(
+                cookie_store::CookieError::PublicSuffix
+            ))
+        ));
+    }
+
+    #[test]
+    fn structured_writes_report_errors_and_expiry() {
+        let jar = new_shared_cookie_jar(None).unwrap();
+        let url = "https://api.example.com/";
+        let mut cookie = CookieWrite {
+            name: "sid".into(),
+            value: "secret".into(),
+            path: Some("/".into()),
+            domain: Some("other.com".into()),
+            secure: true,
+            http_only: false,
+            host_only: false,
+            expires: None,
+            session: true,
+            same_site: Some("None".into()),
+        };
+        assert!(matches!(
+            upsert_structured_cookie(&jar, &cookie, url),
+            Err(CookieWriteError::Store(
+                cookie_store::CookieError::DomainMismatch
+            ))
+        ));
+        cookie.domain = Some("com".into());
+        assert!(matches!(
+            upsert_structured_cookie(&jar, &cookie, url),
+            Err(CookieWriteError::Store(
+                cookie_store::CookieError::PublicSuffix
+            ))
+        ));
+        cookie.domain = Some("example.com".into());
+        assert_eq!(
+            upsert_structured_cookie(&jar, &cookie, url).unwrap().action,
+            StoreAction::Inserted
+        );
+        cookie.value = "new".into();
+        assert_eq!(
+            upsert_structured_cookie(&jar, &cookie, url).unwrap().action,
+            StoreAction::UpdatedExisting
+        );
+        cookie.session = false;
+        cookie.expires = Some("Wed, 21 Oct 2015 07:28:00 GMT".into());
+        assert_eq!(
+            upsert_structured_cookie(&jar, &cookie, url).unwrap().action,
+            StoreAction::ExpiredExisting
+        );
+        assert!(cookie_records(&jar).is_empty());
+    }
 
     #[test]
     fn cookies_survive_json_round_trips_when_they_are_persistent() {
@@ -526,6 +692,7 @@ mod tests {
             "https://api.example.test/app/login",
         )
         .unwrap();
+        let secure = secure.record;
         assert!(secure.secure && secure.http_only && secure.host_only && secure.session);
         assert_eq!(secure.same_site.as_deref(), Some("Strict"));
         assert_eq!(secure.path, "/app");
@@ -547,6 +714,7 @@ mod tests {
             "https://api.example.test/",
         )
         .unwrap();
+        let persistent = persistent.record;
         assert!(persistent.secure && !persistent.host_only && !persistent.session);
         assert_eq!(persistent.domain, "example.test");
         assert_eq!(persistent.same_site.as_deref(), Some("Lax"));

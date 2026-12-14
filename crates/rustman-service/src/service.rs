@@ -712,7 +712,9 @@ impl Service {
         set_cookie: &str,
         request_url: &str,
     ) -> Result<CookieRecord, ServiceError> {
-        upsert_cookie(&self.inner.cookies, set_cookie, request_url).map_err(ServiceError::Invalid)
+        upsert_cookie(&self.inner.cookies, set_cookie, request_url)
+            .map(|outcome| outcome.record)
+            .map_err(|error| ServiceError::Invalid(error.to_string()))
     }
 
     pub fn upsert_structured_cookie(
@@ -721,7 +723,8 @@ impl Service {
         request_url: &str,
     ) -> Result<CookieRecord, ServiceError> {
         upsert_structured_cookie(&self.inner.cookies, cookie, request_url)
-            .map_err(ServiceError::Invalid)
+            .map(|outcome| outcome.record)
+            .map_err(|error| ServiceError::Invalid(error.to_string()))
     }
 
     pub fn delete_cookie(&self, domain: &str, path: &str, name: &str) -> bool {

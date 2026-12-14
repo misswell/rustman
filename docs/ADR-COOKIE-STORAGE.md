@@ -88,3 +88,11 @@ from an HTTP URL and a persistent cookie without an expiry. Unset and clear
 select identities through the native URL matcher, so an HTTP clear cannot
 remove an HTTPS-only Secure cookie, a subdomain URL cannot remove a host-only
 parent cookie, and path mismatches remain untouched.
+
+Cookie insertion never treats a rejected write as success. The native
+`CookieStore::insert` result is propagated as a typed error, and successful
+`Inserted`, `UpdatedExisting` and `ExpiredExisting` outcomes are checked
+against the store after the mutation. An expiry returns the removed Cookie's
+record. Rustman ships an offline Public Suffix List and configures the shared
+store with it, so an invalid Domain or a public suffix is rejected before a
+script reports a successful Cookie write.

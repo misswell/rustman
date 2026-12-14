@@ -6151,6 +6151,7 @@ dependencies = [
  "hyper-util",
  "log",
  "md-5",
+ "publicsuffix",
  "rcgen",
  "reqwest",
  "reqwest_cookie_store",
