@@ -383,6 +383,7 @@ impl Service {
                 &mut env,
                 &mut context,
                 None,
+                options.script_iteration,
                 &cancel,
             )
             .await;
@@ -677,6 +678,7 @@ impl Service {
                 request.environment,
                 request.context,
                 Some(&response),
+                request.options.script_iteration,
                 request.cancel,
             )
             .await;

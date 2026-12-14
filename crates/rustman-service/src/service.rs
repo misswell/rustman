@@ -191,6 +191,8 @@ pub struct SendRequestOptions {
     pub local_variables: rustman_core::variables::Variables,
     /// Per-iteration data, below local overrides and above the environment.
     pub iteration_variables: rustman_core::variables::Variables,
+    /// One-based iteration for a Runner send, or zero for a manual send.
+    pub script_iteration: u64,
     /// Nested requests launched by `pm.sendRequest` must never recursively
     /// execute the user scripts that launched them.
     pub skip_scripts: bool,
@@ -212,6 +214,7 @@ impl Default for SendRequestOptions {
             variable_overrides: Default::default(),
             local_variables: Default::default(),
             iteration_variables: Default::default(),
+            script_iteration: 0,
             skip_scripts: false,
         }
     }

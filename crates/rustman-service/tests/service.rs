@@ -1534,6 +1534,105 @@ async fn collection_runs_are_serial_and_report_their_status() {
 }
 
 #[tokio::test]
+async fn postman_info_uses_one_based_runner_iterations_and_zero_for_manual_sends() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Iterations", Origin::Mcp)
+        .await
+        .unwrap();
+    let environment = service
+        .create_environment("iterations", Default::default(), Origin::Mcp)
+        .await
+        .unwrap();
+    service
+        .activate_environment(Some(&environment.id), Origin::Mcp)
+        .await
+        .unwrap();
+    let (url, server) = serve_many(3, 200);
+    let mut draft = RequestDraft {
+        url: Some(url),
+        ..RequestDraft::default()
+    };
+    draft.method = Some(rustman_core::domain::request::HttpMethod::Get);
+    let mut request = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "test",
+                    "script": {"exec": [
+                        "pm.environment.set(`iteration-${pm.info.iteration}`, \"seen\");",
+                        "pm.test(\"iteration is visible\", function () {",
+                        "  pm.expect(pm.info.iteration).to.be.at.least(0);",
+                        "});"
+                    ]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+    service
+        .apply(
+            vec![Change::PutRequest(Box::new(request.clone()))],
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+
+    let run = service
+        .start_run(
+            "collection",
+            vec![request.id.clone()],
+            rustman_service::RunOptions {
+                iterations: 2,
+                ..rustman_service::RunOptions::default()
+            },
+        )
+        .unwrap();
+    let state = wait_run(&service, &run).await;
+    assert_eq!(state.status, "completed", "{state:?}");
+    assert_eq!(
+        state
+            .results
+            .iter()
+            .map(|result| result.iteration)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    let environment = service.get_environment(&environment.id).unwrap();
+    assert_eq!(
+        environment.variables.get("iteration-1").map(String::as_str),
+        Some("seen")
+    );
+    assert_eq!(
+        environment.variables.get("iteration-2").map(String::as_str),
+        Some("seen")
+    );
+
+    service
+        .send_request(
+            &request.id,
+            SendRequestOptions::recording(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    let environment = service.get_environment(&environment.id).unwrap();
+    assert_eq!(
+        environment.variables.get("iteration-0").map(String::as_str),
+        Some("seen")
+    );
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn run_rejects_request_limit_before_dispatch() {
     let service = Service::in_memory(settings()).unwrap();
     let collection = service

@@ -27,6 +27,7 @@ pub(crate) async fn run(
     environment: &mut Option<AppEnvironment>,
     context: &mut VariableContext<'_>,
     response: Option<&HttpResponse>,
+    iteration: u64,
     cancel: &CancellationToken,
 ) -> ScriptsOutcome {
     let Some(source) = postman_event_source(metadata, phase.event()) else {
@@ -54,7 +55,7 @@ pub(crate) async fn run(
         cookies: cookie_records.into_iter().map(to_cookie_view).collect(),
         info: ScriptInfo {
             event_name: phase.event().to_owned(),
-            iteration: 0,
+            iteration,
             request_name: request.name.clone(),
             request_id: request.id.to_string(),
         },
