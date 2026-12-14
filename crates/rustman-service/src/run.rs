@@ -405,6 +405,7 @@ impl Service {
         let mut saw_failure = false;
         let mut cancel_seen = false;
         let mut recorded = 0_usize;
+        let mut in_flight = HashMap::new();
         let mut first_launch = true;
         let mut next_launch_at = tokio::time::Instant::now();
         while next < total || !tasks.is_empty() {
@@ -419,10 +420,11 @@ impl Service {
                 let now = tokio::time::Instant::now();
                 if !first_launch && options.delay > Duration::ZERO && now < next_launch_at {
                     tokio::select! {
-                        joined = tasks.join_next(), if !tasks.is_empty() => {
+                        joined = tasks.join_next_with_id(), if !tasks.is_empty() => {
                             self.record_task_join(
                                 run_id,
                                 joined,
+                                &mut in_flight,
                                 &mut saw_failure,
                                 &mut recorded,
                             );
@@ -460,7 +462,8 @@ impl Service {
                     task_options.iteration_data[iteration % task_options.iteration_data.len()]
                         .clone()
                 };
-                tasks.spawn(async move {
+                let scheduled_id = id.clone();
+                let task_id = tasks.spawn(async move {
                     service
                         .run_one(
                             &id,
@@ -472,6 +475,7 @@ impl Service {
                         )
                         .await
                 });
+                in_flight.insert(task_id.id(), (scheduled_id, position));
                 first_launch = false;
                 next_launch_at = now + scheduled_delay;
                 continue;
@@ -488,10 +492,11 @@ impl Service {
                 continue;
             }
             tokio::select! {
-                joined = tasks.join_next() => {
+                joined = tasks.join_next_with_id() => {
                     self.record_task_join(
                         run_id,
                         joined,
+                        &mut in_flight,
                         &mut saw_failure,
                         &mut recorded,
                     );
@@ -528,7 +533,8 @@ impl Service {
     fn record_task_join(
         &self,
         run_id: &str,
-        joined: Option<Result<RunResult, tokio::task::JoinError>>,
+        joined: Option<Result<(tokio::task::Id, RunResult), tokio::task::JoinError>>,
+        in_flight: &mut HashMap<tokio::task::Id, (String, RunPosition)>,
         saw_failure: &mut bool,
         recorded: &mut usize,
     ) {
@@ -536,10 +542,20 @@ impl Service {
             return;
         };
         let result = match joined {
-            Ok(result) => result,
+            Ok((task_id, result)) => {
+                in_flight.remove(&task_id);
+                result
+            }
             Err(error) => {
+                let task_id = error.id();
+                let request = in_flight.remove(&task_id);
                 log::warn!("a run task ended abruptly: {error}");
-                return;
+                match request {
+                    Some((request_id, position)) => {
+                        self.failed_task_result(&request_id, position, &error)
+                    }
+                    None => return,
+                }
             }
         };
         if !result.passed() {
@@ -547,6 +563,36 @@ impl Service {
         }
         self.record_run_result(run_id, result);
         *recorded += 1;
+    }
+
+    fn failed_task_result(
+        &self,
+        request_id: &str,
+        position: RunPosition,
+        error: &tokio::task::JoinError,
+    ) -> RunResult {
+        let name = self
+            .get_request(request_id)
+            .map_or_else(|_| request_id.to_owned(), |request| request.name);
+        RunResult {
+            sequence: position.sequence,
+            iteration: position.iteration + 1,
+            request_id: request_id.to_owned(),
+            name,
+            method: "?".to_owned(),
+            url: String::new(),
+            status: None,
+            body_size: 0,
+            duration_ms: 0,
+            tests_passed: 0,
+            tests_failed: 0,
+            tests: Vec::new(),
+            script_error: None,
+            error: Some(format!("run task failed: {error}")),
+            variable_issues: Vec::new(),
+            logs: Vec::new(),
+            history_id: None,
+        }
     }
 
     fn record_run_result(&self, run_id: &str, result: RunResult) {
@@ -668,5 +714,74 @@ impl Service {
                 history_id: None,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ServiceSettings;
+
+    async fn panicking_task() -> RunResult {
+        panic!("intentional run task panic")
+    }
+
+    #[tokio::test]
+    async fn join_errors_are_recorded_as_failed_requests() {
+        let service = Service::in_memory(ServiceSettings::default()).unwrap();
+        let run_id = "run-join-error";
+        let position = RunPosition {
+            sequence: 7,
+            iteration: 1,
+        };
+        service
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                run_id.to_owned(),
+                RunState {
+                    id: run_id.to_owned(),
+                    kind: "collection".to_owned(),
+                    status: "running".to_owned(),
+                    paused: false,
+                    started_at_ms: now_ms(),
+                    finished_at_ms: None,
+                    total: 1,
+                    completed: 0,
+                    concurrency: 1,
+                    results: Vec::new(),
+                },
+            );
+
+        let mut tasks = JoinSet::new();
+        let task = tasks.spawn(panicking_task());
+        let mut in_flight =
+            HashMap::from([(task.id(), ("request-from-join-error".to_owned(), position))]);
+        let joined = tasks.join_next_with_id().await;
+        let mut saw_failure = false;
+        let mut recorded = 0;
+        service.record_task_join(
+            run_id,
+            joined,
+            &mut in_flight,
+            &mut saw_failure,
+            &mut recorded,
+        );
+        assert!(saw_failure);
+        assert_eq!(recorded, 1);
+        let state = service.run_state(run_id).unwrap();
+        assert_eq!(state.completed, 1);
+        assert_eq!(state.results[0].sequence, 7);
+        assert_eq!(state.results[0].request_id, "request-from-join-error");
+        assert!(
+            state.results[0]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("run task failed"))
+        );
+        service.finish_run(run_id, "failed");
+        assert_eq!(service.run_state(run_id).unwrap().status, "failed");
     }
 }
