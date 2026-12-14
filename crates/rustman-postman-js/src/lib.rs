@@ -514,7 +514,8 @@ function __scope(name, setKey, unsetKey) {{
     }},
     unset(key) {{ delete local[key]; __rustmanState[unsetKey].push(String(key)); }},
     has(key) {{ return Object.prototype.hasOwnProperty.call(local, key); }},
-    toObject() {{ return Object.assign({{}}, local); }}
+    toObject() {{ return Object.assign({{}}, local); }},
+    snapshot() {{ return local; }}
   }};
 }}
 const __environment = __scope("environment", "environment_set", "environment_unset");
@@ -680,10 +681,8 @@ const __cookieJar = {{
   }}
 }};
 const __allVariables = function() {{
-  return Object.assign({{}}, __input.scopes.globals, __input.scopes.collection,
-    __input.scopes.environment, __iteration, __input.scopes.variables,
-    __rustmanState.globals_set, __rustmanState.collection_set, __rustmanState.environment_set,
-    __rustmanState.variables_set);
+  return Object.assign({{}}, __globals.snapshot(), __collection.snapshot(),
+    __environment.snapshot(), __iteration, __locals.snapshot());
 }};
 function __pushLog(level, values) {{
   const total = __rustmanState.logs.length;
@@ -1139,6 +1138,49 @@ pm.test("token exists", function () {
         assert_eq!(output.variables_set["local"], "collection-value");
         assert!(output.tests.iter().all(|test| test.passed));
         assert_eq!(output.logs[0].message, "hello 200");
+    }
+
+    #[tokio::test]
+    async fn unset_scopes_do_not_resurrect_initial_values() {
+        let mut input = input();
+        input
+            .scopes
+            .globals
+            .insert("global".into(), "global-value".into());
+        input
+            .scopes
+            .variables
+            .insert("local".into(), "local-value".into());
+        let output = execute(
+            input,
+            r#"
+pm.environment.unset("token");
+pm.collectionVariables.unset("collection");
+pm.globals.unset("global");
+pm.variables.unset("local");
+pm.test("unset values stay removed", function () {
+  pm.expect(pm.variables.has("token")).to.be.false;
+  pm.expect(pm.variables.has("collection")).to.be.false;
+  pm.expect(pm.variables.has("global")).to.be.false;
+  pm.expect(pm.variables.has("local")).to.be.false;
+  const all = pm.variables.toObject();
+  pm.expect(all).to.not.have.property("token");
+  pm.expect(all).to.not.have.property("collection");
+  pm.expect(all).to.not.have.property("global");
+  pm.expect(all).to.not.have.property("local");
+});
+"#
+            .into(),
+            CancellationToken::new(),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert!(output.tests[0].passed, "{output:#?}");
+        assert_eq!(output.environment_unset, ["token"]);
+        assert_eq!(output.collection_unset, ["collection"]);
+        assert_eq!(output.globals_unset, ["global"]);
+        assert_eq!(output.variables_unset, ["local"]);
     }
 
     #[tokio::test]
