@@ -1739,6 +1739,69 @@ async fn load_tests_need_full_access_and_confirmation() {
     assert_eq!(unconfirmed.code(), "confirmation_required");
 }
 
+#[tokio::test]
+async fn mcp_runs_follow_nested_collection_tree_order() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Order", Origin::Mcp)
+        .await
+        .unwrap();
+    let group = service
+        .create_group(&collection.id, None, "Parent", Origin::Mcp)
+        .await
+        .unwrap();
+    let child = service
+        .create_group(&collection.id, Some(&group.id), "Child", Origin::Mcp)
+        .await
+        .unwrap();
+    let draft = RequestDraft {
+        url: Some("http://127.0.0.1:9/".into()),
+        ..Default::default()
+    };
+    let nested = service
+        .create_request(&collection.id, Some(&child.id), &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let root = service
+        .create_request(&collection.id, None, &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    let parent = service
+        .create_request(&collection.id, Some(&group.id), &draft, Origin::Mcp)
+        .await
+        .unwrap();
+    for (method, params, expected) in [
+        (
+            "runs.collection",
+            serde_json::json!({"collection_id": collection.id}),
+            vec![root.id.clone(), parent.id.clone(), nested.id.clone()],
+        ),
+        (
+            "runs.collection",
+            serde_json::json!({"collection_id": collection.id, "group_id": group.id}),
+            vec![parent.id.clone(), nested.id.clone()],
+        ),
+        (
+            "runs.group",
+            serde_json::json!({"group_id": group.id}),
+            vec![parent.id.clone(), nested.id.clone()],
+        ),
+    ] {
+        let response = rustman_service::rpc::dispatch(&service, method, params)
+            .await
+            .unwrap();
+        let state = wait_run(&service, response["id"].as_str().unwrap()).await;
+        assert_eq!(
+            state
+                .results
+                .iter()
+                .map(|result| result.request_id.clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
 async fn wait_run(service: &Service, run_id: &str) -> rustman_service::RunState {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {

@@ -1279,26 +1279,18 @@ fn run_options(
 
 async fn run_collection(service: &Service, params: Value) -> Result<Value, ServiceError> {
     let params: RunCollectionParams = from_params(params)?;
-    let workspace = service.snapshot().workspace;
-    service.get_collection(&params.collection_id)?;
-    let subtree = params
-        .group_id
-        .as_deref()
-        .map(|group| crate::workspace::group_subtree(&workspace, group));
-    if let Some(group) = &params.group_id {
-        service.get_group(group)?;
-    }
-    let ids: Vec<String> = workspace
-        .requests
-        .iter()
-        .filter(|request| request.collection_id == params.collection_id)
-        .filter(|request| match &subtree {
-            Some(ids) => request
-                .group_id
-                .as_ref()
-                .is_some_and(|group| ids.contains(group)),
-            None => true,
-        })
+    let tree = service.collection_tree(&params.collection_id)?;
+    let requests = match &params.group_id {
+        Some(group) => {
+            service.get_group(group)?;
+            tree.requests_for_group(group).ok_or_else(|| {
+                ServiceError::Invalid("the group does not belong to the collection".to_owned())
+            })?
+        }
+        None => tree.all_requests(),
+    };
+    let ids: Vec<String> = requests
+        .into_iter()
         .map(|request| request.id.clone())
         .collect();
     let id = service.start_run(
@@ -1343,16 +1335,13 @@ async fn run_group(service: &Service, params: Value) -> Result<Value, ServiceErr
     let params: RunGroupParams = from_params(params)?;
     let workspace = service.snapshot().workspace;
     service.get_group(&params.group_id)?;
-    let subtree = crate::workspace::group_subtree(&workspace, &params.group_id);
-    let ids: Vec<String> = workspace
-        .requests
-        .iter()
-        .filter(|request| {
-            request
-                .group_id
-                .as_ref()
-                .is_some_and(|group| subtree.contains(group))
-        })
+    let collection_id = crate::workspace::root_collection(&workspace, &params.group_id)
+        .ok_or_else(|| ServiceError::Invalid("the group has no collection".to_owned()))?;
+    let tree = service.collection_tree(&collection_id)?;
+    let ids: Vec<String> = tree
+        .requests_for_group(&params.group_id)
+        .ok_or_else(|| ServiceError::Invalid("the group has no collection".to_owned()))?
+        .into_iter()
         .map(|request| request.id.clone())
         .collect();
     let id = service.start_run(
