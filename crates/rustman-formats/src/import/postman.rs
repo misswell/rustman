@@ -10,7 +10,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use rustman_core::domain::{
-    collection::{Collection, PostmanCollectionMetadata, PostmanRequestMetadata, SavedRequest},
+    collection::{
+        Collection, PostmanCollectionMetadata, PostmanRequestMetadata, PostmanRowMetadata,
+        SavedRequest,
+    },
     group::{ImportedCollection, ImportedGroup},
     request::{
         ApiKeyLocation, AuthType, AwsSigV4, BodyType, FormField, FormFieldType, HttpMethod,
@@ -820,9 +823,11 @@ impl Importer {
             &["method", "url", "header", "body", "auth", "description"],
             "A request",
         );
+        let rows = collect_row_metadata(&req, &original);
         req.postman = Some(Box::new(PostmanRequestMetadata {
             item: item.extra,
             request: original,
+            rows: Some(rows),
         }));
         req
     }
@@ -1444,6 +1449,14 @@ fn export_request(req: &SavedRequest, inherited: &Auth) -> Value {
                 merge_editable_field(key, value, current);
             }
         }
+        let fallback;
+        let rows = if let Some(rows) = &metadata.rows {
+            rows
+        } else {
+            fallback = collect_row_metadata(req, &metadata.request);
+            &fallback
+        };
+        apply_row_metadata(&mut request, req, rows, &metadata.request);
         normalize_auth(&mut request);
     }
     item.insert("name".to_owned(), json!(req.name));
@@ -1463,14 +1476,6 @@ fn merge_editable_field(key: &str, original: &Value, current: &mut Value) {
                 original,
                 &["raw", "query", "host", "port", "path", "protocol", "hash"],
             );
-            merge_row_extensions(
-                current.get_mut("query"),
-                original.get("query"),
-                &["key", "value", "disabled"],
-            );
-        }
-        "header" => {
-            merge_row_extensions(Some(current), Some(original), &["key", "value", "disabled"]);
         }
         "body" => {
             let (Some(original), Some(current)) = (original.as_object(), current.as_object_mut())
@@ -1490,24 +1495,11 @@ fn merge_editable_field(key: &str, original: &Value, current: &mut Value) {
                     "disabled",
                 ],
             );
-            if current.get("mode") == original.get("mode") {
-                if let (
-                    Some(Value::Object(current_options)),
-                    Some(Value::Object(original_options)),
-                ) = (current.get_mut("options"), original.get("options"))
-                {
-                    merge_unknown_fields(current_options, original_options, &[]);
-                }
-                for (field, mutable) in [
-                    (
-                        "formdata",
-                        &["key", "value", "type", "disabled", "src", "contentType"][..],
-                    ),
-                    ("urlencoded", &["key", "value", "disabled"][..]),
-                ] {
-                    merge_row_extensions(current.get_mut(field), original.get(field), mutable);
-                }
-                merge_form_file_sources(current.get_mut("formdata"), original.get("formdata"));
+            if current.get("mode") == original.get("mode")
+                && let (Some(Value::Object(current_options)), Some(Value::Object(original_options))) =
+                    (current.get_mut("options"), original.get("options"))
+            {
+                merge_unknown_fields(current_options, original_options, &[]);
             }
         }
         _ => {}
@@ -1535,38 +1527,242 @@ fn merge_unknown_fields(
     }
 }
 
-fn merge_row_extensions(current: Option<&mut Value>, original: Option<&Value>, known: &[&str]) {
-    let (Some(Value::Array(current)), Some(Value::Array(original))) = (current, original) else {
-        return;
+// Match identical editable rows first. For indistinguishable duplicates, consume
+// original occurrences in their original order; no row is matched twice.
+// This is also the conservative fallback for saves made before row IDs were kept.
+fn collect_row_metadata(
+    req: &SavedRequest,
+    original: &Map<String, Value>,
+) -> std::collections::BTreeMap<String, PostmanRowMetadata> {
+    let mut result = std::collections::BTreeMap::new();
+    let canonical = request_fields(req);
+    let (_, params) = reconcile_url_params(&req.url, &req.params);
+    let headers: Vec<&str> = req.headers.iter().map(|r| r.id.as_str()).collect();
+    let query: Vec<&str> = params.iter().map(|r| r.id.as_str()).collect();
+    let form: Vec<&str> = req
+        .form_data_fields
+        .iter()
+        .filter(|r| req.body_type != BodyType::UrlEncoded || r.field_type == FormFieldType::Text)
+        .map(|r| r.id.as_str())
+        .collect();
+    for (current, source, ids, formdata) in [
+        (
+            canonical.get("header"),
+            original.get("header"),
+            &headers,
+            false,
+        ),
+        (
+            canonical.get("url").and_then(|v| v.get("query")),
+            original.get("url").and_then(|v| v.get("query")),
+            &query,
+            false,
+        ),
+        (
+            canonical.get("body").and_then(|v| v.get("formdata")),
+            original.get("body").and_then(|v| v.get("formdata")),
+            &form,
+            true,
+        ),
+        (
+            canonical.get("body").and_then(|v| v.get("urlencoded")),
+            original.get("body").and_then(|v| v.get("urlencoded")),
+            &form,
+            false,
+        ),
+    ] {
+        let (Some(current), Some(source)) = (
+            current.and_then(Value::as_array),
+            source.and_then(Value::as_array),
+        ) else {
+            continue;
+        };
+        let mut used = vec![false; source.len()];
+        for (row, id) in current.iter().zip(ids.iter()) {
+            let Some((index, original)) = source
+                .iter()
+                .enumerate()
+                .find(|(i, original)| !used[*i] && same_postman_row(row, original, formdata))
+            else {
+                continue;
+            };
+            used[index] = true;
+            let Some(object) = original.as_object() else {
+                continue;
+            };
+            let known: &[&str] = if formdata {
+                &["key", "value", "disabled", "type", "src", "contentType"]
+            } else {
+                &["key", "value", "disabled"]
+            };
+            let extensions = object
+                .iter()
+                .filter(|(k, _)| !known.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            let file_sources = if formdata {
+                object.get("src").and_then(Value::as_array).cloned()
+            } else {
+                None
+            };
+            result.insert(
+                (*id).to_owned(),
+                PostmanRowMetadata {
+                    extensions,
+                    file_sources,
+                },
+            );
+        }
+    }
+    result
+}
+
+fn same_postman_row(current: &Value, original: &Value, formdata: bool) -> bool {
+    let string = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
     };
-    for (current, original) in current.iter_mut().zip(original) {
-        if let (Some(current), Some(original)) = (current.as_object_mut(), original.as_object()) {
-            merge_unknown_fields(current, original, known);
+    let disabled = |v: &Value| v.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+    if string(current, "key") != string(original, "key")
+        || string(current, "value") != string(original, "value")
+        || disabled(current) != disabled(original)
+    {
+        return false;
+    }
+    if !formdata {
+        return true;
+    }
+    let kind = |v: &Value| {
+        if v.get("type").and_then(Value::as_str) == Some("file") {
+            "file"
+        } else {
+            "text"
+        }
+    };
+    let original_src = original
+        .get("src")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.as_array().and_then(|a| a.iter().find_map(Value::as_str)))
+        })
+        .unwrap_or_default();
+    kind(current) == kind(original)
+        && string(current, "src") == original_src
+        && string(current, "contentType") == string(original, "contentType")
+}
+
+fn apply_row_metadata(
+    request: &mut Map<String, Value>,
+    req: &SavedRequest,
+    rows: &std::collections::BTreeMap<String, PostmanRowMetadata>,
+    original_request: &Map<String, Value>,
+) {
+    let mut canonical = request_fields(req);
+    let (_, params) = reconcile_url_params(&req.url, &req.params);
+    let headers: Vec<&str> = req.headers.iter().map(|r| r.id.as_str()).collect();
+    let query: Vec<&str> = params.iter().map(|r| r.id.as_str()).collect();
+    let form: Vec<&str> = req
+        .form_data_fields
+        .iter()
+        .filter(|r| req.body_type != BodyType::UrlEncoded || r.field_type == FormFieldType::Text)
+        .map(|r| r.id.as_str())
+        .collect();
+    attach_rows(canonical.get_mut("header"), &headers, rows);
+    attach_rows(
+        canonical.get_mut("url").and_then(|v| v.get_mut("query")),
+        &query,
+        rows,
+    );
+    for field in ["formdata", "urlencoded"] {
+        attach_rows(
+            canonical.get_mut("body").and_then(|v| v.get_mut(field)),
+            &form,
+            rows,
+        );
+    }
+    // Preserve raw Postman spelling while editable values and order still
+    // match. A changed row sequence is rebuilt from local row identities.
+    let preserve_header = original_request.get("header").is_some_and(|original| {
+        original_matches("header", original, req) && !has_indistinguishable_rows(original, false)
+    });
+    if request.get("header").is_some_and(Value::is_array) && !preserve_header {
+        request.insert(
+            "header".into(),
+            canonical.remove("header").unwrap_or_default(),
+        );
+    }
+    let preserve_url = original_request.get("url").is_some_and(|original| {
+        original_matches("url", original, req)
+            && !original
+                .get("query")
+                .is_some_and(|query| has_indistinguishable_rows(query, false))
+    });
+    let preserve_body = original_request.get("body").is_some_and(|original| {
+        original_matches("body", original, req)
+            && ["formdata", "urlencoded"].iter().all(|field| {
+                !original
+                    .get(*field)
+                    .is_some_and(|rows| has_indistinguishable_rows(rows, *field == "formdata"))
+            })
+    });
+    for (outer, fields) in [
+        ("url", &["query"][..]),
+        ("body", &["formdata", "urlencoded"][..]),
+    ] {
+        let Some(target) = request.get_mut(outer).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let Some(source) = canonical.get_mut(outer).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for field in fields {
+            if let Some(value) = source.remove(*field) {
+                let preserve = if outer == "url" {
+                    preserve_url
+                } else {
+                    preserve_body
+                };
+                if !preserve {
+                    target.insert((*field).to_owned(), value);
+                }
+            } else {
+                target.remove(*field);
+            }
         }
     }
 }
 
-fn merge_form_file_sources(current: Option<&mut Value>, original: Option<&Value>) {
-    let (Some(Value::Array(current)), Some(Value::Array(original))) = (current, original) else {
+fn has_indistinguishable_rows(rows: &Value, formdata: bool) -> bool {
+    let Some(rows) = rows.as_array() else {
+        return false;
+    };
+    rows.iter().enumerate().any(|(index, left)| {
+        rows.iter()
+            .skip(index + 1)
+            .any(|right| same_postman_row(left, right, formdata))
+    })
+}
+
+fn attach_rows(
+    value: Option<&mut Value>,
+    ids: &[&str],
+    rows: &std::collections::BTreeMap<String, PostmanRowMetadata>,
+) {
+    let Some(value) = value.and_then(Value::as_array_mut) else {
         return;
     };
-    for (current, original) in current.iter_mut().zip(original) {
-        let (Some(current), Some(original)) = (current.as_object_mut(), original.as_object())
-        else {
+    for (value, id) in value.iter_mut().zip(ids) {
+        let (Some(row), Some(metadata)) = (value.as_object_mut(), rows.get(*id)) else {
             continue;
         };
-        let original_source = original.get("src");
-        let current_source = current.get("src").and_then(Value::as_str);
-        if original_source.is_some_and(Value::is_array)
-            && current_source
-                == original_source
-                    .and_then(Value::as_array)
-                    .and_then(|sources| sources.iter().find_map(Value::as_str))
+        merge_unknown_fields(row, &metadata.extensions, &[]);
+        if let Some(sources) = &metadata.file_sources
+            && row.get("src").and_then(Value::as_str) == sources.iter().find_map(Value::as_str)
+            && row.get("type").and_then(Value::as_str) == Some("file")
         {
-            current.insert(
-                "src".to_owned(),
-                original_source.cloned().unwrap_or_default(),
-            );
+            row.insert("src".to_owned(), Value::Array(sources.clone()));
         }
     }
 }
@@ -1807,6 +2003,92 @@ mod import_export_tests {
     const WITH_SECRETS: ExportOptions = ExportOptions {
         include_secrets: true,
     };
+
+    #[test]
+    fn row_metadata_follows_ids_after_edits() {
+        let input = json!({"info":{"name":"Rows","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[{"name":"r","request":{
+            "method":"POST", "header":[
+                {"key":"dup","value":"same","x-id":"first"},
+                {"key":"gone","value":"x","x-id":"deleted"},
+                {"key":"dup","value":"same","x-id":"second"}],
+            "url":{"raw":"https://example.test", "query":[{"key":"a","value":"1","x-id":"qa"},{"key":"b","value":"2","x-id":"qb"}]},
+            "body":{"mode":"formdata","formdata":[
+                {"key":"one","value":"1","x-id":"one"},
+                {"key":"gone","value":"x","x-id":"deleted"},
+                {"key":"files","type":"file","src":["first.txt","second.txt"],"x-id":"files"}]}
+        }}]});
+        let mut collection = import_one(&input.to_string());
+        let req = &mut collection.requests[0];
+        req.headers.remove(1);
+        req.headers.reverse();
+        req.headers.insert(1, key_value("new", "v", false));
+        req.params.reverse();
+        req.params[0].value = "edited".into();
+        req.form_data_fields.remove(1);
+        req.form_data_fields.reverse();
+        req.form_data_fields[1].value = "edited".into();
+        // A save/load must keep the sidecar as well as the row IDs.
+        collection = serde_json::from_str(&serde_json::to_string(&collection).unwrap()).unwrap();
+        collection.requests[0].headers[0].value = "edited".into();
+        let output: Value = serde_json::from_str(&export(&collection, WITH_SECRETS)).unwrap();
+        let request = &output["item"][0]["request"];
+        assert_eq!(request["header"][0]["x-id"], "second");
+        assert!(request["header"][1].get("x-id").is_none());
+        assert_eq!(request["header"][2]["x-id"], "first");
+        assert_eq!(request["url"]["query"][0]["x-id"], "qb");
+        assert_eq!(request["url"]["query"][1]["x-id"], "qa");
+        assert_eq!(request["body"]["formdata"][0]["x-id"], "files");
+        assert_eq!(
+            request["body"]["formdata"][0]["src"],
+            json!(["first.txt", "second.txt"])
+        );
+        assert_eq!(request["body"]["formdata"][1]["x-id"], "one");
+        let reimported = import_one(&output.to_string());
+        let again: Value = serde_json::from_str(&export(&reimported, WITH_SECRETS)).unwrap();
+        assert_eq!(
+            again["item"][0]["request"]["body"]["formdata"][0]["src"],
+            json!(["first.txt", "second.txt"])
+        );
+        collection.requests[0].form_data_fields[0].file_name = Some("replacement.txt".into());
+        let changed: Value = serde_json::from_str(&export(&collection, WITH_SECRETS)).unwrap();
+        assert_eq!(
+            changed["item"][0]["request"]["body"]["formdata"][0]["src"],
+            "replacement.txt"
+        );
+        let stripped: Value =
+            serde_json::from_str(&export(&collection, ExportOptions::default())).unwrap();
+        assert!(
+            stripped["item"][0]["request"]["header"][0]
+                .get("x-id")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn old_metadata_fallback_matches_content_not_position() {
+        let input = json!({"info":{"name":"Old","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[{"name":"r","request":{"method":"GET","url":"https://example.test","header":[{"key":"a","value":"1","x-id":"a"},{"key":"b","value":"2","x-id":"b"}]}}]});
+        let mut collection = import_one(&input.to_string());
+        let req = &mut collection.requests[0];
+        req.postman.as_mut().unwrap().rows = None;
+        req.headers.reverse();
+        req.headers.insert(0, key_value("new", "3", false));
+        let output: Value = serde_json::from_str(&export(&collection, WITH_SECRETS)).unwrap();
+        let rows = &output["item"][0]["request"]["header"];
+        assert!(rows[0].get("x-id").is_none());
+        assert_eq!(rows[1]["x-id"], "b");
+        assert_eq!(rows[2]["x-id"], "a");
+    }
+
+    #[test]
+    fn identical_duplicate_rows_follow_ids_when_reordered() {
+        let input = json!({"info":{"name":"Duplicates","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[{"name":"r","request":{"method":"GET","url":"https://example.test","header":[{"key":"same","value":"v","x-id":"first"},{"key":"same","value":"v","x-id":"second"}]}}]});
+        let mut collection = import_one(&input.to_string());
+        collection.requests[0].headers.reverse();
+        let output: Value = serde_json::from_str(&export(&collection, WITH_SECRETS)).unwrap();
+        let rows = &output["item"][0]["request"]["header"];
+        assert_eq!(rows[0]["x-id"], "second");
+        assert_eq!(rows[1]["x-id"], "first");
+    }
 
     fn fixture(name: &str) -> String {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

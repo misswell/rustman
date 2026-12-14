@@ -233,6 +233,7 @@ async fn disabled_postman_events_are_preserved_but_never_run() {
     request.url = url;
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [
                     {
@@ -295,6 +296,7 @@ async fn imported_postman_scripts_run_pre_request_and_tests() {
     request.body_type = rustman_core::domain::request::BodyType::Text;
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [
                     {
@@ -411,6 +413,7 @@ pm.environment.set("anonymous-status", anonymous.code);"#
     );
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -526,6 +529,7 @@ async fn postman_subrequests_do_not_inherit_parent_basic_authentication() {
     request.basic_pass = "secret".into();
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -599,6 +603,7 @@ async fn postman_subrequests_do_not_inherit_collection_authentication() {
     request.url = outer_url;
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -658,6 +663,7 @@ async fn postman_subrequests_do_not_inherit_bearer_within_the_same_origin() {
     request.bearer_token = "same-origin-private-token".into();
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -724,6 +730,7 @@ try {{
     );
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -799,6 +806,7 @@ pm.environment.set("continued-after-timeout", "yes");"#
     );
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -910,6 +918,7 @@ pm.environment.set("unrelated-status", unrelated.code);"#
 });"#;
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [
                     {
@@ -995,6 +1004,7 @@ async fn postman_cookies_use_the_variable_resolved_request_url() {
     request.url = "{{baseUrl}}/api/user".into();
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "test",
@@ -1068,6 +1078,7 @@ pm.test("Cookie Jar values", function () {
 "#;
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -1127,6 +1138,7 @@ async fn postman_cookie_attributes_clear_scope_and_lifetime_use_the_native_jar()
     request.url = url;
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "prerequest",
@@ -2155,6 +2167,7 @@ async fn postman_info_uses_one_based_runner_iterations_and_zero_for_manual_sends
         .unwrap();
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
+            rows: None,
             item: serde_json::json!({
                 "event": [{
                     "listen": "test",
@@ -2257,6 +2270,7 @@ async fn concurrent_runs_isolate_environment_collection_and_global_writes() {
             .unwrap();
         request.postman = Some(Box::new(
             rustman_core::domain::collection::PostmanRequestMetadata {
+                rows: None,
                 item: serde_json::json!({
                     "event": [{
                         "listen": "test",

@@ -4,7 +4,7 @@
 
 | 优先级 | 差距 | 后续工作 |
 | --- | --- | --- |
-| P0 | Postman 往返已保留脚本、示例、描述、认证继承、Collection 变量、路径变量、禁用行、未知扩展和标准 binary 文件路径。禁用事件现在只保留不执行，导入报告区分启用/禁用脚本并统计原始变量行。尚未覆盖所有 Postman body 子模式及编辑后的全部结构语义。 | 继续扩充真实历史文件矩阵，验证 GUI 编辑、Private Export 与跨版本重导入。 |
+| P0 | Postman 往返已保留脚本、示例、描述、认证继承、Collection 变量、路径变量、禁用行、未知扩展和标准 binary 文件路径。Header、Query、Form-data 与 URL-encoded 的行扩展现在绑定本地 UUID，可跟随编辑、排序、插入、删除和重复 Key；未编辑字段继续复用原始 Postman 拼写。尚未覆盖所有 Postman body 子模式。 | 继续扩充真实历史文件矩阵，验证 GUI 编辑、Private Export 与跨版本重导入。 |
 | P0 | 单一 `VariableContext` 已统一请求字段、原生/Postman 脚本、CLI、MCP 与发送阻断，并支持动态变量、冲突、递归、循环和未定义诊断。 | 保持各入口变量预算测试，新增依赖前后的性能对比。 |
 | P0 | Auth 基础覆盖已补齐 Bearer、Basic、Digest、NTLM、OAuth 1.0、OAuth 2.0、AWS SigV4、Cookie、JWT、API Key 与 mTLS。剩余限制集中在 NTLM 与代理、不安全证书、匹配 mTLS 和自动重定向的明确互斥。 | 保持共享发送管线和本地协议测试；后续扩展代理认证时需要重新设计 NTLM 的直接连接路径。 |
 | P0 | HTTP 可分块读取并限制解压后大小。超限剩余数据会丢弃。HTTP/2、SSE 交互和实时事件处理缺少完整链路。 | 在现有 transport 引入有界进度与流式结果，给 GUI、CLI、MCP 复用。 |

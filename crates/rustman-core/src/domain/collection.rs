@@ -102,6 +102,18 @@ pub struct PostmanRequestMetadata {
     pub item: serde_json::Map<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub request: serde_json::Map<String, serde_json::Value>,
+    /// Local row IDs to opaque Postman row data. None denotes an older save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<BTreeMap<String, PostmanRowMetadata>>,
+}
+
+/// Postman data that has no editable equivalent in a request row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostmanRowMetadata {
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub extensions: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_sources: Option<Vec<Value>>,
 }
 
 impl PostmanRequestMetadata {
