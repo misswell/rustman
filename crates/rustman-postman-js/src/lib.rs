@@ -173,8 +173,10 @@ pub struct CookieView {
     pub value: String,
     pub secure: bool,
     pub http_only: bool,
+    pub host_only: bool,
     pub expires: Option<String>,
     pub session: bool,
+    pub same_site: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +193,22 @@ pub struct CookieJarMutation {
     pub url: String,
     pub name: Option<String>,
     pub value: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub secure: Option<bool>,
+    #[serde(default)]
+    pub http_only: Option<bool>,
+    #[serde(default)]
+    pub host_only: Option<bool>,
+    #[serde(default)]
+    pub expires: Option<String>,
+    #[serde(default)]
+    pub session: Option<bool>,
+    #[serde(default)]
+    pub same_site: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -674,7 +692,9 @@ function __parseCookieUrl(url) {{
 }}
 function __cookieDomainMatches(cookie, parsed) {{
   const domain = String(cookie.domain || "").replace(/^\./, "").toLowerCase();
-  return !!parsed && !!domain && (parsed.host === domain || parsed.host.endsWith("." + domain));
+  if (!parsed || !domain) return false;
+  if (cookie.host_only) return parsed.host === domain;
+  return parsed.host === domain || parsed.host.endsWith("." + domain);
 }}
 function __cookiePathMatches(cookiePath, requestPath) {{
   const path = String(cookiePath || "/");
@@ -688,6 +708,11 @@ function __cookieMatchesUrl(cookie, parsed) {{
     && __cookiePathMatches(cookie.path, parsed.path)
     && (!cookie.secure || parsed.secure);
 }}
+function __cookieDefaultPath(requestPath) {{
+  if (!String(requestPath).startsWith("/")) return "/";
+  const lastSlash = String(requestPath).lastIndexOf("/");
+  return lastSlash <= 0 ? "/" : String(requestPath).slice(0, lastSlash);
+}}
 function __cookiePublic(cookie) {{
   return {{
     name: cookie.name,
@@ -696,9 +721,10 @@ function __cookiePublic(cookie) {{
     path: cookie.path,
     secure: !!cookie.secure,
     httpOnly: !!cookie.http_only,
-    hostOnly: !String(cookie.domain || "").startsWith("."),
+    hostOnly: !!cookie.host_only,
     expires: cookie.expires || null,
     session: !!cookie.session,
+    sameSite: cookie.same_site || null,
     expirationDate: cookie.expires && Number.isFinite(Date.parse(cookie.expires))
       ? Date.parse(cookie.expires) / 1000
       : null,
@@ -739,24 +765,48 @@ const __cookieJar = {{
     if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
     return __jarSettle(callback, null, __jarCookies(url).map(__cookiePublic));
   }},
-  set(url, name, value, callback) {{
+  set(url, name, value, callback, options) {{
+    let cookieOptions = {{}};
+    let done = callback;
+    if (callback && typeof callback === "object") {{
+      cookieOptions = callback;
+      done = options;
+    }} else if (callback !== undefined && typeof callback !== "function") {{
+      return __jarSettle(undefined, __jarError("Cookie Jar options must be an object"), undefined);
+    }}
+    if (done !== undefined && typeof done !== "function") {{
+      return __jarSettle(undefined, __jarError("Cookie Jar callback must be a function"), undefined);
+    }}
     const parsed = __parseCookieUrl(url);
-    if (!parsed) return __jarSettle(callback, __jarError("invalid Cookie Jar URL"), undefined);
+    if (!parsed) return __jarSettle(done, __jarError("invalid Cookie Jar URL"), undefined);
     const cookieName = String(name);
     const cookieValue = String(value);
-    if (!cookieName) return __jarSettle(callback, __jarError("Cookie name is empty"), undefined);
+    if (!cookieName) return __jarSettle(done, __jarError("Cookie name is empty"), undefined);
     if (/[;=\x00-\x1f\x7f]/.test(cookieName + cookieValue)) {{
-      return __jarSettle(callback, __jarError("Cookie name or value contains an invalid character"), undefined);
+      return __jarSettle(done, __jarError("Cookie name or value contains an invalid character"), undefined);
     }}
+    const explicitDomain = cookieOptions.domain ? String(cookieOptions.domain) : null;
+    const hostOnly = explicitDomain ? false : cookieOptions.hostOnly !== false;
+    let expires = null;
+    if (cookieOptions.expires instanceof Date) {{
+      expires = cookieOptions.expires.toUTCString();
+    }} else if (cookieOptions.expires !== undefined && cookieOptions.expires !== null) {{
+      expires = String(cookieOptions.expires);
+    }} else if (Number.isFinite(Number(cookieOptions.expirationDate))) {{
+      expires = new Date(Number(cookieOptions.expirationDate) * 1000).toUTCString();
+    }}
+    const sameSite = cookieOptions.sameSite ? String(cookieOptions.sameSite) : null;
     const cookie = {{
-      domain: parsed.host,
-      path: "/",
+      domain: explicitDomain ? explicitDomain.replace(/^\./, "") : parsed.host,
+      path: cookieOptions.path ? String(cookieOptions.path) : __cookieDefaultPath(parsed.path),
       name: cookieName,
       value: cookieValue,
-      secure: parsed.secure,
-      http_only: false,
-      expires: null,
-      session: true
+      secure: cookieOptions.secure === undefined ? parsed.secure : !!cookieOptions.secure,
+      http_only: !!cookieOptions.httpOnly,
+      host_only: hostOnly,
+      expires,
+      session: cookieOptions.session === undefined ? !expires : !!cookieOptions.session,
+      same_site: sameSite
     }};
     __cookieJarState.splice(
       0,
@@ -772,9 +822,17 @@ const __cookieJar = {{
       action: "set",
       url: String(url),
       name: cookie.name,
-      value: cookie.value
+      value: cookie.value,
+      path: cookie.path,
+      domain: cookie.domain,
+      secure: cookie.secure,
+      http_only: cookie.http_only,
+      host_only: cookie.host_only,
+      expires: cookie.expires,
+      session: cookie.session,
+      same_site: cookie.same_site
     }});
-    return __jarSettle(callback, null, __cookiePublic(cookie));
+    return __jarSettle(done, null, __cookiePublic(cookie));
   }},
   unset(url, name, callback) {{
     const parsed = __parseCookieUrl(url);
@@ -792,7 +850,15 @@ const __cookieJar = {{
       action: "unset",
       url: String(url),
       name: cookieName,
-      value: null
+      value: null,
+      path: null,
+      domain: null,
+      secure: null,
+      http_only: null,
+      host_only: null,
+      expires: null,
+      session: null,
+      same_site: null
     }});
     return __jarSettle(callback, null, removed);
   }},
@@ -808,7 +874,15 @@ const __cookieJar = {{
       action: "clear",
       url: String(url),
       name: null,
-      value: null
+      value: null,
+      path: null,
+      domain: null,
+      secure: null,
+      http_only: null,
+      host_only: null,
+      expires: null,
+      session: null,
+      same_site: null
     }});
     return __jarSettle(callback, null, undefined);
   }}
@@ -1707,8 +1781,10 @@ pm.sendRequest("https://example.test").catch(error => console.error(error.messag
                 value: "existing".into(),
                 secure: true,
                 http_only: true,
+                host_only: true,
                 expires: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
                 session: false,
+                same_site: Some("Lax".into()),
             },
             CookieView {
                 domain: "other.example.test".into(),
@@ -1717,8 +1793,10 @@ pm.sendRequest("https://example.test").catch(error => console.error(error.messag
                 value: "not-visible".into(),
                 secure: false,
                 http_only: false,
+                host_only: true,
                 expires: None,
                 session: true,
+                same_site: None,
             },
         ];
         input.request_cookies = input.cookies[..1].to_vec();
@@ -1748,6 +1826,7 @@ pm.test("cookies", function () {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn postman_cookie_jar_supports_promises_callbacks_and_url_specific_clear() {
         let mut input = input();
         input.cookies = vec![
@@ -1758,8 +1837,10 @@ pm.test("cookies", function () {
                 value: "existing".into(),
                 secure: true,
                 http_only: true,
+                host_only: true,
                 expires: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
                 session: false,
+                same_site: Some("Lax".into()),
             },
             CookieView {
                 domain: "other.example.test".into(),
@@ -1768,8 +1849,10 @@ pm.test("cookies", function () {
                 value: "not-cleared".into(),
                 secure: false,
                 http_only: false,
+                host_only: true,
                 expires: None,
                 session: true,
+                same_site: None,
             },
         ];
         let output = execute(
@@ -1777,13 +1860,20 @@ pm.test("cookies", function () {
             r#"
 pm.test("Cookie Jar", async function () {
   const jar = pm.cookies.jar();
-  await jar.set("https://api.example.test/users/1", "added", "value");
+  await jar.set("https://api.example.test/users/1", "added", "value", {
+    path: "/users",
+    httpOnly: true,
+    sameSite: "Lax"
+  });
   const existing = await jar.get("https://api.example.test/users/1", "sid");
   pm.expect(existing.session).to.be.false;
   pm.expect(existing.expirationDate).to.be.above(0);
   const added = await jar.get("https://api.example.test/users/1", "added");
   pm.expect(added.value).to.equal("value");
-  pm.expect(added.httpOnly).to.be.false;
+  pm.expect(added.httpOnly).to.be.true;
+  pm.expect(added.secure).to.be.true;
+  pm.expect(added.hostOnly).to.be.true;
+  pm.expect(added.sameSite).to.equal("Lax");
   pm.expect(added.session).to.be.true;
   pm.expect(added.expirationDate).to.be.null;
   const all = await new Promise((resolve, reject) => {
@@ -1816,18 +1906,42 @@ pm.test("Cookie Jar", async function () {
                     url: "https://api.example.test/users/1".into(),
                     name: Some("added".into()),
                     value: Some("value".into()),
+                    path: Some("/users".into()),
+                    domain: Some("api.example.test".into()),
+                    secure: Some(true),
+                    http_only: Some(true),
+                    host_only: Some(true),
+                    expires: None,
+                    session: Some(true),
+                    same_site: Some("Lax".into()),
                 },
                 CookieJarMutation {
                     action: CookieJarAction::Unset,
                     url: "https://api.example.test/users/1".into(),
                     name: Some("added".into()),
                     value: None,
+                    path: None,
+                    domain: None,
+                    secure: None,
+                    http_only: None,
+                    host_only: None,
+                    expires: None,
+                    session: None,
+                    same_site: None,
                 },
                 CookieJarMutation {
                     action: CookieJarAction::Clear,
                     url: "http://other.example.test/".into(),
                     name: None,
                     value: None,
+                    path: None,
+                    domain: None,
+                    secure: None,
+                    http_only: None,
+                    host_only: None,
+                    expires: None,
+                    session: None,
+                    same_site: None,
                 },
             ]
         );

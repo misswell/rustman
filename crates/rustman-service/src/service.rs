@@ -15,8 +15,9 @@ use rustman_core::domain::request::{
 };
 use rustman_core::store::{Change, SessionStore, StoreError, Workspace, WorkspaceStore};
 use rustman_http::{
-    CookieRecord, ReqwestTransport, SharedCookieJar, TlsOptions, clear_cookies, cookie_jar_json,
-    cookie_records, cookie_records_for_url, delete_cookie, new_shared_cookie_jar, upsert_cookie,
+    CookieRecord, CookieWrite, ReqwestTransport, SharedCookieJar, TlsOptions, clear_cookies,
+    cookie_jar_json, cookie_records, cookie_records_for_url, delete_cookie, delete_cookies_for_url,
+    new_shared_cookie_jar, upsert_cookie, upsert_structured_cookie,
 };
 use rustman_store::{AppData, DataDirLock, SqliteStore, StoreThread, open_app_data};
 use tokio::sync::broadcast;
@@ -698,8 +699,26 @@ impl Service {
         upsert_cookie(&self.inner.cookies, set_cookie, request_url).map_err(ServiceError::Invalid)
     }
 
+    pub fn upsert_structured_cookie(
+        &self,
+        cookie: &CookieWrite,
+        request_url: &str,
+    ) -> Result<CookieRecord, ServiceError> {
+        upsert_structured_cookie(&self.inner.cookies, cookie, request_url)
+            .map_err(ServiceError::Invalid)
+    }
+
     pub fn delete_cookie(&self, domain: &str, path: &str, name: &str) -> bool {
         delete_cookie(&self.inner.cookies, domain, path, name)
+    }
+
+    pub fn delete_cookies_for_url(
+        &self,
+        request_url: &str,
+        name: Option<&str>,
+    ) -> Result<usize, ServiceError> {
+        delete_cookies_for_url(&self.inner.cookies, request_url, name)
+            .map_err(ServiceError::Invalid)
     }
 
     pub fn clear_cookies(&self) {

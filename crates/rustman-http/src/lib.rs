@@ -24,8 +24,9 @@ pub use client::{TlsOptions, TlsPin, build_client_with, try_build_client};
 pub use client_certificate::{ClientCertificate, ClientCertificateConfigError};
 pub(crate) use cookies::StrictCookieProvider;
 pub use cookies::{
-    CookieRecord, SharedCookieJar, clear_cookies, cookie_jar_json, cookie_records,
-    cookie_records_for_url, delete_cookie, new_shared_cookie_jar, upsert_cookie,
+    CookieRecord, CookieWrite, SharedCookieJar, clear_cookies, cookie_jar_json, cookie_records,
+    cookie_records_for_url, delete_cookie, delete_cookies_for_url, new_shared_cookie_jar,
+    upsert_cookie, upsert_structured_cookie,
 };
 pub use download::{DownloadProgress, ResponseDownload};
 pub use rustman_core::jwt::{make_jwt, make_jwt_at};

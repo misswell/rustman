@@ -19,9 +19,25 @@ pub struct CookieRecord {
     pub value: String,
     pub secure: bool,
     pub http_only: bool,
+    pub host_only: bool,
     pub expires: Option<String>,
     pub session: bool,
+    pub same_site: Option<String>,
     pub raw: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookieWrite {
+    pub name: String,
+    pub value: String,
+    pub path: Option<String>,
+    pub domain: Option<String>,
+    pub secure: bool,
+    pub http_only: bool,
+    pub host_only: bool,
+    pub expires: Option<String>,
+    pub session: bool,
+    pub same_site: Option<String>,
 }
 
 pub fn new_shared_cookie_jar(json: Option<&str>) -> Result<SharedCookieJar, String> {
@@ -50,20 +66,7 @@ pub fn cookie_records(jar: &CookieStoreRwLock) -> Vec<CookieRecord> {
     store
         .iter_any()
         .filter(|cookie| !cookie.is_expired())
-        .map(|cookie| CookieRecord {
-            domain: domain_name(&cookie.domain),
-            path: cookie.path.to_string(),
-            name: cookie.name().to_owned(),
-            value: cookie.value().to_owned(),
-            secure: cookie.secure().unwrap_or(false),
-            http_only: cookie.http_only().unwrap_or(false),
-            expires: match &cookie.expires {
-                CookieExpiration::AtUtc(at) => Some(at.to_string()),
-                CookieExpiration::SessionEnd => None,
-            },
-            session: !cookie.is_persistent(),
-            raw: cookie.to_string(),
-        })
+        .map(record_from_cookie)
         .collect()
 }
 
@@ -162,11 +165,113 @@ pub fn upsert_cookie(
     Ok(record)
 }
 
+pub fn upsert_structured_cookie(
+    jar: &CookieStoreRwLock,
+    cookie: &CookieWrite,
+    request_url: &str,
+) -> Result<CookieRecord, String> {
+    let url = Url::parse(request_url.trim())
+        .map_err(|error| format!("cookie origin isn't a valid URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("cookie origin must use http or https".to_owned());
+    }
+    validate_cookie_name_value(&cookie.name, &cookie.value)?;
+    if cookie.secure && url.scheme() != "https" {
+        return Err("a Secure cookie cannot be created from an HTTP URL".to_owned());
+    }
+    if cookie.session && cookie.expires.is_some() {
+        return Err("a session cookie cannot also have an expiry".to_owned());
+    }
+    if !cookie.session && cookie.expires.is_none() {
+        return Err("a persistent cookie requires an expiry".to_owned());
+    }
+    if !cookie.host_only && cookie.domain.as_deref().is_none_or(str::is_empty) {
+        return Err("a Domain cookie requires a domain".to_owned());
+    }
+    let same_site = cookie
+        .same_site
+        .as_deref()
+        .map(validate_same_site)
+        .transpose()?;
+    if same_site == Some("None") && !cookie.secure {
+        return Err("SameSite=None requires a Secure cookie".to_owned());
+    }
+
+    let mut set_cookie = format!("{}={}", cookie.name, cookie.value);
+    if let Some(path) = cookie.path.as_deref().filter(|path| !path.is_empty()) {
+        validate_cookie_path(path)?;
+        set_cookie.push_str("; Path=");
+        set_cookie.push_str(path);
+    }
+    if !cookie.host_only {
+        let domain = cookie.domain.as_deref().unwrap_or_default();
+        validate_cookie_domain(domain)?;
+        set_cookie.push_str("; Domain=");
+        set_cookie.push_str(domain);
+    }
+    if cookie.secure {
+        set_cookie.push_str("; Secure");
+    }
+    if cookie.http_only {
+        set_cookie.push_str("; HttpOnly");
+    }
+    if !cookie.session {
+        let expires = cookie.expires.as_deref().unwrap_or_default();
+        validate_cookie_expiry(expires)?;
+        set_cookie.push_str("; Expires=");
+        set_cookie.push_str(expires);
+    }
+    if let Some(same_site) = same_site {
+        set_cookie.push_str("; SameSite=");
+        set_cookie.push_str(same_site);
+    }
+
+    let parsed = Cookie::parse(set_cookie.as_str(), &url)
+        .map_err(|error| format!("Set-Cookie value is invalid: {error}"))?
+        .into_owned();
+    if parsed.secure().unwrap_or(false) != cookie.secure {
+        return Err("the native cookie store did not preserve Secure".to_owned());
+    }
+    if matches!(parsed.domain, CookieDomain::HostOnly(_)) != cookie.host_only {
+        return Err("the native cookie store did not preserve HostOnly".to_owned());
+    }
+    if cookie.session == parsed.is_persistent() {
+        return Err("the native cookie store did not preserve the cookie lifetime".to_owned());
+    }
+    let record = record_from_cookie(&parsed);
+    let mut store = jar
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = store.insert(parsed, &url);
+    Ok(record)
+}
+
 pub fn delete_cookie(jar: &CookieStoreRwLock, domain: &str, path: &str, name: &str) -> bool {
     jar.write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(domain, path, name)
         .is_some()
+}
+
+pub fn delete_cookies_for_url(
+    jar: &CookieStoreRwLock,
+    request_url: &str,
+    name: Option<&str>,
+) -> Result<usize, String> {
+    let cookies = cookie_records_for_url(jar, request_url)?;
+    let mut removed = 0;
+    for cookie in cookies
+        .into_iter()
+        .filter(|cookie| name.is_none_or(|name| cookie.name == name))
+    {
+        removed += usize::from(delete_cookie(
+            jar,
+            &cookie.domain,
+            &cookie.path,
+            &cookie.name,
+        ));
+    }
+    Ok(removed)
 }
 
 pub fn clear_cookies(jar: &CookieStoreRwLock) {
@@ -183,12 +288,93 @@ fn record_from_cookie(cookie: &Cookie<'static>) -> CookieRecord {
         value: cookie.value().to_owned(),
         secure: cookie.secure().unwrap_or(false),
         http_only: cookie.http_only().unwrap_or(false),
+        host_only: matches!(cookie.domain, CookieDomain::HostOnly(_)),
         expires: match &cookie.expires {
             CookieExpiration::AtUtc(at) => Some(at.to_string()),
             CookieExpiration::SessionEnd => None,
         },
         session: !cookie.is_persistent(),
+        same_site: cookie.same_site().map(|same_site| same_site.to_string()),
         raw: cookie.to_string(),
+    }
+}
+
+fn validate_cookie_name_value(name: &str, value: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+    {
+        return Err("cookie name contains invalid characters or is empty".to_owned());
+    }
+    if value
+        .bytes()
+        .any(|byte| byte.is_ascii_control() || matches!(byte, b';' | b'=' | b'"' | b'\\' | b','))
+    {
+        return Err("cookie value contains invalid characters".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_cookie_path(path: &str) -> Result<(), String> {
+    if !path.starts_with('/')
+        || path
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || matches!(byte, b';' | b','))
+    {
+        return Err("cookie path must start with / and contain no controls".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_cookie_domain(domain: &str) -> Result<(), String> {
+    let host = domain.strip_prefix('.').unwrap_or(domain);
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || !host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+    {
+        return Err("cookie domain contains invalid characters or is empty".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_cookie_expiry(expires: &str) -> Result<(), String> {
+    if expires.is_empty()
+        || expires
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || byte == b';')
+    {
+        return Err("cookie expiry contains invalid characters or is empty".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_same_site(value: &str) -> Result<&'static str, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "strict" => Ok("Strict"),
+        "lax" => Ok("Lax"),
+        "none" => Ok("None"),
+        _ => Err("cookie SameSite must be Strict, Lax, or None".to_owned()),
     }
 }
 
@@ -318,5 +504,130 @@ mod tests {
                 .is_none()
         );
         assert!(cookie_records_for_url(&jar, "ftp://api.example.test/allowed").is_err());
+    }
+
+    #[test]
+    fn structured_cookies_preserve_security_scope_and_lifetime() {
+        let jar = new_shared_cookie_jar(None).unwrap();
+        let secure = upsert_structured_cookie(
+            &jar,
+            &CookieWrite {
+                name: "sid".into(),
+                value: "session-value".into(),
+                path: Some("/app".into()),
+                domain: None,
+                secure: true,
+                http_only: true,
+                host_only: true,
+                expires: None,
+                session: true,
+                same_site: Some("strict".into()),
+            },
+            "https://api.example.test/app/login",
+        )
+        .unwrap();
+        assert!(secure.secure && secure.http_only && secure.host_only && secure.session);
+        assert_eq!(secure.same_site.as_deref(), Some("Strict"));
+        assert_eq!(secure.path, "/app");
+
+        let persistent = upsert_structured_cookie(
+            &jar,
+            &CookieWrite {
+                name: "durable".into(),
+                value: "kept".into(),
+                path: Some("/".into()),
+                domain: Some("example.test".into()),
+                secure: true,
+                http_only: false,
+                host_only: false,
+                expires: Some("Wed, 21 Oct 2030 07:28:00 GMT".into()),
+                session: false,
+                same_site: Some("lax".into()),
+            },
+            "https://api.example.test/",
+        )
+        .unwrap();
+        assert!(persistent.secure && !persistent.host_only && !persistent.session);
+        assert_eq!(persistent.domain, "example.test");
+        assert_eq!(persistent.same_site.as_deref(), Some("Lax"));
+
+        assert!(
+            cookie_records_for_url(&jar, "http://api.example.test/app")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            cookie_records_for_url(&jar, "https://api.example.test/app")
+                .unwrap()
+                .len(),
+            2
+        );
+        let serialized = cookie_jar_json(&jar).unwrap();
+        let restored = new_shared_cookie_jar(Some(&serialized)).unwrap();
+        let records = cookie_records(&restored);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].name, "durable");
+        assert!(records[0].secure);
+        assert!(!records[0].host_only);
+        assert_eq!(records[0].same_site.as_deref(), Some("Lax"));
+    }
+
+    #[test]
+    fn native_url_deletion_respects_secure_domain_path_and_name() {
+        let jar = new_shared_cookie_jar(None).unwrap();
+        for (set_cookie, url) in [
+            (
+                "secure=secret; Path=/allowed; Secure; Max-Age=3600",
+                "https://api.example.test/",
+            ),
+            (
+                "host=parent; Path=/allowed; Max-Age=3600",
+                "https://api.example.test/",
+            ),
+            (
+                "same=allowed; Path=/allowed; Max-Age=3600",
+                "https://api.example.test/",
+            ),
+            (
+                "same=private; Path=/private; Max-Age=3600",
+                "https://api.example.test/",
+            ),
+            (
+                "domain=shared; Domain=example.test; Path=/allowed; Max-Age=3600",
+                "https://api.example.test/",
+            ),
+        ] {
+            upsert_cookie(&jar, set_cookie, url).unwrap();
+        }
+
+        assert_eq!(
+            delete_cookies_for_url(&jar, "http://api.example.test/allowed", None).unwrap(),
+            3
+        );
+        let records = cookie_records(&jar);
+        assert!(records.iter().any(|cookie| {
+            cookie.name == "secure" && cookie.path == "/allowed" && cookie.secure
+        }));
+        assert!(
+            records
+                .iter()
+                .any(|cookie| { cookie.name == "same" && cookie.path == "/private" })
+        );
+
+        assert_eq!(
+            delete_cookies_for_url(&jar, "https://sub.api.example.test/allowed", Some("host"))
+                .unwrap(),
+            0,
+            "a subdomain URL cannot delete a host-only parent cookie"
+        );
+        assert!(
+            delete_cookies_for_url(&jar, "https://api.example.test/private", Some("same")).unwrap()
+                > 0
+        );
+        assert!(
+            cookie_records(&jar)
+                .iter()
+                .any(|cookie| cookie.name == "secure")
+        );
     }
 }

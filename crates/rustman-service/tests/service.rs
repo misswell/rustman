@@ -884,6 +884,70 @@ pm.environment.set("unrelated-status", unrelated.code);"#
 }
 
 #[tokio::test]
+async fn postman_cookies_use_the_variable_resolved_request_url() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    service
+        .upsert_cookie(
+            "sid=visible; Path=/api; Max-Age=3600",
+            &format!("{url}/api/user"),
+        )
+        .unwrap();
+
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Variableized cookie URL".into(),
+    );
+    request.url = "{{baseUrl}}/api/user".into();
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "test",
+                    "script": {"exec": [
+                        "pm.test('variableized cookie URL', function () {",
+                        "  pm.expect(pm.cookies.get('sid')).to.equal('visible');",
+                        "});"
+                    ]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+    let environment = Some(rustman_core::domain::environment::AppEnvironment {
+        id: "cookie-env".into(),
+        name: "Cookie environment".into(),
+        variables: [("baseUrl".into(), url.clone())].into(),
+        secret_keys: Default::default(),
+        is_active: true,
+    });
+
+    let outcome = service
+        .send_draft(
+            request,
+            environment,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    assert_eq!(outcome.tests.len(), 1, "{:?}", outcome.tests);
+    assert!(outcome.tests.iter().all(|test| test.passed));
+    let wire = server.join().unwrap();
+    assert!(
+        wire.to_ascii_lowercase().contains("cookie: sid=visible"),
+        "{wire}"
+    );
+}
+
+#[tokio::test]
 async fn postman_cookie_jar_mutations_reach_the_shared_jar_and_logs_are_redacted() {
     let service = Service::in_memory(settings()).unwrap();
     service.use_in_memory_cookie_vault_for_tests();
@@ -949,8 +1013,125 @@ pm.test("Cookie Jar values", function () {
         cookie.domain.eq_ignore_ascii_case("api.jar.example")
             && cookie.name == "token"
             && cookie.value == "opaque-jar-value"
+            && cookie.secure
+            && cookie.session
+            && cookie.host_only
+            && cookie.path == "/"
     }));
     assert!(records.iter().all(|cookie| cookie.name != "remove-me"));
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn postman_cookie_attributes_clear_scope_and_lifetime_use_the_native_jar() {
+    let dir = TempDir::new("service-postman-cookie-attributes");
+    let service = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    let (url, server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Cookie attributes".into(),
+    );
+    request.url = url;
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [r#"
+const jar = pm.cookies.jar();
+await jar.set("https://api.jar.example/allowed", "secure-session", "session-value", {
+  path: "/allowed",
+  secure: true,
+  httpOnly: true,
+  sameSite: "Strict"
+});
+await jar.set("https://api.jar.example/allowed", "persistent", "durable-value", {
+  path: "/allowed",
+  secure: true,
+  httpOnly: true,
+  expires: "Wed, 21 Oct 2030 07:28:00 GMT",
+  session: false,
+  sameSite: "Lax"
+});
+await jar.set("https://api.jar.example/allowed", "clearable", "gone", {
+  path: "/allowed",
+  secure: false
+});
+await jar.set("https://api.jar.example/private", "wrong-path", "keep", {
+  path: "/private",
+  secure: false
+});
+await jar.set("https://api.jar.example/scope", "host-parent", "keep", {
+  path: "/scope",
+  secure: false
+});
+await jar.clear("https://sub.api.jar.example/scope");
+await jar.clear("http://api.jar.example/allowed");
+pm.test("clear respects secure and URL scope", async function () {
+  pm.expect((await jar.get("https://api.jar.example/allowed", "secure-session")).secure).to.be.true;
+  pm.expect((await jar.get("https://api.jar.example/scope", "host-parent")).hostOnly).to.be.true;
+});
+"#]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    server.join().unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    assert!(
+        outcome.tests.iter().all(|test| test.passed),
+        "{:?}",
+        outcome.tests
+    );
+    let records = service.cookie_records();
+    let secure_session = records
+        .iter()
+        .find(|cookie| cookie.name == "secure-session")
+        .expect("HTTP clear removed a Secure cookie");
+    assert!(secure_session.secure && secure_session.http_only && secure_session.session);
+    assert_eq!(secure_session.same_site.as_deref(), Some("Strict"));
+    assert_eq!(secure_session.path, "/allowed");
+    let persistent = records
+        .iter()
+        .find(|cookie| cookie.name == "persistent")
+        .expect("persistent cookie");
+    assert!(!persistent.session && persistent.secure);
+    assert_eq!(persistent.same_site.as_deref(), Some("Lax"));
+    assert!(records.iter().all(|cookie| cookie.name != "clearable"));
+    assert!(
+        records
+            .iter()
+            .any(|cookie| cookie.name == "wrong-path" && cookie.path == "/private")
+    );
+    assert!(records.iter().any(|cookie| {
+        cookie.name == "host-parent" && cookie.host_only && cookie.path == "/scope"
+    }));
+
+    service.flush().await.unwrap();
+    drop(service);
+    let reopened = Service::open_owned_for_tests(dir.path()).await.unwrap();
+    let names: Vec<_> = reopened
+        .cookie_records()
+        .into_iter()
+        .map(|cookie| cookie.name)
+        .collect();
+    assert_eq!(names, ["persistent"], "{names:?}");
 }
 
 #[tokio::test]

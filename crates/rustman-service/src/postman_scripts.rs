@@ -11,6 +11,7 @@ use rustman_core::domain::request::{HttpMethod, KeyValue};
 use rustman_core::domain::response::HttpResponse;
 use rustman_core::script::{ScriptLog, ScriptSource, ScriptsOutcome, TestResult};
 use rustman_core::variables::{Scope, VariableContext};
+use rustman_http::CookieWrite;
 use rustman_postman_js::{
     CookieJarAction, CookieJarMutation, CookieView, Header, RequestView, ResponseView, ScriptInfo,
     ScriptInput, VariableScopes,
@@ -35,11 +36,38 @@ pub(crate) async fn run(
         return ScriptsOutcome::default();
     };
     let source_kind = phase.script_source();
-    let before_headers = request_view(request);
+    let script_request = request.clone();
+    let (resolved_script_request, issues) = script_request.resolve_with(context);
+    if !issues.is_empty() {
+        return ScriptsOutcome {
+            error: Some(format!(
+                "Postman {} error: the cookie URL could not be resolved: {}",
+                phase.label(),
+                issues
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            ..ScriptsOutcome::default()
+        };
+    }
+    let request_url = resolved_script_request.full_url();
+    let mut before_headers = request_view(request);
+    request_url.clone_into(&mut before_headers.url);
     let cookie_records = service.cookie_records();
-    let request_cookie_records = service
-        .cookie_records_for_url(&request.url)
-        .unwrap_or_default();
+    let request_cookie_records = match service.cookie_records_for_url(&request_url) {
+        Ok(cookies) => cookies,
+        Err(error) => {
+            return ScriptsOutcome {
+                error: Some(format!(
+                    "Postman {} error: cookies for the resolved URL are unavailable: {error}",
+                    phase.label()
+                )),
+                ..ScriptsOutcome::default()
+            };
+        }
+    };
     let mut cookie_redactions: Vec<_> = cookie_records
         .iter()
         .map(|cookie| cookie.value.clone())
@@ -192,7 +220,7 @@ pub(crate) async fn run(
     if legacy_cookie_changes
         && let Err(error) = apply_cookie_changes(
             service,
-            &request.url,
+            &request_url,
             &output.cookies_set,
             &output.cookies_unset,
         )
@@ -296,8 +324,10 @@ fn to_cookie_view(cookie: rustman_http::CookieRecord) -> CookieView {
         value: cookie.value,
         secure: cookie.secure,
         http_only: cookie.http_only,
+        host_only: cookie.host_only,
         expires: cookie.expires,
         session: cookie.session,
+        same_site: cookie.same_site,
     }
 }
 
@@ -366,26 +396,29 @@ async fn apply_cookie_changes(
     set: &BTreeMap<String, String>,
     unset: &[String],
 ) -> Result<(), String> {
+    for name in unset {
+        service
+            .delete_cookies_for_url(request_url, Some(name))
+            .map_err(|error| error.to_string())?;
+    }
     let parsed =
         url::Url::parse(request_url).map_err(|_| "the request URL is invalid".to_owned())?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "the request URL has no host".to_owned())?;
-    let records = service.cookie_records();
-    for name in unset {
-        for cookie in records.iter().filter(|cookie| {
-            cookie.name == name.as_str()
-                && (cookie.domain.eq_ignore_ascii_case(host)
-                    || host.ends_with(&format!(".{}", cookie.domain)))
-        }) {
-            service.delete_cookie(&cookie.domain, &cookie.path, name);
-        }
-    }
     for (name, value) in set {
         validate_cookie_name_value(name, value)?;
         service
-            .upsert_cookie(
-                &format!("{name}={value}; Path=/; Max-Age=3600"),
+            .upsert_structured_cookie(
+                &CookieWrite {
+                    name: name.clone(),
+                    value: value.clone(),
+                    path: Some("/".to_owned()),
+                    domain: None,
+                    secure: parsed.scheme() == "https",
+                    http_only: false,
+                    host_only: true,
+                    expires: None,
+                    session: true,
+                    same_site: None,
+                },
                 request_url,
             )
             .map_err(|error| error.to_string())?;
@@ -400,54 +433,48 @@ fn apply_cookie_jar_mutations(
     for mutation in mutations {
         let parsed = url::Url::parse(&mutation.url)
             .map_err(|_| "a Cookie Jar operation has an invalid URL".to_owned())?;
-        let host = parsed
-            .host_str()
-            .ok_or_else(|| "a Cookie Jar URL has no host".to_owned())?;
         match mutation.action {
             CookieJarAction::Set => {
                 let name = mutation.name.as_deref().unwrap_or_default();
                 let value = mutation.value.as_deref().unwrap_or_default();
-                validate_cookie_name_value(name, value)?;
+                let expires = mutation
+                    .expires
+                    .clone()
+                    .filter(|expires| !expires.trim().is_empty());
                 service
-                    .upsert_cookie(
-                        &format!("{name}={value}; Path=/; Max-Age=3600"),
+                    .upsert_structured_cookie(
+                        &CookieWrite {
+                            name: name.to_owned(),
+                            value: value.to_owned(),
+                            path: mutation.path.clone(),
+                            domain: mutation.domain.clone(),
+                            secure: mutation
+                                .secure
+                                .unwrap_or_else(|| parsed.scheme() == "https"),
+                            http_only: mutation.http_only.unwrap_or(false),
+                            host_only: mutation.host_only.unwrap_or(mutation.domain.is_none()),
+                            expires: expires.clone(),
+                            session: mutation.session.unwrap_or(expires.is_none()),
+                            same_site: mutation.same_site.clone(),
+                        },
                         &mutation.url,
                     )
                     .map_err(|error| error.to_string())?;
             }
             CookieJarAction::Unset => {
                 let name = mutation.name.as_deref().unwrap_or_default();
-                let records = service.cookie_records();
-                for cookie in records.into_iter().filter(|cookie| {
-                    cookie.name == name && cookie_matches_url(cookie, host, parsed.path())
-                }) {
-                    service.delete_cookie(&cookie.domain, &cookie.path, &cookie.name);
-                }
+                service
+                    .delete_cookies_for_url(&mutation.url, Some(name))
+                    .map_err(|error| error.to_string())?;
             }
             CookieJarAction::Clear => {
-                let records = service.cookie_records();
-                for cookie in records
-                    .into_iter()
-                    .filter(|cookie| cookie_matches_url(cookie, host, parsed.path()))
-                {
-                    service.delete_cookie(&cookie.domain, &cookie.path, &cookie.name);
-                }
+                service
+                    .delete_cookies_for_url(&mutation.url, None)
+                    .map_err(|error| error.to_string())?;
             }
         }
     }
     Ok(())
-}
-
-fn cookie_matches_url(cookie: &rustman_http::CookieRecord, host: &str, request_path: &str) -> bool {
-    let domain = cookie.domain.trim_start_matches('.').to_ascii_lowercase();
-    let domain_matches =
-        host.eq_ignore_ascii_case(&domain) || host.ends_with(&format!(".{domain}"));
-    let cookie_path = cookie.path.as_str();
-    let path_matches = request_path == cookie_path
-        || (request_path.starts_with(cookie_path)
-            && (cookie_path.ends_with('/')
-                || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')));
-    domain_matches && path_matches
 }
 
 fn validate_cookie_name_value(name: &str, value: &str) -> Result<(), String> {

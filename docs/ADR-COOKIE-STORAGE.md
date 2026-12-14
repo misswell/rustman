@@ -80,3 +80,11 @@ request scheme is exactly `https`. It is never sent to `http://127.0.0.1` or
 `http://localhost`. The same strict provider is used by ordinary reqwest
 requests and NTLM. Postman script views receive the native URL-selected Cookie
 set, and `pm.sendRequest` no longer copies a JavaScript-computed Cookie header.
+
+Script-created cookies use the same structured native insertion path. The
+mutation carries Secure, HttpOnly, HostOnly or Domain scope, Path,
+expiry/session lifetime and SameSite. The service rejects a Secure creation
+from an HTTP URL and a persistent cookie without an expiry. Unset and clear
+select identities through the native URL matcher, so an HTTP clear cannot
+remove an HTTPS-only Secure cookie, a subdomain URL cannot remove a host-only
+parent cookie, and path mismatches remain untouched.
