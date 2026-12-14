@@ -681,6 +681,89 @@ try {{
 }
 
 #[tokio::test]
+async fn postman_subrequests_use_request_timeout_without_killing_javascript_cpu() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (slow_url, slow_server) = serve_once_after(
+        &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..],
+        Duration::from_millis(1500),
+    );
+    let (outer_url, outer_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Subrequest timeout".into(),
+    );
+    request.url = outer_url;
+    request.timeout_ms = Some(1000);
+    let script = format!(
+        r#"try {{
+  await pm.sendRequest("{slow_url}/slow");
+  pm.environment.set("network-call", "unexpected success");
+}} catch (error) {{
+  pm.environment.set("network-error", error.message);
+}}
+pm.environment.set("continued-after-timeout", "yes");"#
+    );
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [script]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+    let environment = Some(rustman_core::domain::environment::AppEnvironment {
+        id: "timeout-env".into(),
+        name: "Subrequest timeout".into(),
+        variables: Default::default(),
+        secret_keys: Default::default(),
+        is_active: true,
+    });
+
+    let outcome = service
+        .send_draft(
+            request,
+            environment,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    let environment = outcome.environment.unwrap();
+    assert_eq!(
+        environment
+            .variables
+            .get("continued-after-timeout")
+            .map(String::as_str),
+        Some("yes")
+    );
+    let error = environment
+        .variables
+        .get("network-error")
+        .unwrap_or_else(|| panic!("no timeout error: {:?}", environment.variables));
+    assert!(
+        error.to_ascii_lowercase().contains("time")
+            || error.to_ascii_lowercase().contains("deadline"),
+        "{error}"
+    );
+    assert!(
+        !error.to_ascii_lowercase().contains("script timed out"),
+        "{error}"
+    );
+    outer_server.join().unwrap();
+    slow_server.join().unwrap();
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn postman_cookies_use_native_url_matching_for_views_and_subrequests() {
     let service = Service::in_memory(settings()).unwrap();
@@ -2677,6 +2760,35 @@ fn serve_many(count: usize, status: u16) -> (String, std::thread::JoinHandle<Vec
             wires.push(String::from_utf8_lossy(&raw).into_owned());
         }
         wires
+    });
+    (url, server)
+}
+
+fn serve_once_after(
+    response: impl Into<Vec<u8>>,
+    delay: Duration,
+) -> (String, std::thread::JoinHandle<String>) {
+    let response = response.into();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut raw = Vec::new();
+        let mut buf = [0_u8; 4096];
+        loop {
+            let read = stream.read(&mut buf).unwrap();
+            assert!(read > 0, "client closed before sending the request");
+            raw.extend_from_slice(&buf[..read]);
+            if raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        std::thread::sleep(delay);
+        let _ = stream.write_all(&response);
+        String::from_utf8_lossy(&raw).into_owned()
     });
     (url, server)
 }
