@@ -62,6 +62,20 @@ JavaScript helper, SQLite Run Ledger and WebSocket session controls. A combined
 | Helper-process frame limit | 16 MiB |
 | Durable Run Ledger retention | 100 runs |
 
+The Phase 2.1.2 release build added typed Cookie Store outcomes and a
+230,741-byte embedded Public Suffix List. On the same macOS arm64 release
+profile it measured:
+
+| Final release artefact or process | Measurement |
+| --- | ---: |
+| Desktop `rustman` binary | 29,350,832 bytes |
+| `rustman-cli` binary | 9,779,472 bytes |
+| `rustman-mcp` binary | 15,221,840 bytes |
+| `rustman-cli --help`, cold-start peak RSS | 6,340,608 bytes |
+
+The Public Suffix List is parsed once per process and cloned into each shared
+Cookie Store. It stays out of normal request paths until a Cookie is inserted.
+
 The desktop idle process retains the previous measured 107,872,256-byte
 baseline because the AgentSpace worker was unavailable for a fresh six-second
 run. QuickJS and its helper remain absent from an idle workspace; the helper is
