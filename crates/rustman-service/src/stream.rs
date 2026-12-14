@@ -403,7 +403,10 @@ impl Service {
                 "cancelled".clone_into(&mut session.state.status);
             }
             Ok(outcome) => {
-                if session.state.status == "running" {
+                if matches!(
+                    session.state.status.as_str(),
+                    "running" | "reconnecting" | "completed"
+                ) {
                     session.state.status = if outcome.response.error.is_some() {
                         "disconnected".to_owned()
                     } else {

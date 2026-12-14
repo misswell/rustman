@@ -330,3 +330,44 @@ async fn cancelling_an_inflight_reconnect_closes_the_request() {
     server.join().unwrap();
 }
 
+#[tokio::test]
+async fn repeated_reconnect_failure_is_terminal() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/events", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0_u8; 4096];
+            assert!(stream.read(&mut buffer).unwrap() > 0);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\n\r\ndata: incomplete\n\n").unwrap();
+        }
+    });
+    let service = Service::in_memory(settings()).unwrap();
+    let stream = service
+        .start_stream(
+            RawRequest {
+                method: rustman_core::domain::request::HttpMethod::Get,
+                url,
+                ..RawRequest::default()
+            },
+            SendRequestOptions::default(),
+            StreamStartOptions {
+                auto_reconnect: true,
+                ..StreamStartOptions::default()
+            },
+        )
+        .unwrap();
+    let started = Instant::now();
+    loop {
+        let poll = service.poll_stream(&stream.id, 0, 10).unwrap();
+        if matches!(poll.status.as_str(), "failed" | "disconnected") {
+            assert!(poll.finished_at_ms.is_some());
+            assert!(poll.error.is_some());
+            break;
+        }
+        assert_ne!(poll.status, "completed", "{poll:#?}");
+        assert!(started.elapsed() < Duration::from_secs(3), "{poll:#?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    server.join().unwrap();
+}
