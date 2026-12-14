@@ -238,7 +238,14 @@ impl Service {
         // more workers gets independent environment copies, so concurrent
         // tasks cannot overwrite each other's stale snapshots.
         options.isolate_environment = options.concurrency > 1;
-        let base_ids: Vec<String> = ids.into_iter().take(options.max_requests).collect();
+        let requested = ids.len().saturating_mul(options.iterations);
+        if requested > options.max_requests {
+            return Err(ServiceError::Limit(format!(
+                "the run requires {requested} requests, exceeding the limit of {}",
+                options.max_requests
+            )));
+        }
+        let base_ids = ids;
         // Every id must exist before a run is created, so a typo doesn't
         // turn into a half-finished run.
         let workspace = self.snapshot().workspace;
@@ -254,11 +261,8 @@ impl Service {
             ServiceError::Invalid("no async runtime is running to schedule a run".to_owned())
         })?;
         let mut work = Vec::new();
-        'iterations: for iteration in 0..options.iterations {
+        for iteration in 0..options.iterations {
             for id in &base_ids {
-                if work.len() >= options.max_requests {
-                    break 'iterations;
-                }
                 work.push((id.clone(), iteration));
             }
         }

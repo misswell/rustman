@@ -1257,6 +1257,32 @@ async fn collection_runs_are_serial_and_report_their_status() {
 }
 
 #[tokio::test]
+async fn run_rejects_request_limit_before_dispatch() {
+    let service = Service::in_memory(settings()).unwrap();
+    let collection = service
+        .create_collection("Limit", Origin::Mcp)
+        .await
+        .unwrap();
+    let request = service
+        .create_request(&collection.id, None, &RequestDraft::default(), Origin::Mcp)
+        .await
+        .unwrap();
+    let error = service
+        .start_run(
+            "collection",
+            vec![request.id; 600],
+            rustman_service::RunOptions {
+                iterations: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), "limit_exceeded");
+    assert!(error.to_string().contains("1200"));
+    assert!(error.to_string().contains("1000"));
+}
+
+#[tokio::test]
 async fn stop_on_error_has_its_own_status() {
     let service = Service::in_memory(settings()).unwrap();
     let collection = service
