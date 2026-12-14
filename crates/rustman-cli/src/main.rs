@@ -47,6 +47,26 @@ fn main() -> ExitCode {
 /// read, on stderr.
 struct StderrLog;
 
+fn ready_sequences(
+    sequences: impl IntoIterator<Item = usize>,
+    cursor: usize,
+    finished: bool,
+) -> Vec<usize> {
+    let mut next = cursor;
+    let mut ready = Vec::new();
+    for sequence in sequences {
+        if sequence < next {
+            continue;
+        }
+        if !finished && sequence != next {
+            break;
+        }
+        ready.push(sequence);
+        next = sequence + 1;
+    }
+    ready
+}
+
 impl log::Log for StderrLog {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.level() <= log::Level::Warn && metadata.target().starts_with("rustman")
@@ -121,19 +141,28 @@ fn run(options: &RunOptions) -> Result<usize, String> {
             )
             .map_err(|error| error.to_string())?;
         let mut outcomes = Vec::new();
-        let mut printed = 0;
+        let mut next_sequence = 0;
         loop {
             let state = service
                 .run_state(&run_id)
                 .map_err(|error| error.to_string())?;
-            for result in state.results.iter().skip(printed) {
+            let ready = ready_sequences(
+                state.results.iter().map(|result| result.sequence),
+                next_sequence,
+                state.status != "running",
+            );
+            for result in state
+                .results
+                .iter()
+                .filter(|result| ready.binary_search(&result.sequence).is_ok())
+            {
                 let outcome = Outcome::from_run(result);
                 if !options.json {
                     report::line(&mut out, &outcome).map_err(output_error)?;
                 }
                 outcomes.push(outcome);
+                next_sequence = result.sequence + 1;
             }
-            printed = state.results.len();
             if state.status != "running" {
                 break;
             }
@@ -304,4 +333,17 @@ async fn service_for(loaded: &source::Loaded, options: &RunOptions) -> Result<Se
         .await
         .map_err(|error| error.to_string())?;
     Ok(service)
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::ready_sequences;
+
+    #[test]
+    fn waits_for_missing_sequence_and_never_repeats_results() {
+        assert!(ready_sequences([1], 0, false).is_empty());
+        assert_eq!(ready_sequences([0, 1], 0, false), [0, 1]);
+        assert_eq!(ready_sequences([0, 1, 2], 2, true), [2]);
+        assert_eq!(ready_sequences([1, 3], 0, true), [1, 3]);
+    }
 }
