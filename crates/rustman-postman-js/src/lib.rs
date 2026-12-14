@@ -61,6 +61,9 @@ pub struct Subrequest {
     pub url: String,
     pub headers: Vec<Header>,
     pub body: String,
+    /// Effective variables at the instant the script called pm.sendRequest.
+    #[serde(default)]
+    pub variables: BTreeMap<String, String>,
 }
 
 pub type SubrequestFuture =
@@ -1005,7 +1008,8 @@ function __subrequest(value) {{
     method: String(value.method || "GET").toUpperCase(),
     url: String(value.url || ""),
     headers,
-    body: typeof value.body === "string" ? value.body : (value.body?.raw ?? "")
+    body: typeof value.body === "string" ? value.body : (value.body?.raw ?? ""),
+    variables: __allVariables()
   }};
 }}
 const pm = {{
@@ -1279,7 +1283,14 @@ pm.test("async fail", async function () {
         let handler: SubrequestHandler = Arc::new(|request, _cancel| {
             Box::pin(async move {
                 assert_eq!(request.method, "POST");
-                assert_eq!(request.url, "https://api.example.test/nested");
+                assert_eq!(
+                    request.url,
+                    "https://api.example.test/nested/nested-live-value"
+                );
+                assert_eq!(
+                    request.variables.get("live-token").map(String::as_str),
+                    Some("nested-live-value")
+                );
                 assert!(
                     request
                         .headers
@@ -1302,9 +1313,10 @@ pm.test("async fail", async function () {
         let output = execute_with_subrequests(
             input(),
             r#"
+pm.environment.set("live-token", "nested-live-value");
 const nested = await pm.sendRequest({
   method: "POST",
-  url: "https://api.example.test/nested",
+  url: `https://api.example.test/nested/${pm.environment.get("live-token")}`,
   headers: { "X-Nested": "yes" },
   body: { raw: JSON.stringify({ nested: true }) }
 });

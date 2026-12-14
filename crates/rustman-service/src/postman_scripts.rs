@@ -79,6 +79,7 @@ pub(crate) async fn run(
                 } else {
                     fallback_cancel
                 };
+                let live_variables = live_subrequest_variables(&variables, &subrequest.variables);
                 let worker = tokio::task::spawn_blocking(move || {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
@@ -89,7 +90,7 @@ pub(crate) async fn run(
                         base,
                         nested_environment,
                         crate::SendRequestOptions {
-                            variable_overrides: variables,
+                            variable_overrides: live_variables,
                             ..crate::SendRequestOptions::default()
                         },
                         cancel,
@@ -506,6 +507,29 @@ impl Phase {
             Self::Test => ScriptSource::Test,
         }
     }
+}
+
+fn live_subrequest_variables(
+    baseline: &rustman_core::variables::Variables,
+    live: &BTreeMap<String, String>,
+) -> rustman_core::variables::Variables {
+    let secret_values: Vec<_> = baseline
+        .iter()
+        .filter(|(_, value, secret)| *secret && !value.is_empty())
+        .map(|(_, value, _)| value.to_owned())
+        .collect();
+    let mut variables = rustman_core::variables::Variables::default();
+    for (name, value) in live {
+        let sensitive = baseline
+            .iter()
+            .any(|(candidate, _, secret)| candidate == name && secret)
+            || rustman_core::secrets::is_credential_name(name)
+            || secret_values
+                .iter()
+                .any(|secret| value.contains(secret.as_str()));
+        variables.insert(name.clone(), value.clone(), sensitive);
+    }
+    variables
 }
 
 fn variable_scopes(

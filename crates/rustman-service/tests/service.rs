@@ -298,13 +298,14 @@ async fn postman_send_request_uses_the_shared_pipeline_without_recursion() {
     request.auth_type = rustman_core::domain::request::AuthType::Bearer;
     request.bearer_token = "opaque-bearer".into();
     let script = format!(
-        r#"pm.cookies.set("script-cookie", "from-script");
+        r#"pm.environment.set("token", "from-script");
+pm.cookies.set("script-cookie", "from-script");
 pm.test("cookie API", function () {{
   pm.expect(pm.cookies.get("script-cookie")).to.equal("from-script");
 }});
 const nested = await pm.sendRequest({{
   method: "POST",
-  url: "{nested_url}/nested",
+  url: "{nested_url}/nested/{{{{token}}}}",
   headers: {{
     "X-Nested": pm.environment.get("token"),
     "Authorization": "Bearer explicit-script-token"
@@ -365,7 +366,10 @@ pm.environment.set("anonymous-status", anonymous.code);"#
     );
     assert!(outcome.tests.iter().all(|test| test.passed));
     let nested_wire = nested_server.join().unwrap();
-    assert!(nested_wire.starts_with("POST /nested "), "{nested_wire}");
+    assert!(
+        nested_wire.starts_with("POST /nested/from-script "),
+        "{nested_wire}"
+    );
     assert!(
         nested_wire
             .to_ascii_lowercase()
@@ -381,11 +385,11 @@ pm.environment.set("anonymous-status", anonymous.code);"#
     assert!(
         nested_wire
             .to_ascii_lowercase()
-            .contains("x-nested: from-env"),
+            .contains("x-nested: from-script"),
         "{nested_wire}"
     );
     assert!(
-        nested_wire.contains(r#"{"from":"from-env"}"#),
+        nested_wire.contains(r#"{"from":"from-script"}"#),
         "{nested_wire}"
     );
     let anonymous_wire = anonymous_server.join().unwrap();
