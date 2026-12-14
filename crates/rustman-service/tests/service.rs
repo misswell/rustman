@@ -282,6 +282,8 @@ async fn postman_send_request_uses_the_shared_pipeline_without_recursion() {
     let (nested_url, nested_server) = serve_once(
         &b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 25\r\nConnection: close\r\n\r\n{\"nested\":\"nested-token\"}"[..],
     );
+    let (anonymous_url, anonymous_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\npublic"[..]);
     let (outer_url, outer_server) = serve_once(
         &b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"[..],
     );
@@ -303,11 +305,16 @@ pm.test("cookie API", function () {{
 const nested = await pm.sendRequest({{
   method: "POST",
   url: "{nested_url}/nested",
-  headers: {{ "X-Nested": pm.environment.get("token") }},
+  headers: {{
+    "X-Nested": pm.environment.get("token"),
+    "Authorization": "Bearer explicit-script-token"
+  }},
   body: {{ raw: JSON.stringify({{ from: pm.environment.get("token") }}) }}
 }});
+const anonymous = await pm.sendRequest("{anonymous_url}/public");
 pm.request.body = JSON.stringify({{ token: nested.json().nested }});
-pm.environment.set("nested-status", nested.code);"#
+pm.environment.set("nested-status", nested.code);
+pm.environment.set("anonymous-status", anonymous.code);"#
     );
     request.postman = Some(Box::new(
         rustman_core::domain::collection::PostmanRequestMetadata {
@@ -362,14 +369,14 @@ pm.environment.set("nested-status", nested.code);"#
     assert!(
         nested_wire
             .to_ascii_lowercase()
-            .contains("authorization: bearer opaque-bearer"),
+            .contains("authorization: bearer explicit-script-token"),
         "{nested_wire}"
     );
     assert!(
-        nested_wire
+        !nested_wire
             .to_ascii_lowercase()
-            .contains("cookie: script-cookie=from-script"),
-        "{nested_wire}"
+            .contains("authorization: bearer opaque-bearer"),
+        "parent bearer auth leaked into pm.sendRequest: {nested_wire}"
     );
     assert!(
         nested_wire
@@ -381,6 +388,17 @@ pm.environment.set("nested-status", nested.code);"#
         nested_wire.contains(r#"{"from":"from-env"}"#),
         "{nested_wire}"
     );
+    let anonymous_wire = anonymous_server.join().unwrap();
+    assert!(
+        anonymous_wire.starts_with("GET /public "),
+        "{anonymous_wire}"
+    );
+    assert!(
+        !anonymous_wire
+            .to_ascii_lowercase()
+            .contains("authorization:"),
+        "parent bearer auth leaked into pm.sendRequest: {anonymous_wire}"
+    );
     let outer_wire = outer_server.join().unwrap();
     assert!(
         outer_wire
@@ -391,6 +409,141 @@ pm.environment.set("nested-status", nested.code);"#
     assert!(
         outer_wire.contains(r#"{"token":"nested-token"}"#),
         "{outer_wire}"
+    );
+}
+
+#[tokio::test]
+async fn postman_subrequests_do_not_inherit_parent_basic_authentication() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (nested_url, nested_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let (outer_url, outer_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        "postman".into(),
+        "Basic isolation".into(),
+    );
+    request.url = outer_url;
+    request.auth_type = rustman_core::domain::request::AuthType::Basic;
+    request.basic_user = "alice".into();
+    request.basic_pass = "secret".into();
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [
+                        format!("await pm.sendRequest(\"{nested_url}/anonymous\");")
+                    ]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: Default::default(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    let nested_wire = nested_server.join().unwrap();
+    assert!(
+        !nested_wire.to_ascii_lowercase().contains("authorization:"),
+        "parent Basic auth leaked into pm.sendRequest: {nested_wire}"
+    );
+    let outer_wire = outer_server.join().unwrap();
+    assert!(
+        outer_wire
+            .to_ascii_lowercase()
+            .contains("authorization: basic "),
+        "the parent request lost its Basic auth: {outer_wire}"
+    );
+}
+
+#[tokio::test]
+async fn postman_subrequests_do_not_inherit_collection_authentication() {
+    let service = Service::in_memory(settings()).unwrap();
+    service.use_in_memory_cookie_vault_for_tests();
+    let (nested_url, nested_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let (outer_url, outer_server) =
+        serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+    let imported = rustman_formats::import::postman::import(&format!(
+        r#"{{
+          "info": {{
+            "name": "Collection auth isolation",
+            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+          }},
+          "auth": {{
+            "type": "bearer",
+            "bearer": [{{"key": "token", "value": "collection-private-token"}}]
+          }},
+          "item": []
+        }}"#
+    ))
+    .unwrap();
+    let collection = imported.collections[0].collection.clone();
+    service
+        .apply(vec![Change::PutCollection(collection.clone())], Origin::Mcp)
+        .await
+        .unwrap();
+    let mut request = rustman_core::domain::collection::SavedRequest::new_in(
+        collection.id.clone(),
+        "Collection auth isolation".into(),
+    );
+    request.url = outer_url;
+    request.postman = Some(Box::new(
+        rustman_core::domain::collection::PostmanRequestMetadata {
+            item: serde_json::json!({
+                "event": [{
+                    "listen": "prerequest",
+                    "script": {"exec": [
+                        format!("await pm.sendRequest(\"{nested_url}/anonymous\");")
+                    ]}
+                }]
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            request: serde_json::json!({"auth": {"type": "inherit"}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        },
+    ));
+
+    let outcome = service
+        .send_draft(
+            request,
+            None,
+            SendRequestOptions::default(),
+            CancellationToken::new(),
+            Origin::Mcp,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.script_error.is_none(), "{:?}", outcome.script_error);
+    let nested_wire = nested_server.join().unwrap();
+    assert!(
+        !nested_wire.to_ascii_lowercase().contains("authorization:"),
+        "Collection auth leaked into pm.sendRequest: {nested_wire}"
+    );
+    let outer_wire = outer_server.join().unwrap();
+    assert!(
+        outer_wire
+            .to_ascii_lowercase()
+            .contains("authorization: bearer collection-private-token"),
+        "the parent request did not inherit Collection auth: {outer_wire}"
     );
 }
 

@@ -147,8 +147,10 @@ impl Service {
     }
 
     /// Runs a real `pm.sendRequest` through the same resolver and transport as
-    /// an ordinary request. The base request preserves inherited collection
-    /// auth, while `skip_scripts` prevents recursive user-script execution.
+    /// an ordinary request. Authentication is never inherited from the calling
+    /// request or its Collection: a script must attach explicit credentials to
+    /// the nested request. `skip_scripts` prevents recursive user-script
+    /// execution.
     pub(crate) async fn send_postman_subrequest(
         &self,
         subrequest: Subrequest,
@@ -168,6 +170,26 @@ impl Service {
         base.method = method;
         base.url = subrequest.url;
         base.params.clear();
+        // A Postman script is executable user content. It must not be able to
+        // turn a trusted request into a credential-forwarding primitive by
+        // calling pm.sendRequest with a different origin.
+        base.auth_type = rustman_core::domain::request::AuthType::None;
+        base.bearer_token.clear();
+        base.basic_user.clear();
+        base.basic_pass.clear();
+        base.digest_user.clear();
+        base.digest_pass.clear();
+        base.ntlm_domain.clear();
+        base.ntlm_user.clear();
+        base.ntlm_pass.clear();
+        base.oauth1 = Default::default();
+        base.oauth_profile_id.clear();
+        base.aws_sigv4 = Default::default();
+        base.api_key_name.clear();
+        base.api_key_value.clear();
+        base.cookie_string.clear();
+        base.jwt_secret.clear();
+        base.jwt_subject.clear();
         base.headers = subrequest
             .headers
             .into_iter()
