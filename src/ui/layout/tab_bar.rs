@@ -492,6 +492,7 @@ fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
         icons::plus().size(ICON_LG),
         IconSize::Medium,
     ))
+    .interaction(iced::mouse::Interaction::Pointer)
     .on_press(Message::Request(RequestMsg::NewTab))
     .on_right_press(Message::Request(RequestMsg::NewTabFromClipboard));
     tooltip(
