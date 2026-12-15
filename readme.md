@@ -11,7 +11,7 @@ I got tired of API clients that want an account, take hundreds of megabytes, and
 - **Both installs, at once.** RustmanX has its own bundle id (`io.github.misswell.rustmanx`), its own executable (`rustmanx`), its own launcher entry and icon, so `Rustman.app` and `RustmanX.app` (or the Linux and Windows equivalents) never overwrite each other and can run side by side.
 - **One workspace.** Both apps use the same data directory (`rustman`, under the platform data dir): the same SQLite database, session and collection git trees. Save a request in either one and the other shows it; the file names inside that directory are the interop contract and stay exactly as Rustman has them.
 - **One writer at a time.** Whichever app holds `rustman.lock` writes; the other opens read-only, says so in the status bar, and follows along. That is the same rule Rustman already had — the shared directory just makes it visible.
-- **Its own update channel.** RustmanX updates from this fork's newest published release only, including prereleases, never upstream's, and only ever replaces its own binary. Point it at another repository of the same shape with `RUSTMANX_UPDATE_REPO=owner/repo`. Its log is `rustmanx.log`, beside the shared database, so the two processes don't interleave.
+- **Its own update channel.** RustmanX updates from this fork's newest published release only, including prereleases, never upstream's, and only ever replaces its own app or binary. Point it at another repository of the same shape with `RUSTMANX_UPDATE_REPO=owner/repo`. Its log is `rustmanx.log`, beside the shared database, so the two processes don't interleave.
 
 The sections after this describe the app both projects share.
 
@@ -139,7 +139,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 Settings → About → Updates checks only [misswell/rustman](https://github.com/misswell/rustman/releases) and installs a newer release in place: **Check for updates**, then **Download and install** with a progress bar, then **Restart to update**. The UI names the download source and always verifies the official release's `SHA256SUMS` before extraction. Downloads use the system proxy and standard proxy environment variables. An explicit `RUSTMANX_UPDATE_PROXY` setting can override proxy selection. The updater never probes local ports and has no public mirror fallback. An older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
 
-On macOS, in-app installation refuses to replace only the executable inside a signed `.app` bundle. That operation invalidates the signature and can deny access to Keychain-backed Cookie encryption keys. Install a newer macOS version by opening the latest signed DMG. Existing Rustman data stays in the shared application-support directory.
+On macOS, an update launched from a signed `.app` bundle downloads the release DMG, verifies it against `SHA256SUMS`, checks the staged app's code signature and Gatekeeper assessment against the running app's signing identity, then replaces the whole bundle and relaunches it. That keeps the signature valid and Keychain-backed Cookie encryption keys accessible. A bundle in a read-only location or with a mismatched/ad-hoc signing identity falls back to the manual DMG instructions; a bare executable run outside an app still updates its binary from the tar.gz archive. Versions before this bundle updater need one manual DMG install before in-app updates resume.
 
 ## Scripting
 
@@ -260,7 +260,7 @@ Package managers should build with `--no-default-features`:
 cargo build --release --no-default-features
 ```
 
-That compiles the in-app updater out: no launch check, no Updates card in Settings → About, no update banner, and none of the code that replaces the running binary. The package manager stays the only thing that changes the installed executable. The default build keeps the updater.
+That compiles the in-app updater out: no launch check, no Updates card in Settings → About, no update banner, and none of the code that replaces the running executable or app bundle. The package manager stays the only thing that changes the installed executable. The default build keeps the updater.
 
 ### Linux system dependencies
 

@@ -1,6 +1,7 @@
 //! In-app self-update from the project's GitHub releases: find a newer
-//! release, download the archive for this platform, swap the running
-//! executable for the binary inside it, and relaunch.
+//! release, download the archive for this platform, install it, and relaunch.
+//! Signed macOS `.app` bundles install the whole app from the release DMG;
+//! other builds swap the running executable and MCP server in place.
 //!
 //! Asset names and the binary name must match what
 //! `.github/workflows/release.yml` publishes. Errors are reported as text at
@@ -8,6 +9,8 @@
 
 mod archive;
 mod error;
+#[cfg(target_os = "macos")]
+mod macos;
 mod proxy;
 mod release;
 mod restart;
@@ -15,6 +18,13 @@ mod restart;
 use error::UpdateError;
 
 pub use restart::restart;
+
+#[cfg(target_os = "macos")]
+fn running_app_bundle() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| macos::app_bundle_root(&exe))
+}
 
 /// The only GitHub repository this build checks and installs from.
 pub const UPDATE_REPO: &str = "misswell/rustman";

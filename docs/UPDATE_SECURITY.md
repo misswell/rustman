@@ -25,6 +25,16 @@ Builds without `self-update` omit the updater.
    bytes (256 MiB maximum) and refuses to extract or replace anything on mismatch.
    A release published before its checksum list is available will fail the check.
    Check again once the release job finishes.
+5. Inside a signed macOS `.app` bundle the selected asset is the release DMG, not
+   the binary tar.gz. After checksum verification the DMG is mounted read-only in a
+   private temporary directory and the single `.app` is copied with `ditto` next to
+   the running bundle. The staged copy must pass `codesign --verify --deep --strict`,
+   Gatekeeper's `spctl --assess --type execute`, and have the same `TeamIdentifier`
+   as the running app before the old bundle is renamed aside and the staged
+   bundle is moved into place. A read-only destination or an ad-hoc/mismatched
+   running identity falls back to the manual DMG message.
+   The relaunch uses `/usr/bin/open -n` on the bundle so LaunchServices starts the
+   signed app normally.
 
 ### Network configuration
 

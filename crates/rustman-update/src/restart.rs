@@ -14,11 +14,42 @@ pub fn restart() -> Result<Infallible, String> {
     }
 
     #[cfg(target_os = "macos")]
+    if let Some(bundle) = crate::running_app_bundle() {
+        // A downloaded bundle is often quarantined, and Gatekeeper would
+        // block the relaunch. Failing to clear it is not fatal: open reports
+        // the real problem if there is one. Launch through LaunchServices so
+        // the new signed app starts as a normal bundle rather than an inner
+        // executable.
+        if let Err(e) = Command::new("/usr/bin/xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(&bundle)
+            .output()
+        {
+            log::warn!("could not clear the quarantine flag: {e}");
+        }
+        return match Command::new("/usr/bin/open")
+            .arg("-n")
+            .arg(&bundle)
+            .status()
+        {
+            Ok(status) if status.success() => std::process::exit(0),
+            Ok(status) => Err(format!(
+                "Failed to relaunch {path}: open exited with {status}",
+                path = bundle.display()
+            )),
+            Err(e) => Err(format!(
+                "Failed to relaunch {path}: {e}",
+                path = bundle.display()
+            )),
+        };
+    }
+
+    #[cfg(target_os = "macos")]
     {
         // A downloaded binary is often quarantined, and Gatekeeper would
         // block the relaunch. Failing to clear it is not fatal: the spawn
         // below reports the real problem if there is one.
-        if let Err(e) = Command::new("xattr")
+        if let Err(e) = Command::new("/usr/bin/xattr")
             .args(["-dr", "com.apple.quarantine"])
             .arg(&exe)
             .output()

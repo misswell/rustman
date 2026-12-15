@@ -19,6 +19,23 @@ const ASSET_EXTENSION: &str = ".tar.gz";
 #[cfg(target_os = "windows")]
 const ASSET_EXTENSION: &str = ".zip";
 
+/// Inside a signed macOS `.app` bundle the updater installs the whole app
+/// from the release DMG; a bare executable and other platforms use the
+/// binary archive.
+#[cfg(target_os = "macos")]
+fn asset_extension() -> &'static str {
+    if crate::running_app_bundle().is_some() {
+        ".dmg"
+    } else {
+        ASSET_EXTENSION
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn asset_extension() -> &'static str {
+    ASSET_EXTENSION
+}
+
 #[derive(Deserialize)]
 struct GhRelease {
     tag_name: String,
@@ -70,7 +87,7 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
     if !version_gt(&latest, current) {
         return Ok(None);
     }
-    let asset = release_asset(&release, target, ASSET_EXTENSION)?;
+    let asset = release_asset(&release, target, asset_extension())?;
     Ok(Some(UpdateInfo {
         version: latest,
         current: current.to_owned(),
@@ -150,7 +167,7 @@ pub(crate) async fn install(
     )
     .await?;
     verify(&archive, &asset.name, expected)?;
-    tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
+    tokio::task::spawn_blocking(move || archive::install(&archive)).await??;
     Ok(update.version.clone())
 }
 
@@ -522,6 +539,17 @@ mod tests {
             let picked = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz").unwrap();
             assert_eq!(picked.name, "RustmanX-macos-universal.tar.gz");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_bundle_install_picks_the_dmg() {
+        let assets = [
+            asset("RustmanX-macos-universal.tar.gz"),
+            asset("RustmanX-macos-universal.dmg"),
+        ];
+        let picked = pick_asset(&assets, "1.2.3", "macos-universal", ".dmg").unwrap();
+        assert_eq!(picked.name, "RustmanX-macos-universal.dmg");
     }
 
     #[test]
