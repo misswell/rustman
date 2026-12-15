@@ -139,6 +139,8 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 Settings → About → Updates checks only [misswell/rustman](https://github.com/misswell/rustman/releases) and installs a newer release in place: **Check for updates**, then **Download and install** with a progress bar, then **Restart to update**. The UI names the download source and always verifies the official release's `SHA256SUMS` before extraction. Downloads use the system proxy and standard proxy environment variables. An explicit `RUSTMANX_UPDATE_PROXY` setting can override proxy selection. The updater never probes local ports and has no public mirror fallback. An older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
 
+On macOS, in-app installation refuses to replace only the executable inside a signed `.app` bundle. That operation invalidates the signature and can deny access to Keychain-backed Cookie encryption keys. Install a newer macOS version by opening the latest signed DMG. Existing Rustman data stays in the shared application-support directory.
+
 ## Scripting
 
 ![Rustman Scripting](docs/rustman-scripting.png)

@@ -8,6 +8,11 @@ pub(crate) enum UpdateError {
     #[cfg(not(target_os = "macos"))]
     #[error("{0}")]
     Unsupported(String),
+    #[cfg(target_os = "macos")]
+    #[error(
+        "Rustman is running from a signed macOS app. Download and open the latest DMG to replace the whole app bundle safely. Replacing only the executable would invalidate its signature and may deny access to saved encryption keys."
+    )]
+    MacosAppBundle,
     #[error("release {release} has no 'RustmanX-{target}{extension}' asset")]
     NoAsset {
         release: String,

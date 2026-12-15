@@ -20,6 +20,10 @@ const MCP_BIN_NAME: &str = "rustman-mcp.exe";
 /// running executable. Blocking: decompression and file I/O.
 pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> {
     let current = std::env::current_exe()?;
+    #[cfg(target_os = "macos")]
+    if running_inside_macos_app_bundle(&current) {
+        return Err(UpdateError::MacosAppBundle);
+    }
     let dir = current.parent().ok_or(UpdateError::NoExeDir)?;
     let tmp = dir.join(".rustmanx-update.tmp");
     extract_binary(archive, &tmp)?;
@@ -59,6 +63,14 @@ pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> 
     let _ = std::fs::remove_file(&mcp_tmp);
     let _ = std::fs::remove_file(&mcp_backup);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn running_inside_macos_app_bundle(exe: &Path) -> bool {
+    exe.ancestors().any(|part| {
+        part.extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
+    })
 }
 
 fn install_sibling(tmp: &Path, destination: &Path) -> Result<(), UpdateError> {
@@ -265,6 +277,17 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_signed_app_bundle_is_never_patched_by_replacing_one_binary() {
+        assert!(running_inside_macos_app_bundle(Path::new(
+            "/Applications/RustmanX.app/Contents/MacOS/rustmanx"
+        )));
+        assert!(!running_inside_macos_app_bundle(Path::new(
+            "/usr/local/bin/rustmanx"
+        )));
     }
 
     #[test]
