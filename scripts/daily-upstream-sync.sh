@@ -4,19 +4,26 @@
 #
 #   upstream (rust-man-org/rustman, master)  →  origin (misswell/rustman, master)
 #
-# What it does, in order, and stops dead at the first failure:
+# What it does, in order, and stops dead at the first real failure:
 #   1. Refuses to run on a dirty worktree or a parallel run (lock dir).
-#   2. Fetches both remotes. If upstream/master already equals origin/master: no-op.
-#   3. Fast-forwards master onto upstream/master (merge commit only if the fork
-#      has its own commits). A merge conflict aborts the merge and exits 3 — it
-#      never auto-resolves upstream code.
-#   4. Derives the release tag from the merged Cargo.toml version:
+#   2. Fetches both remotes. "New upstream work" means commits reachable from
+#      upstream/master but not from master. A fork that runs ahead of upstream
+#      is the normal state and must not look like new upstream work, so the
+#      comparison is by ancestry, never by "the two heads differ".
+#   3. No such commits → RESULT=noop, nothing pushed, nothing released.
+#   4. Otherwise merges upstream/master into master (fast-forward when possible,
+#      merge commit when the fork has its own commits). A conflict aborts the
+#      merge and exits 3 — upstream code is never auto-resolved.
+#   5. Derives the release tag from the merged Cargo.toml version:
 #        v<version>            when upstream itself has that tag on an ancestor
 #                              commit (we mirror its stable release)
 #        v<version>-fork.<day> otherwise (date-stamped, never collides)
-#   5. Pushes master and the tag, which triggers .github/workflows/release.yml.
-#   6. Waits for that run (default 60 min), then verifies the release assets
-#      the in-app updater and the downloads page need.
+#      A `-fork.` tag is not a beta tag, so the Release workflow publishes it
+#      rather than keeping it a prerelease.
+#   6. Pushes master and the tag, which triggers .github/workflows/release.yml.
+#   7. Waits for that run (default 60 min; one retry when a queued runner was
+#      dropped), then verifies every asset the updater and the downloads page
+#      need.
 #
 # Usage:  scripts/daily-upstream-sync.sh [--dry-run]
 #
@@ -25,6 +32,11 @@
 #
 # Exit codes: 0 done/no-op, 2 preflight, 3 merge conflict, 4 workflow failed,
 #             5 release assets missing, 6 workflow never appeared.
+#
+# Secrets: the Release workflow fails fast when one of the six Developer ID /
+# Apple ID secrets is missing, and treats APPLE_API_KEY, APPLE_API_KEY_ID and
+# APPLE_API_ISSUER as optional (API-key notarization when all three exist). This
+# script only reports what is unset; it never blocks a merge because of it.
 
 set -euo pipefail
 
@@ -72,36 +84,47 @@ git fetch --quiet "$UPSTREAM_REMOTE" --tags 2>/dev/null || true
 git rev-parse --verify --quiet "$UPSTREAM_REMOTE/$BRANCH" >/dev/null \
   || die 2 "remote branch $UPSTREAM_REMOTE/$BRANCH missing; check 'git remote -v'"
 
-UPSTREAM_SHA="$(git rev-parse "$UPSTREAM_REMOTE/$BRANCH")"
-ORIGIN_SHA="$(git rev-parse "$ORIGIN_REMOTE/$BRANCH" 2>/dev/null || echo none)"
-say "upstream $UPSTREAM_REMOTE/$BRANCH = $UPSTREAM_SHA"
-say "origin   $ORIGIN_REMOTE/$BRANCH = $ORIGIN_SHA"
-
-if [ "$UPSTREAM_SHA" = "$ORIGIN_SHA" ]; then
-  say "RESULT=noop reason=upstream-not-advanced"
-  say "SUMMARY: no new upstream commits; nothing merged, nothing released"
-  exit 0
-fi
-
-# ── merge ───────────────────────────────────────────────────────────────────
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$CURRENT_BRANCH" != "$BRANCH" ]; then
   git checkout --quiet "$BRANCH"
 fi
+HEAD_BEFORE="$(git rev-parse HEAD)"
 
-if git merge-base --is-ancestor "$ORIGIN_SHA" "$UPSTREAM_SHA"; then
-  git merge --quiet --ff-only "$UPSTREAM_SHA"
-  MERGE_KIND="fast-forward"
-else
-  say "fork has local commits; merging upstream into $BRANCH"
-  if ! git merge --no-edit "$UPSTREAM_SHA" >/dev/null 2>&1; then
-    CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
-    git merge --abort
-    die 3 "merge conflict, merge aborted; resolve by hand. Files: $CONFLICTS"
+UPSTREAM_SHA="$(git rev-parse "$UPSTREAM_REMOTE/$BRANCH")"
+ORIGIN_SHA="$(git rev-parse "$ORIGIN_REMOTE/$BRANCH" 2>/dev/null || echo none)"
+NEW_UPSTREAM="$(git rev-list --count "$HEAD_BEFORE..$UPSTREAM_SHA")"
+BEHIND_ORIGIN="$(git rev-list --count "$HEAD_BEFORE..$ORIGIN_REMOTE/$BRANCH" 2>/dev/null || echo 0)"
+
+say "upstream $UPSTREAM_REMOTE/$BRANCH = $UPSTREAM_SHA"
+say "origin   $ORIGIN_REMOTE/$BRANCH = $ORIGIN_SHA"
+say "commits in upstream not in $BRANCH = $NEW_UPSTREAM, commits behind origin = $BEHIND_ORIGIN"
+
+if [ "$NEW_UPSTREAM" = 0 ]; then
+  # Still fast-forward to origin if someone else pushed; that is not a release.
+  if [ "$BEHIND_ORIGIN" != 0 ]; then
+    git merge --quiet --ff-only "$ORIGIN_REMOTE/$BRANCH"
+    say "RESULT=noop reason=upstream-has-nothing-new"
+    say "SUMMARY: fast-forwarded to $ORIGIN_REMOTE/$BRANCH $ORIGIN_SHA; no new upstream commits, nothing released"
+    exit 0
   fi
-  MERGE_KIND="merge-commit"
+  say "RESULT=noop reason=upstream-has-nothing-new"
+  say "SUMMARY: upstream $UPSTREAM_SHA contributes 0 commits to $BRANCH; nothing merged, nothing released"
+  exit 0
 fi
 
+# ── merge ───────────────────────────────────────────────────────────────────
+if [ "$BEHIND_ORIGIN" != 0 ]; then
+  git merge --quiet --ff-only "$ORIGIN_REMOTE/$BRANCH"
+fi
+
+MERGE_KIND="merge-or-fast-forward"
+if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
+  MERGE_KIND="already-contains-upstream"
+elif ! git merge --no-edit "$UPSTREAM_SHA" >/dev/null 2>&1; then
+  CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+  git merge --abort
+  die 3 "merge conflict, merge aborted; resolve by hand. Files: $CONFLICTS"
+fi
 NEW_HEAD="$(git rev-parse HEAD)"
 say "merged ($MERGE_KIND) -> $NEW_HEAD"
 
@@ -112,7 +135,7 @@ VERSION="$(awk '
   inblock && /^version = / { gsub(/^version = "/, ""); gsub(/"$/, ""); print; exit }
 ' Cargo.toml)"
 
-[ -n "$VERSION" ] || { git reset --hard --quiet "$ORIGIN_SHA"; die 2 "could not read [workspace.package] version from Cargo.toml"; }
+[ -n "$VERSION" ] || { git reset --hard --quiet "$HEAD_BEFORE"; die 2 "could not read [workspace.package] version from Cargo.toml"; }
 
 DAY="$(date +%Y%m%d)"
 BASE_TAG="v$VERSION"
@@ -120,7 +143,8 @@ TAG=""
 
 remote_tag_sha() { git ls-remote --tags "$1" "refs/tags/$2" 2>/dev/null | awk '{print $1}' | head -1; }
 
-# Mirror upstream's stable tag only when upstream really has it on an ancestor.
+# Mirror upstream's stable tag only when upstream really has it on an ancestor
+# commit and the fork has not published it yet.
 if UP_TAG_SHA="$(remote_tag_sha "$UPSTREAM_REMOTE" "$BASE_TAG")" && [ -n "$UP_TAG_SHA" ]; then
   if git merge-base --is-ancestor "$UP_TAG_SHA" "$NEW_HEAD" \
      && [ -z "$(remote_tag_sha "$ORIGIN_REMOTE" "$BASE_TAG")" ]; then
@@ -141,31 +165,24 @@ say "version=$VERSION tag=$TAG"
 
 if [ "$DRY_RUN" = 1 ]; then
   say "RESULT=dry-run would push $BRANCH and $TAG to $SLUG"
-  # Leave the worktree as we found it.
-  git reset --quiet --hard "$ORIGIN_SHA"
-  say "SUMMARY: dry run; upstream had new commits, merge and release verified locally"
+  git reset --quiet --hard "$HEAD_BEFORE"
+  say "SUMMARY: dry run; upstream has $NEW_UPSTREAM new commit(s), merge and tag math verified locally"
   exit 0
 fi
 
 # ── push ───────────────────────────────────────────────────────────────────
 git push "$ORIGIN_REMOTE" "$BRANCH"
 
-# A workflow that asks for a secret this fork doesn't have would fail every job
-# it needs. Push the merged branch anyway (the fork has to stay current), but
-# don't cut a release guaranteed to go red.
-WORKFLOW_FILE=".github/workflows/release.yml"
-NEEDED="$(grep -oE 'secrets\.([A-Za-z0-9_]+)' "$WORKFLOW_FILE" 2>/dev/null \
-          | sed 's/^secrets\.//' | sort -u | grep -vx 'GITHUB_TOKEN' || true)"
-if [ -n "$NEEDED" ]; then
-  HAVE="$(gh secret list --repo "$SLUG" --json name --jq '.[].name' 2>/dev/null || true)"
-  MISSING=""
-  for s in $NEEDED; do
-    printf '%s\n' "$HAVE" | grep -Fxq "$s" || MISSING="$MISSING $s"
-  done
-  if [ -n "$MISSING" ]; then
-    say "RESULT=merged-no-release"
-    die 7 "pushed $BRANCH, skipped the release: $WORKFLOW_FILE needs secrets not set on $SLUG:$MISSING"
-  fi
+# Informational only: the workflow itself refuses to publish without the six
+# Developer ID / Apple ID secrets, and treats the API-key trio as optional.
+HAVE_SECRETS="$(gh secret list --repo "$SLUG" --json name --jq '.[].name' 2>/dev/null || true)"
+MISSING_MANDATORY=""
+for s in APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_DEVELOPER_ID \
+         APPLE_TEAM_ID APPLE_ID APPLE_APP_SPECIFIC_PASSWORD; do
+  printf '%s\n' "$HAVE_SECRETS" | grep -Fxq "$s" || MISSING_MANDATORY="$MISSING_MANDATORY $s"
+done
+if [ -n "$MISSING_MANDATORY" ]; then
+  say "note: signing secrets unset on $SLUG:$MISSING_MANDATORY (the macOS job will fail fast)"
 fi
 
 git tag -f "$TAG" "$NEW_HEAD" >/dev/null
@@ -180,8 +197,6 @@ find_run() {
     --jq "[.[] | select(.workflowName == \"$WORKFLOW_NAME\" and (.headBranch == \"$TAG\" or .headSha == \"$NEW_HEAD\"))][0].databaseId // empty"
 }
 
-# A tag-triggered run reports the tag in headBranch, but the tag and the commit
-# both identify it; match either so a naming difference can't hide it.
 deadline=$(( $(date +%s) + 150 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
   RUN_ID="$(find_run)"
@@ -189,9 +204,9 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 10
 done
 
-# A fork's workflows are only indexed after its first push, so the tag push that
-# happens on the very first run can be dropped. Dispatch the same version by hand
-# instead; the workflow derives the identical tag, so it stays idempotent.
+# The tag push is the documented trigger; dispatch the same version by hand if
+# nothing appeared, which stays idempotent because the workflow derives the tag
+# from the version it is given.
 if [ -z "$RUN_ID" ]; then
   say "tag push produced no run; dispatching $WORKFLOW_NAME by hand"
   gh workflow run "$WORKFLOW_NAME" --repo "$SLUG" -f "version=$VERSION" >/dev/null
@@ -243,29 +258,25 @@ ASSETS="$(gh release view "$TAG" --repo "$SLUG" --json assets --jq '.assets[].na
 [ -n "$ASSETS" ] || die 5 "release $TAG has no assets"
 
 MISSING=""
-for want in SHA256SUMS \
-            RustmanX-linux-x86_64.tar.gz \
-            RustmanX-linux-aarch64.tar.gz \
-            rustman-cli-x86_64-linux.tar.gz \
-            rustman-cli-aarch64-linux.tar.gz \
-            rustman-mcp-x86_64-linux.tar.gz \
-            rustman-mcp-aarch64-linux.tar.gz \
-            RustmanX-macos-universal.dmg \
-            RustmanX-macos-universal.tar.gz \
-            rustman-cli-universal-macos.tar.gz \
-            rustman-mcp-universal-macos.tar.gz \
-            RustmanX-windows-x86_64.zip \
-            RustmanX-windows-aarch64.zip \
-            rustman-cli-x86_64-windows.zip \
-            rustman-cli-aarch64-windows.zip \
-            rustman-mcp-x86_64-windows.zip \
-            rustman-mcp-aarch64-windows.zip; do
-  printf '%s\n' "$ASSETS" | grep -Fxq "$want" || MISSING="$MISSING $want"
-done
-[ -z "$MISSING" ] || die 5 "release $TAG is missing:$MISSING"
+need() { printf '%s\n' "$ASSETS" | grep -Eq "$1" || MISSING="$MISSING $2"; }
+
+# Match by shape, not by exact filename: the app and its archives have been
+# renamed before, and the workflow derives asset names from the crate name.
+need '^SHA256SUMS$'                                  'SHA256SUMS'
+need 'linux-x86_64\.tar\.gz$'                        'linux-x86_64 archive'
+need 'linux-aarch64\.tar\.gz$'                       'linux-aarch64 archive'
+need 'macos-universal\.dmg$'                         'macos-universal.dmg'
+need 'macos-universal\.tar\.gz$'                     'macos-universal.tar.gz'
+need 'windows-x86_64\.zip$'                          'windows-x86_64 zip'
+need 'windows-aarch64\.zip$'                         'windows-aarch64 zip'
+need 'cli-x86_64-linux\.tar\.gz$'                    'cli linux x86_64'
+need 'cli-universal-macos\.tar\.gz$'                 'cli macos universal'
+need 'mcp-universal-macos\.tar\.gz$'                 'mcp macos universal'
+need 'mcp-x86_64-windows\.zip$'                      'mcp windows x86_64'
+[ -z "$MISSING" ] || die 5 "release $TAG is missing:$MISSING (assets: $(printf '%s ' $ASSETS))"
 
 URL="https://github.com/$SLUG/releases/tag/$TAG"
 COMMIT_URL="https://github.com/$SLUG/commit/$NEW_HEAD"
 say "RESULT=released tag=$TAG"
-say "SUMMARY: merged $MERGE_KIND upstream $UPSTREAM_SHA into $BRANCH, released $TAG, $URL"
+say "SUMMARY: merged $MERGE_KIND $NEW_UPSTREAM upstream commit(s) $UPSTREAM_SHA into $BRANCH, released $TAG, $URL"
 say "COMMIT: $COMMIT_URL"
