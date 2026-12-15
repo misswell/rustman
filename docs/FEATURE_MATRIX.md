@@ -23,6 +23,6 @@
 
 ## 验证记录
 
-基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。Phase 2.1.2 门禁来自 Linux CI 日志，为 38 个测试套件，默认特性 1294 通过，无默认特性 1287 通过，两者均 0 失败、15 忽略。Workspace 严格 Clippy `-D warnings` 与 `cargo fmt --all -- --check` 通过。macOS Keychain 原生往返测试另行执行通过；Windows 与 Linux 原生凭据库、Unix rlimit、Windows Job Object 和 WebSocket 复杂认证仍未实测。JavaScript Helper Process 的协议、崩溃恢复和隔离见 [ADR](ADR-JAVASCRIPT-RUNTIME.md)。
+基线 `21cd828` 为 28 个测试套件、994 项通过、0 项失败、12 项忽略。Phase 2.1.2 门禁来自 Linux CI 日志，为 38 个测试套件，默认特性 1300 通过，无默认特性 1293 通过，两者均 0 失败、15 忽略。Workspace 严格 Clippy `-D warnings` 与 `cargo fmt --all -- --check` 通过。macOS Keychain 原生往返测试另行执行通过；Windows 与 Linux 原生凭据库、Unix rlimit、Windows Job Object 和 WebSocket 复杂认证仍未实测。JavaScript Helper Process 的协议、崩溃恢复和隔离见 [ADR](ADR-JAVASCRIPT-RUNTIME.md)。
 
 旧文件及导出的 golden 保持为兼容性依据。性能基准应在同一构建配置、同一平台用 `src/app/boot/bench.rs` 的场景对比。基线直接复制默认工作区时遇到套接字文件，无法取得该工作区的性能数据。
