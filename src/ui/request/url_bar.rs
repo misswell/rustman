@@ -24,6 +24,7 @@ use crate::ui::theme::{
     CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
     TEXT_SM, Tokens, line,
 };
+use crate::ui::widgets::text_area;
 
 /// Widget id of the URL editor, for Ctrl+L focus.
 pub const URL_EDITOR_ID: &str = "url-bar";
@@ -138,6 +139,13 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
     let blurred = Message::Request(RequestMsg::UrlFocusChanged(false));
     let viewport = responsive(move |size| {
         let expanded_height = expanded.then(|| expanded_height(&tab.url, size.width));
+        // A fixed height draws the paragraph from its padding's top edge, not
+        // from the middle: giving the editor the whole strip rode a one-line
+        // URL high and left the slack below it. Size the editor by the text it
+        // holds and let the centred container below place it on the midline.
+        let editor_height = expanded_height.map(|field| {
+            (LINE_MD * wrapped_lines(&tab.url, size.width) as f32 + 2.0 * SPACE_XS).min(field)
+        });
         let editor = text_editor(&tab.url_editor)
             .id(URL_EDITOR_ID)
             .placeholder(t.tr(
@@ -148,11 +156,7 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
             .font(MONO)
             .size(TEXT_MD)
             .line_height(line(LINE_MD))
-            .height(if let Some(height) = expanded_height {
-                Length::Fixed(height)
-            } else {
-                Length::Shrink
-            })
+            .height(editor_height.map_or(Length::Shrink, Length::Fixed))
             .padding([SPACE_XS, SPACE_LG])
             .wrapping(if expanded {
                 Wrapping::WordOrGlyph
@@ -219,26 +223,24 @@ fn url_field_border(t: &Tokens, expanded: bool, hovered: bool) -> Color {
 /// [`URL_MAX_HEIGHT`] the editor scrolls inside instead of pushing the page
 /// down further.
 fn expanded_height(url: &str, width: f32) -> f32 {
-    let available = (width - 2.0 * SPACE_LG - 2.0).max(TEXT_MD);
-    let lines = url
-        .lines()
-        .map(|line| ((text_width(line) / available).ceil() as usize).max(1))
-        .sum::<usize>()
-        .max(1);
+    let lines = wrapped_lines(url, width);
     (LINE_MD * lines as f32 + (CONTROL_XL - LINE_MD)).min(URL_MAX_HEIGHT)
+}
+
+/// Wrapped display lines the editor will need for `url` in a field `width`
+/// wide. Both the strip's height and the editor's own box are derived from
+/// this, so the text and the field cannot disagree about how many lines there
+/// are.
+fn wrapped_lines(url: &str, width: f32) -> usize {
+    text_area::wrapped_lines(url, width - 2.0 * SPACE_LG - 2.0, TEXT_MD)
+}
+
+fn text_width(text: &str) -> f32 {
+    text_area::text_width(text, TEXT_MD)
 }
 
 fn url_scroll_id(tab: &RequestTabState) -> Id {
     Id::from(format!("url-scroll-{}", tab.id))
-}
-
-fn text_width(text: &str) -> f32 {
-    // JetBrains Mono advances ASCII by 0.6 em. Allow for wider fallback glyphs
-    // so addresses with Unicode paths still have room to scroll to the end.
-    text.chars()
-        .map(|c| if c.is_ascii() { 0.6 } else { 1.25 })
-        .sum::<f32>()
-        * TEXT_MD
 }
 
 pub(crate) fn reveal_cursor(tab: &RequestTabState, url: &str) -> Task<Message> {
@@ -921,9 +923,15 @@ mod tests {
             Outcome::Some(target) => target,
             _ => panic!("the expanded URL editor is on screen"),
         };
-        assert_eq!(
-            target.height, scroll.bounds.height,
-            "the textarea fills the expanded field"
+        assert!(
+            target.height <= scroll.bounds.height,
+            "the textarea grows with the field but never past it: editor={target:?}, field={:?}",
+            scroll.bounds
+        );
+        assert!(
+            (target.center().y - scroll.bounds.center().y).abs() < 0.5,
+            "the wrapped text sits on the field's midline: editor={target:?}, field={:?}",
+            scroll.bounds
         );
     }
 
@@ -1003,8 +1011,13 @@ mod tests {
             _ => panic!("the expanded URL editor is on screen"),
         };
         assert_eq!(
-            target.height, CONTROL_XL,
-            "the editor itself fills the expanded row"
+            target.height,
+            LINE_MD + 2.0 * SPACE_XS,
+            "the editor is sized by its one line, not the whole row"
+        );
+        assert!(
+            (target.center().y - CONTROL_XL / 2.0).abs() < 0.5,
+            "the focused one-line URL keeps the strip's vertical center: {target:?}"
         );
         let expanded_point = target.center();
         let mut messages = Vec::new();

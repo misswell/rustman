@@ -14,8 +14,8 @@ use crate::message::{AppMsg, FormatTarget, Message, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
 use crate::state::tabs::{
-    AUTH_ROW_ID, EditKind, Keeps, RequestTabState, WsDraftKind, WsFilter, body_syntax,
-    editor_message_edits_content,
+    AUTH_ROW_ID, EditKind, HeaderValueEditor, Keeps, RequestTabState, WsDraftKind, WsFilter,
+    body_syntax, editor_message_edits_content,
 };
 use rustman_core::text::human_size;
 
@@ -129,6 +129,18 @@ fn row_mut<'a>(
     id: &str,
 ) -> Option<&'a mut crate::domain::request::KeyValue> {
     rows.iter_mut().find(|r| r.id == id)
+}
+
+/// The canonical value of the headers row `id`, including the mirrored auth
+/// row. `None` when a stale click names a row that is already gone.
+fn header_value(tab: &RequestTabState, id: &str) -> Option<String> {
+    if id == AUTH_ROW_ID {
+        return tab.auth_header_row().map(|(_, value)| value);
+    }
+    tab.headers
+        .iter()
+        .find(|header| header.id == id)
+        .map(|header| header.value.clone())
 }
 
 /// Rewrites an open bulk editor from its rows after they changed outside
@@ -304,6 +316,9 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
 fn walk_history(state: &mut AppState, forward: bool) {
     let tab = state.tabs.active_tab_mut();
     if tab.step_history(forward) {
+        // The expanded value editor was seeded from the row as it was before
+        // the step; its text no longer matches the restored row.
+        tab.header_value_editor = None;
         tab.modified = match &tab.saved_as {
             Some(link) => !crate::app::tree::saved_request(&state.requests, link)
                 .is_some_and(|saved| tab.matches_saved(Some(saved))),
@@ -668,6 +683,15 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.headers.remove(i);
                 tab.modified = true;
             }
+            // The row the editor was seeded from is gone; the editor has
+            // nothing left to write back into.
+            if tab
+                .header_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == id)
+            {
+                tab.header_value_editor = None;
+            }
         }
         RequestMsg::HeaderToggled(id) => {
             if let Some(header) = row_mut(&mut tab.headers, &id) {
@@ -755,6 +779,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::HeadersBulkToggle => {
+            // The table unmounts while the bulk editor is up, and with it the
+            // expanded value cell.
+            tab.header_value_editor = None;
             toggle_bulk_editor(&mut tab.headers_bulk, &tab.headers, false);
         }
         RequestMsg::HeadersBulkEdited(action) => {
@@ -765,6 +792,79 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     tab.headers = parse_bulk_kv(&content.text(), false);
                     tab.modified = true;
                 }
+            }
+        }
+        // A header value as a wrapped textarea. The row keeps the canonical
+        // value; the editor is seeded from it and writes back on every edit.
+        RequestMsg::HeaderValueEditStarted(id) => {
+            if tab
+                .header_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == id)
+            {
+                return Task::none();
+            }
+            let Some(value) = header_value(&tab, &id) else {
+                return Task::none();
+            };
+            // A value too large for an inline cell stays a preview: seeding
+            // the editor would shape megabytes on the UI thread.
+            if !crate::ui::request::cell::is_inline(&value) {
+                return Task::none();
+            }
+            tab.header_value_editor = Some(HeaderValueEditor::open(&id, &value));
+            return iced::widget::operation::focus(crate::ui::request::headers::value_editor_id(
+                &id,
+            ));
+        }
+        RequestMsg::HeaderValueEdited(id, action) => {
+            use iced::widget::text_editor::{Action, Edit};
+            let Some(editor) = tab
+                .header_value_editor
+                .as_mut()
+                .filter(|editor| editor.row == id)
+            else {
+                return Task::none();
+            };
+            let edits = action.is_edit();
+            match action {
+                // Header values are single-line on the wire: Enter would only
+                // add a break the request cannot send.
+                Action::Edit(Edit::Enter) => return Task::none(),
+                // Terminal copies bring line breaks along; a wrapped value
+                // that keeps them would break the header, so drop them like
+                // the URL bar does.
+                Action::Edit(Edit::Paste(text)) => {
+                    let clean = text.replace("\r\n", "").replace(['\r', '\n'], "");
+                    editor
+                        .content
+                        .perform(Action::Edit(Edit::Paste(Arc::new(clean))));
+                }
+                action => editor.content.perform(action),
+            }
+            if !edits {
+                return Task::none();
+            }
+            let value = editor.content.text();
+            if id == AUTH_ROW_ID {
+                if let Some((_, old)) = tab.auth_header_row()
+                    && value != old
+                {
+                    tab.set_auth_value(&value);
+                    tab.modified = true;
+                }
+            } else if let Some(header) = row_mut(&mut tab.headers, &id) {
+                header.value = value;
+                tab.modified = true;
+            }
+        }
+        RequestMsg::HeaderValueEditEnded(id) => {
+            if tab
+                .header_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == id)
+            {
+                tab.header_value_editor = None;
             }
         }
         RequestMsg::ParamsBulkToggle => {
@@ -1446,6 +1546,24 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         }
         M::HeaderValueChanged(id, v) => {
             row(&tab.headers, id).map_or(Skip, |r| field(&r.value, v, K::HeaderValue(id.clone())))
+        }
+        // The textarea writes back into the same field `HeaderValueChanged`
+        // edits, so it checkpoints the same way: only content edits mark a
+        // step, and a click or selection adds none.
+        M::HeaderValueEdited(id, action) => {
+            let open = tab
+                .header_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == *id);
+            match action {
+                _ if !open => Skip,
+                // The handler drops Enter; it must not leave an undo step
+                // for an edit that never lands.
+                Action::Edit(Edit::Enter) => Skip,
+                Action::Edit(Edit::Paste(_)) => Discrete(Keeps::Fields),
+                action if action.is_edit() => Coalesce(K::HeaderValue(id.clone()), Keeps::Fields),
+                _ => Skip,
+            }
         }
         M::ParamKeyChanged(id, v) => {
             row(&tab.params, id).map_or(Skip, |r| field(&r.key, v, K::ParamKey(id.clone())))
@@ -2692,6 +2810,100 @@ mod undo_tests {
         assert!(
             state.tabs.active_tab().headers.is_empty(),
             "one undo takes the row and its typing"
+        );
+    }
+
+    /// The value cell opens as a wrapped textarea seeded from the row, with
+    /// the caret after the text, and every edit writes back: the row, not the
+    /// editor, stays canonical.
+    #[test]
+    fn a_header_value_opens_as_a_textarea_and_writes_back() {
+        use iced::widget::text_editor::{Action, Edit};
+        let (_dir, mut state) = app();
+        state.tabs.active_tab_mut().headers.push(KeyValue {
+            id: "h".into(),
+            key: "Authorization".into(),
+            value: "Bearer abc".into(),
+            enabled: true,
+        });
+        send(&mut state, RequestMsg::HeaderValueEditStarted("h".into()));
+        let tab = state.tabs.active_tab();
+        let editor = tab
+            .header_value_editor
+            .as_ref()
+            .expect("the clicked cell opens");
+        assert_eq!(editor.row, "h");
+        assert_eq!(editor.content.text(), "Bearer abc");
+
+        send(
+            &mut state,
+            RequestMsg::HeaderValueEdited("h".into(), Action::Edit(Edit::Insert('x'))),
+        );
+        let tab = state.tabs.active_tab();
+        assert_eq!(
+            tab.headers[0].value, "Bearer abcx",
+            "the caret opens after the text, and the edit lands in the row"
+        );
+        assert!(tab.modified);
+    }
+
+    /// A header cannot carry a line break: Enter never lands and pasted
+    /// breaks are dropped, so the value stays sendable.
+    #[test]
+    fn header_value_textarea_stays_one_line() {
+        use iced::widget::text_editor::{Action, Edit};
+        let (_dir, mut state) = app();
+        state.tabs.active_tab_mut().headers.push(KeyValue {
+            id: "h".into(),
+            key: "Authorization".into(),
+            value: "abc".into(),
+            enabled: true,
+        });
+        send(&mut state, RequestMsg::HeaderValueEditStarted("h".into()));
+        send(
+            &mut state,
+            RequestMsg::HeaderValueEdited("h".into(), Action::Edit(Edit::Enter)),
+        );
+        send(
+            &mut state,
+            RequestMsg::HeaderValueEdited(
+                "h".into(),
+                Action::Edit(Edit::Paste(Arc::new("a\r\nb".into()))),
+            ),
+        );
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.headers[0].value, "abcab");
+    }
+
+    #[test]
+    fn leaving_the_header_value_collapses_it() {
+        let (_dir, mut state) = app();
+        state.tabs.active_tab_mut().headers.push(KeyValue {
+            id: "h".into(),
+            key: "K".into(),
+            value: "v".into(),
+            enabled: true,
+        });
+        send(&mut state, RequestMsg::HeaderValueEditStarted("h".into()));
+        send(&mut state, RequestMsg::HeaderValueEditEnded("h".into()));
+        assert!(state.tabs.active_tab().header_value_editor.is_none());
+    }
+
+    /// A value too big for an inline cell keeps its preview row: seeding the
+    /// editor would shape it on the UI thread.
+    #[test]
+    fn a_value_too_big_for_a_cell_stays_a_preview() {
+        let (_dir, mut state) = app();
+        state.tabs.active_tab_mut().headers.push(KeyValue {
+            id: "h".into(),
+            key: "K".into(),
+            value: "x".repeat(crate::consts::INLINE_LIMIT + 1),
+            enabled: true,
+        });
+        send(&mut state, RequestMsg::HeaderValueEditStarted("h".into()));
+        assert!(
+            state.tabs.active_tab().header_value_editor.is_none(),
+            "no textarea for a value the table shows as a preview"
         );
     }
 

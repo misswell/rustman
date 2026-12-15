@@ -196,7 +196,9 @@ reqwest's top-level error message echoes the request URL, which can carry a secr
 
 The URL bar shows the expanded URL under the field, so you see what `{{variable}}` resolves to before you send. The preview and the wire both go through `rustman_core::template::resolve_url`, so they can't disagree.
 
-The URL editor stays on one line. Its viewport scrolls horizontally with a wheel, trackpad or a selection dragged to an edge. The editor still routes cURL and HTTPie pastes to the importer before the clipboard contents enter the field.
+The URL editor is one line while at rest. Focusing it grows it into a wrapped textarea and losing focus collapses it back; Enter is dropped either way, and the viewport scrolls horizontally with a wheel, trackpad or a selection dragged to an edge. The editor still routes cURL and HTTPie pastes to the importer before the clipboard contents enter the field.
+
+Header values are edited the same way. Clicking a value cell opens a wrapped textarea seeded from the row (the caret lands after the text), the table row grows to the wrapped height, and the editor scrolls inside past 120 px. The row keeps the canonical value: every edit writes back, and leaving the cell collapses it. A header value is one line on the wire, so Enter is dropped and pasted line breaks are stripped; values too large for an inline cell keep their preview row instead.
 
 ### Interface language
 

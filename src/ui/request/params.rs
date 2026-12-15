@@ -19,6 +19,7 @@ const ACTIONS: Actions<Message> = Actions {
     remove: |i| Message::Request(RequestMsg::ParamRemoved(i)),
     append: |field, s| Message::Request(RequestMsg::ParamAppended(field, s)),
     paste: Message::pasted,
+    value_press: None,
 };
 
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
@@ -37,6 +38,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
             enabled: p.enabled,
             key: std::borrow::Cow::Borrowed(p.key.as_str()),
             value: std::borrow::Cow::Borrowed(p.value.as_str()),
+            value_editor: None,
             suffix: None,
         })
         .collect();

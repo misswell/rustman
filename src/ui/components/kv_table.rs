@@ -1,10 +1,11 @@
 //! Key-value tables (params, headers): 32 px rows, a checkbox column, the
 //! key at 35 %, the value after a hairline, delete on hover, and a trailing
-//! placeholder row that turns into a real row as soon as it is typed in.
+//! placeholder row that turns into a real row as soon as it is typed in. A
+//! row whose value is open as a textarea grows to the text instead.
 
 use std::borrow::Cow;
 
-use iced::widget::{Space, checkbox, column, container, hover, row, text, text_input};
+use iced::widget::{Space, checkbox, column, container, hover, mouse_area, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Font, Length, Padding};
 
 use crate::message::KvField;
@@ -13,8 +14,8 @@ use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, TEXT_SM,
-    Tokens, UI_FONT, line,
+    CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, TABLE_ROW_HEIGHT,
+    TEXT_SM, Tokens, UI_FONT, line,
 };
 
 /// Percent of the width up to the value column's hairline.
@@ -31,6 +32,9 @@ pub struct Row<'a, M> {
     /// the Headers table mirrors).
     pub key: Cow<'a, str>,
     pub value: Cow<'a, str>,
+    /// When set, this replaces the value input and the row grows to its
+    /// height: the cell is being edited as a wrapped textarea.
+    pub value_editor: Option<Element<'a, M>>,
     /// Shown after the value input (a header's value suggestions).
     pub suffix: Option<Element<'a, M>>,
 }
@@ -53,6 +57,9 @@ pub struct Actions<M> {
     pub value: fn(String, String) -> M,
     pub remove: fn(String) -> M,
     pub append: fn(KvField, String) -> M,
+    /// Clicking a value cell asks to open it as a textarea. `None` where the
+    /// table offers no expanded editing (params).
+    pub value_press: Option<fn(String) -> M>,
     /// Marks a cell's edit as a paste.
     pub paste: fn(M) -> M,
 }
@@ -104,16 +111,33 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         move |s| (a.key)(id.to_owned(), s),
         a.paste,
     );
-    let value = cell(
-        t,
-        "Value",
-        r.value.as_ref(),
-        MONO,
-        Some(input_id(id, KvField::Value)),
-        move |s| (a.value)(id.to_owned(), s),
-        a.paste,
-    );
-    let mut value_cell = row![value].align_y(Alignment::Center);
+    let expanded = r.value_editor.is_some();
+    let value: Element<'a, M> = match r.value_editor {
+        Some(editor) => editor,
+        None => {
+            let input = cell(
+                t,
+                "Value",
+                r.value.as_ref(),
+                MONO,
+                Some(input_id(id, KvField::Value)),
+                move |s| (a.value)(id.to_owned(), s),
+                a.paste,
+            );
+            // A press opens the expanded textarea instead of placing a caret
+            // in the one-line input: `mouse_area` captures the click, so the
+            // input never takes the focus the textarea is about to.
+            match a.value_press {
+                Some(press) => mouse_area(input).on_press(press(id.to_owned())).into(),
+                None => input,
+            }
+        }
+    };
+    let mut value_cell = row![value].align_y(if expanded {
+        Alignment::Start
+    } else {
+        Alignment::Center
+    });
     if let Some(suffix) = r.suffix {
         value_cell = value_cell.push(suffix);
     }
@@ -122,14 +146,22 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         .size(CHECKBOX)
         .spacing(0)
         .style(move |_, status| checkbox_style(t, status));
-    let check = container(check)
-        .width(EDGE_CELL)
-        .padding(Padding {
-            left: SPACE_LG,
-            ..Padding::ZERO
-        })
-        .center_y(Length::Fill);
-    let base = framed(t, columns(t, check.into(), key, value_cell.into()));
+    let check = container(check).width(EDGE_CELL).padding(Padding {
+        left: SPACE_LG,
+        ..Padding::ZERO
+    });
+    // The label column ends once the checkbox is drawn, not on the row's
+    // midline: an expanded value must not drag the checkbox down with it.
+    let check = if expanded {
+        check
+    } else {
+        check.center_y(Length::Fill)
+    };
+    let base = framed(
+        t,
+        columns(t, check.into(), key, value_cell.into(), expanded),
+        expanded,
+    );
     let remove = icon_button(t, icons::close().size(TEXT_SM), IconSize::Small)
         .on_press_with(move || (a.remove)(id.to_owned()));
     let remove = tooltip(t, remove, "Remove", None);
@@ -174,35 +206,65 @@ fn placeholder_row<'a, M: Clone + 'a>(
                 move |s| (a.append)(KvField::Value, s),
                 a.paste,
             ),
+            false,
         ),
+        false,
     )
 }
 
 /// The mockup's grid: checkbox and key take 35 %, the value (after its
 /// hairline) and the delete slot take the rest.
-fn columns<'a, M: 'a>(
+fn columns<'a, M: Clone + 'a>(
     t: &'a Tokens,
     lead: Element<'a, M>,
     key: Element<'a, M>,
     value: Element<'a, M>,
+    expanded: bool,
 ) -> iced::widget::Row<'a, M> {
+    let align = if expanded {
+        Alignment::Start
+    } else {
+        Alignment::Center
+    };
+    let key = if expanded {
+        container(key).width(Length::Fill)
+    } else {
+        container(key).width(Length::Fill).center_y(Length::Fill)
+    };
+    let value: Element<'a, M> = if expanded {
+        crate::ui::widgets::natural_height::natural_height(container(value).width(Length::Fill))
+            .into()
+    } else {
+        container(value)
+            .width(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
+    };
     row![
-        row![
-            lead,
-            container(key).width(Length::Fill).center_y(Length::Fill)
-        ]
-        .width(Length::FillPortion(KEY_PORTION)),
-        row![
-            vhairline(t),
-            container(value).width(Length::Fill).center_y(Length::Fill),
-            Space::new().width(EDGE_CELL),
-        ]
-        .width(Length::FillPortion(100 - KEY_PORTION)),
+        row![lead, key]
+            .width(Length::FillPortion(KEY_PORTION))
+            .align_y(align),
+        row![vhairline(t), value, Space::new().width(EDGE_CELL),]
+            .width(Length::FillPortion(100 - KEY_PORTION))
+            .align_y(align),
     ]
+    .align_y(align)
 }
 
-/// A 32 px row with its bottom hairline.
-fn framed<'a, M: 'a>(t: &'a Tokens, content: iced::widget::Row<'a, M>) -> Element<'a, M> {
+/// A 32 px row with its bottom hairline. An expanded row is as tall as the
+/// textarea it holds, with a little breathing room around the text.
+fn framed<'a, M: 'a>(
+    t: &'a Tokens,
+    content: iced::widget::Row<'a, M>,
+    expanded: bool,
+) -> Element<'a, M> {
+    if expanded {
+        return column![
+            content.padding([SPACE_XS, 0.0]).align_y(Alignment::Start),
+            hairline(t)
+        ]
+        .into();
+    }
     column![
         content
             .height(TABLE_ROW_HEIGHT - HAIRLINE)

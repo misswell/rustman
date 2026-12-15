@@ -58,6 +58,16 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
         return crate::state::tabs::editor_message_edits_content(editor_msg);
     }
+    // A header value's textarea writes back on content edits only; clicking
+    // into it, selecting text or leaving it changes nothing persisted, and
+    // Enter never lands (the handler drops it).
+    if let Message::Request(crate::message::RequestMsg::HeaderValueEdited(_, action)) = message {
+        return action.is_edit()
+            && !matches!(
+                action,
+                iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Enter)
+            );
+    }
     // The code editors publish a message for every pointer move over them
     // (hover tracking) and for scrolls and focus changes. None of those
     // change content; counting them as edits kept the 3 s autosave — a full
@@ -133,6 +143,8 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
             crate::message::RequestMsg::FormValueExpandToggled(_)
                 | crate::message::RequestMsg::FormValuePagePrev(_)
                 | crate::message::RequestMsg::FormValuePageNext(_)
+                | crate::message::RequestMsg::HeaderValueEditStarted(_)
+                | crate::message::RequestMsg::HeaderValueEditEnded(_)
                 | crate::message::RequestMsg::OversizedUrlRejected(_)
                 | crate::message::RequestMsg::OpenImportDialog
                 | crate::message::RequestMsg::CloseImportDialog

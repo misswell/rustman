@@ -219,6 +219,14 @@ pub enum RequestMsg {
     HeaderAppended(KvField, String),
     HeadersBulkToggle,
     HeadersBulkEdited(iced::widget::text_editor::Action),
+    /// A header value cell was clicked: edit it as a wrapped textarea.
+    HeaderValueEditStarted(String),
+    /// Actions from that textarea. The handler performs nothing itself — it
+    /// decides per action (Enter never lands, pastes lose their line breaks)
+    /// and writes the result back into the row.
+    HeaderValueEdited(String, iced::widget::text_editor::Action),
+    /// The textarea gave up the focus: collapse the cell again.
+    HeaderValueEditEnded(String),
     // Params
     ParamToggled(String),
     ParamKeyChanged(String, String),

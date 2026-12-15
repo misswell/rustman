@@ -282,6 +282,10 @@ pub struct RequestTabState {
     /// instead of one line. Transient: the field collapses with the tab.
     pub url_expanded: bool,
     pub headers: Vec<KeyValue>,
+    /// The header value cell that is open as a wrapped textarea, seeded when
+    /// the cell is clicked. Transient: it dies with the focus and never
+    /// enters the session snapshot.
+    pub header_value_editor: Option<HeaderValueEditor>,
     pub params: Vec<KeyValue>,
     pub body_type: BodyType,
     pub body_editor: CodeEditor,
@@ -599,6 +603,30 @@ pub struct StripLabel {
 /// Real header rows have UUIDs, so it cannot collide.
 pub const AUTH_ROW_ID: &str = "auth-header";
 
+/// One header value open as a wrapped textarea, seeded when its cell is
+/// clicked. The canonical value stays in the row (`AUTH_ROW_ID` writes into
+/// the Auth tab instead): every action writes back, so the editor and the
+/// request cannot drift.
+pub struct HeaderValueEditor {
+    pub row: String,
+    pub content: text_editor::Content,
+}
+
+impl HeaderValueEditor {
+    /// Open on `value` with the caret after the text. A click on a short
+    /// token should land where the next edit goes, not at the front where
+    /// it would prepend.
+    pub fn open(row: &str, value: &str) -> Self {
+        use iced::widget::text_editor::{Action, Motion};
+        let mut content = text_editor::Content::with_text(value);
+        content.perform(Action::Move(Motion::DocumentEnd));
+        Self {
+            row: row.to_owned(),
+            content,
+        }
+    }
+}
+
 impl RequestTabState {
     /// The header the Auth tab's settings send, as `(name, value)`, for the
     /// mirrored row the Headers table shows. `None` when auth is off. Values
@@ -898,6 +926,7 @@ impl RequestTabState {
             url_expanded: false,
             url: text.url,
             headers: Vec::new(),
+            header_value_editor: None,
             params: Vec::new(),
             body_type: BodyType::None,
             body_editor: make_code_editor(text.body, text.body_syntax),
