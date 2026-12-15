@@ -618,6 +618,42 @@ impl Service {
         ))
     }
 
+    /// Opens against the GUI's store even when encrypted Cookies cannot be
+    /// unlocked. The existing secure blob stays untouched and this session
+    /// gets an empty in-memory jar, so a missing or denied OS key does not
+    /// downgrade the whole workspace to ephemeral storage.
+    pub fn from_store_thread_with_cookie_fallback(
+        store: StoreThread,
+        workspace: Workspace,
+        settings: ServiceSettings,
+        data_dir: &Path,
+        writable: bool,
+    ) -> Result<Self, ServiceError> {
+        match Self::from_store_thread_secure(
+            store.clone(),
+            workspace.clone(),
+            settings.clone(),
+            data_dir,
+            writable,
+        ) {
+            Ok(service) => Ok(service),
+            Err(ServiceError::CookieStorage(error)) => {
+                let service = Self::from_store_thread_with_cookies(
+                    store, workspace, settings, data_dir, writable, None,
+                );
+                *service
+                    .inner
+                    .cookie_warning
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(format!(
+                    "Cookies could not be opened securely: {error}. Existing encrypted Cookie data was left untouched; this session uses in-memory Cookies."
+                ));
+                Ok(service)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// The store thread this service writes through, for the process that
     /// owns the workspace and wants to expose it over IPC.
     pub fn store_thread(&self) -> StoreThread {
@@ -1775,4 +1811,40 @@ fn unique_copy_name(workspace: &Workspace, original: &SavedRequest) -> String {
         .map(|n| format!("{base} {n}"))
         .find(|name| !taken(name))
         .unwrap_or(base)
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unreadable_encrypted_cookies_do_not_make_the_workspace_ephemeral() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        rustman_store::save_secure_blob(
+            store.connection(),
+            rustman_store::SECURE_COOKIE_JAR,
+            "damaged-envelope",
+        )
+        .unwrap();
+        let thread = StoreThread::spawn(store).unwrap();
+        let service = Service::from_store_thread_with_cookie_fallback(
+            thread,
+            Workspace::default(),
+            ServiceSettings::default(),
+            Path::new("/unused-in-memory"),
+            true,
+        )
+        .unwrap();
+
+        let warning = service.cookie_storage_warning().unwrap();
+        assert!(warning.contains("left untouched"), "{warning}");
+        assert!(warning.contains("in-memory Cookies"), "{warning}");
+
+        let collection = service
+            .create_collection("Durable", Origin::Gui)
+            .await
+            .unwrap();
+        assert_eq!(service.list_collections()[0].id, collection.id);
+        service.flush().await.unwrap();
+    }
 }

@@ -181,7 +181,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         .as_ref()
         .filter(|store| store.writable())
         .and_then(|store| {
-            rustman_service::Service::from_store_thread_secure(
+            rustman_service::Service::from_store_thread_with_cookie_fallback(
                 store.thread(),
                 service_workspace,
                 Default::default(),
@@ -189,7 +189,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
                 true,
             )
             .map_err(|error| {
-                storage_error = Some(format!("Cookies could not be opened securely: {error}"));
+                storage_error = Some(format!("Couldn't start the request service: {error}"));
             })
             .ok()
         })

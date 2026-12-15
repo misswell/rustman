@@ -55,6 +55,13 @@ unavailable, but this mode never writes Cookie plaintext. An explicit reset
 operation may delete the key and encrypted row. Ordinary “clear cookies”
 writes an encrypted empty jar and retains the key.
 
+The desktop shell keeps the normal persistent workspace open when an existing
+encrypted jar cannot be unlocked. It displays an explicit warning and uses an
+empty in-memory jar for that session. The secure SQLite row and OS key remain
+untouched, so a later successful unlock can recover the jar and this fallback
+never writes plaintext or replaces the saved envelope. CLI and headless entry
+points keep their strict fail-closed behavior.
+
 ## Consequences
 
 The database, its backups and an offline copy no longer expose Cookie values
