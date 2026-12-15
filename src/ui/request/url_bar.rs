@@ -27,6 +27,7 @@ use crate::ui::theme::{
 
 /// Widget id of the URL editor, for Ctrl+L focus.
 pub const URL_EDITOR_ID: &str = "url-bar";
+const METHOD_FIELD_ID: &str = "url-method";
 
 /// Width of the method menu inside the field.
 const METHOD_WIDTH: f32 = 92.0;
@@ -53,8 +54,9 @@ pub fn view<'a>(
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
-    let mut bar = row![url_field(lead, tab, t)]
-        .spacing(SPACE_MD)
+    let lead = lead_field(lead, t);
+    let mut bar = row![lead, url_field(tab, t)]
+        .spacing(SPACE_XS)
         .align_y(if tab.url_expanded {
             Alignment::Start
         } else {
@@ -105,11 +107,25 @@ pub fn view<'a>(
     outer.into()
 }
 
-fn url_field<'a>(
-    lead: Element<'a, Message>,
-    tab: &'a RequestTabState,
-    t: &'a Tokens,
-) -> Element<'a, Message> {
+fn lead_field<'a>(lead: Element<'a, Message>, t: &'a Tokens) -> Element<'a, Message> {
+    hover_box(
+        container(lead)
+            .id(METHOD_FIELD_ID)
+            .height(Length::Fixed(CONTROL_XL))
+            .width(Length::Shrink),
+        move |hovered| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: field::field_border(t, Surface::Canvas, hovered),
+                width: 1.0,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        },
+    )
+}
+
+fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     use crate::ui::widgets::focus_watch::focus_watch;
     use iced_core::text::Wrapping;
 
@@ -120,14 +136,6 @@ fn url_field<'a>(
     let expanded = tab.url_expanded;
     let focused = Message::Request(RequestMsg::UrlFocusChanged(true));
     let blurred = Message::Request(RequestMsg::UrlFocusChanged(false));
-    let lead: Element<'a, Message> = if expanded {
-        container(lead)
-            .height(Length::Fixed(CONTROL_XL))
-            .align_y(Alignment::Start)
-            .into()
-    } else {
-        lead
-    };
     let viewport = responsive(move |size| {
         let expanded_height = expanded.then(|| expanded_height(&tab.url, size.width));
         let editor = text_editor(&tab.url_editor)
@@ -145,11 +153,7 @@ fn url_field<'a>(
             } else {
                 Length::Shrink
             })
-            .padding(if expanded {
-                [SPACE_XS, SPACE_LG]
-            } else {
-                [0.0, SPACE_LG]
-            })
+            .padding([SPACE_XS, SPACE_LG])
             .wrapping(if expanded {
                 Wrapping::WordOrGlyph
             } else {
@@ -184,25 +188,13 @@ fn url_field<'a>(
             .into()
     })
     .height(Length::Shrink);
-    let field = container(
-        row![lead, viewport]
-            .align_y(if expanded {
-                Alignment::Start
-            } else {
-                Alignment::Center
-            })
-            .height(if expanded {
-                Length::Shrink
-            } else {
-                Length::Fill
-            }),
-    )
-    .height(if expanded {
-        Length::Shrink
-    } else {
-        Length::Fixed(CONTROL_XL)
-    })
-    .width(Length::Fill);
+    let field = container(viewport)
+        .height(if expanded {
+            Length::Shrink
+        } else {
+            Length::Fixed(CONTROL_XL)
+        })
+        .width(Length::Fill);
     hover_box(field, move |hovered| container::Style {
         background: Some(Background::Color(t.surface)),
         border: Border {
@@ -228,8 +220,11 @@ fn url_field_border(t: &Tokens, expanded: bool, hovered: bool) -> Color {
 /// down further.
 fn expanded_height(url: &str, width: f32) -> f32 {
     let available = (width - 2.0 * SPACE_LG - 2.0).max(TEXT_MD);
-    let text = url.lines().map(text_width).fold(0.0, f32::max);
-    let lines = ((text / available).ceil() as usize).max(1);
+    let lines = url
+        .lines()
+        .map(|line| ((text_width(line) / available).ceil() as usize).max(1))
+        .sum::<usize>()
+        .max(1);
     (LINE_MD * lines as f32 + (CONTROL_XL - LINE_MD)).min(URL_MAX_HEIGHT)
 }
 
@@ -318,7 +313,7 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
             }
         },
     );
-    let width = METHOD_WIDTH.max(text_width(&label) + 40.0);
+    let width = method_field_width(&label);
     let trigger = iced::widget::button(
         row![
             text(label)
@@ -341,16 +336,16 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
     })
     .style(move |_, status| method_trigger_style(t, status, open));
     let panel = open.then(|| menu::panel(t, method_entries(tab, t), width + SPACE_LG * 4.0));
-    row![
-        menu::popover(
-            trigger,
-            panel,
-            Align::Start,
-            Message::App(AppMsg::MenuDismissed)
-        ),
-        crate::ui::components::vsep(t, CONTROL_XL - 2.0),
-    ]
-    .into()
+    menu::popover(
+        trigger,
+        panel,
+        Align::Start,
+        Message::App(AppMsg::MenuDismissed),
+    )
+}
+
+fn method_field_width(label: &str) -> f32 {
+    METHOD_WIDTH.max(text_width(label) + 40.0)
 }
 
 fn method_trigger_style(
@@ -363,7 +358,7 @@ fn method_trigger_style(
     iced::widget::button::Style {
         background: lit.then_some(Background::Color(t.surface_hover)),
         border: Border {
-            radius: iced::border::Radius::default().left(RADIUS_SM),
+            radius: RADIUS_SM.into(),
             ..Default::default()
         },
         ..Default::default()
@@ -608,7 +603,7 @@ fn expanded_url<'a>(
     Some(
         container(text(url).size(TEXT_CAPTION).font(MONO).color(t.text_muted))
             .padding(Padding {
-                left: SPACE_LG + METHOD_WIDTH + SPACE_LG,
+                left: SPACE_LG + method_field_width(tab.method.as_str()) + SPACE_XS + SPACE_LG,
                 bottom: SPACE_XS,
                 ..Padding::ZERO
             })
@@ -677,6 +672,30 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct ContainerTarget {
+        id: Option<Id>,
+        bounds: Option<Rectangle>,
+    }
+
+    impl Operation<Rectangle> for ContainerTarget {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation<Rectangle>)) {
+            if self.bounds.is_none() {
+                children(&mut operation::black_box(self));
+            }
+        }
+
+        fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+            if id.is_some_and(|id| self.id.as_ref() == Some(id)) {
+                self.bounds = Some(bounds);
+            }
+        }
+
+        fn finish(&self) -> Outcome<Rectangle> {
+            self.bounds.map_or(Outcome::None, Outcome::Some)
+        }
+    }
+
     #[test]
     fn a_long_url_scrolls_with_the_mouse_wheel_and_selection_drag() {
         let mut tab = RequestTabState::new();
@@ -691,7 +710,7 @@ mod tests {
             Some("tiny-skia"),
         ))
         .expect("software renderer");
-        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let view = url_field(&tab, tokens);
         let mut ui = UserInterface::build(
             view,
             Size::new(420.0, CONTROL_XL),
@@ -763,6 +782,102 @@ mod tests {
     }
 
     #[test]
+    fn wrapping_uses_the_url_fields_own_width_not_the_method_column() {
+        let url = "http://localhost:8086/dop-ai-gateway/v1/qwenwork/chat/completions";
+        let narrow = expanded_height(url, 420.0);
+        let wide = expanded_height(url, 700.0);
+        assert!(
+            narrow > wide,
+            "a narrower URL field must reserve more lines: narrow={narrow}, wide={wide}"
+        );
+        assert!(
+            narrow >= LINE_MD * 2.0 + (CONTROL_XL - LINE_MD),
+            "the reported height must include every wrapped line: {narrow}"
+        );
+    }
+
+    #[test]
+    fn the_collapsed_url_text_is_vertically_centered() {
+        let mut tab = RequestTabState::new();
+        tab.set_url("https://example.test/".to_owned());
+        let tokens = Tokens::for_theme(0);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(TEXT_MD),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let view = url_field(&tab, tokens);
+        let mut ui = UserInterface::build(
+            view,
+            Size::new(420.0, CONTROL_XL),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut scroll = ScrollPosition::default();
+        ui.operate(&renderer, &mut scroll);
+        let mut target = FocusTarget {
+            id: Some(URL_EDITOR_ID.into()),
+            bounds: None,
+        };
+        ui.operate(&renderer, &mut operation::black_box(&mut target));
+        let Outcome::Some(target) = target.finish() else {
+            panic!("the collapsed URL editor is on screen");
+        };
+        assert!(
+            (target.center().y - scroll.bounds.center().y).abs() < 0.5,
+            "URL text and field share a vertical center: editor={target:?}, field={:?}",
+            scroll.bounds
+        );
+    }
+
+    #[test]
+    fn the_method_control_stays_one_row_high_when_the_url_expands() {
+        let mut tab = RequestTabState::new();
+        tab.url_expanded = true;
+        tab.set_url(format!("https://example.test/{}", "segment/".repeat(30)));
+        let tokens = Tokens::for_theme(0);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(TEXT_MD),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let lead = lead_field(method_menu(&tab, false, tokens), tokens);
+        let edit = url_field(&tab, tokens);
+        let view: Element<'_, Message> = row![lead, edit]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Start)
+            .into();
+        let mut ui = UserInterface::build(
+            view,
+            Size::new(600.0, 200.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut method = ContainerTarget {
+            id: Some(METHOD_FIELD_ID.into()),
+            bounds: None,
+        };
+        ui.operate(&renderer, &mut operation::black_box(&mut method));
+        let Outcome::Some(method) = method.finish() else {
+            panic!("the method control is on screen");
+        };
+        let mut url = ScrollPosition::default();
+        ui.operate(&renderer, &mut url);
+        assert!(
+            (method.height - CONTROL_XL).abs() < f32::EPSILON,
+            "the method stays a fixed row while the URL grows: method={method:?}, url={:?}",
+            url.bounds
+        );
+        assert!(
+            url.bounds.height > CONTROL_XL,
+            "the URL, not the method, owns the extra height: {:?}",
+            url.bounds
+        );
+    }
+
+    #[test]
     fn the_focused_textarea_expands_after_the_first_wrapped_line() {
         let mut tab = RequestTabState::new();
         tab.url_expanded = true;
@@ -777,7 +892,7 @@ mod tests {
             Some("tiny-skia"),
         ))
         .expect("software renderer");
-        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let view = url_field(&tab, tokens);
         let mut ui = UserInterface::build(
             view,
             Size::new(420.0, 200.0),
@@ -833,7 +948,7 @@ mod tests {
             Some("tiny-skia"),
         ))
         .expect("software renderer");
-        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let view = url_field(&tab, tokens);
         let mut ui = UserInterface::build(
             view,
             Size::new(420.0, CONTROL_XL),
@@ -862,7 +977,7 @@ mod tests {
         // Rebuilding the view with the preserved cache must not recreate the
         // editor or drop the focus and cursor state from the click.
         tab.url_expanded = true;
-        let view = url_field(Space::new().width(METHOD_WIDTH).into(), &tab, tokens);
+        let view = url_field(&tab, tokens);
         let mut ui = UserInterface::build(view, Size::new(420.0, 100.0), cache, &mut renderer);
         let mut focused = focusable::is_focused(URL_EDITOR_ID.into());
         ui.operate(&renderer, &mut operation::black_box(&mut focused));
