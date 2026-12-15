@@ -7,8 +7,12 @@ repository, release assets and logs.
 
 ## GitHub release flow
 
-The [Release workflow](../.github/workflows/release.yml) builds the macOS
-universal, Linux and Windows assets on a non-beta tag push or manual dispatch. The macOS
+The [Release workflow](../.github/workflows/release.yml) builds all platforms
+for a stable release: macOS universal, Linux x86_64/aarch64 and Windows
+x86_64/aarch64 assets on a non-beta tag push or manual dispatch. Beta versions
+(a version containing `-beta.`) build only the macOS assets — the app DMG,
+app archive, CLI, MCP and `SHA256SUMS` — which is everything the macOS
+in-app updater needs; Linux and Windows jobs are skipped for betas. The macOS
 job imports the Developer ID certificate into a temporary Keychain and runs
 `scripts/release-macos.sh`. Dispatch with `draft: true` to verify the uploaded
 assets before publishing.

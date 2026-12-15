@@ -25,6 +25,7 @@ jobs:
       release-id: ${{ steps.release.outputs.id }}
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      beta: ${{ steps.ver.outputs.beta }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,9 +68,18 @@ jobs:
             exit 1
           fi
 
-          echo "Version: $VERSION / Tag: $TAG"
+          # Betas only need the macOS build for the local updater; stable
+          # releases still ship every platform.
+          if [[ "$VERSION" == *-beta.* ]]; then
+            BETA=true
+          else
+            BETA=false
+          fi
+
+          echo "Version: $VERSION / Tag: $TAG / Beta: $BETA"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "beta=$BETA" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         id: release
@@ -92,6 +102,7 @@ jobs:
   build-linux-iced:
     name: Build · RustmanX · Linux ${{ matrix.arch }}
     needs: prepare
+    if: ${{ needs.prepare.outputs.beta != 'true' }}
     permissions:
       contents: write
     strategy:
@@ -292,6 +303,7 @@ jobs:
   build-windows-iced:
     name: Build · RustmanX · Windows ${{ matrix.arch }}
     needs: prepare
+    if: ${{ needs.prepare.outputs.beta != 'true' }}
     permissions:
       contents: write
     strategy:
@@ -354,6 +366,9 @@ jobs:
   checksums:
     name: Publish SHA256SUMS
     needs: [prepare, build-linux-iced, build-macos-iced, build-windows-iced]
+    # Beta runs skip the Linux/Windows jobs, so a plain needs gate would skip
+    # checksums too. Allow skipped dependencies but still stop on failures.
+    if: ${{ !failure() && !cancelled() }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
