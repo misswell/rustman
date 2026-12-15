@@ -16,8 +16,6 @@ pub struct Sent {
     pub request_line: String,
     /// "127.0.0.1:18931"
     pub host: String,
-    /// "Waiting for 127.0.0.1:18931"
-    pub waiting: String,
 }
 
 impl Sent {
@@ -26,7 +24,6 @@ impl Sent {
         Sent {
             started,
             request_line: format!("{} {resolved_url}", method.as_str()),
-            waiting: format!("Waiting for {host}"),
             host,
         }
     }

@@ -152,6 +152,20 @@ impl SseState {
         )
     }
 
+    /// The stream panel owns the response pane only after a stream has been
+    /// accepted or explicitly stopped. `Connecting` is the generic
+    /// pre-response state and must not replace the normal request spinner.
+    pub fn shows_panel(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Connected { .. }
+                | Status::Receiving { .. }
+                | Status::Truncated { .. }
+                | Status::Completed { .. }
+                | Status::Cancelled
+        )
+    }
+
     fn connection_details(&self) -> (u16, String) {
         match &self.status {
             Status::Connected {
@@ -226,5 +240,20 @@ mod tests {
             }
         );
         assert!(state.raw().contains(&format!("data: {MAX_EVENTS}\n\n")));
+    }
+
+    #[test]
+    fn connecting_and_failed_do_not_own_the_response_pane() {
+        let mut state = SseState::default();
+        state.begin();
+        assert_eq!(state.status, Status::Connecting);
+        assert!(!state.shows_panel());
+        state.update(SseUpdate::Connected {
+            status: 200,
+            content_type: "text/event-stream".into(),
+        });
+        assert!(state.shows_panel());
+        state.fail("connection refused".into());
+        assert!(!state.shows_panel());
     }
 }

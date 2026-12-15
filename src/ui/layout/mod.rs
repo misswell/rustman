@@ -446,6 +446,7 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             tab,
             &state.cookies,
             state.cookie_editor.as_ref(),
+            state.spinner_frame,
             t,
         ))
         .style(canvas_style)

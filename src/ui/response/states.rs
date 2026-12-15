@@ -2,7 +2,7 @@
 //! yet, and a request that failed without a response.
 
 use iced::widget::{Space, column, container, row, text};
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::message::{Message, RequestMsg, ResponseMsg};
 use crate::state::response_view::{Failure, FailureKind};
@@ -30,7 +30,11 @@ const OPTICAL_LIFT: f32 = 64.0;
 /// The caption-only bar shown while there are no response tabs.
 const CAPTION: &str = "Response";
 
-pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+pub fn loading<'a>(
+    tab: &'a RequestTabState,
+    spinner_frame: u32,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let started = tab
         .sent
         .as_ref()
@@ -46,9 +50,7 @@ pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
     let waiting = tab
         .sent
         .as_ref()
-        .map_or(t.tr("Waiting for a response", "正在等待响应"), |s| {
-            s.waiting.as_str()
-        });
+        .map(|sent| format!("{} {}", t.tr("Waiting for", "等待"), sent.host));
     if let Some((received, total)) = tab.download_progress {
         let shown = rustman_core::text::human_size(usize::try_from(received).unwrap_or(usize::MAX));
         let detail = match total {
@@ -77,19 +79,61 @@ pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
                     .width(Length::Fixed(200.0)),
             );
         }
-        return column![bar, centered(progress)].into();
+        return column![
+            bar,
+            centered(column![loading_indicator(spinner_frame, t), progress].spacing(SPACE_MD))
+        ]
+        .into();
     }
-    column![
-        bar,
-        centered(prompt(
-            t,
-            waiting,
-            t.tr("Press", "按"),
-            "Esc",
-            t.tr("to cancel", "取消")
-        ))
+    let mut message = column![
+        loading_indicator(spinner_frame, t),
+        text(t.tr("Requesting…", "正在请求…"))
+            .size(TEXT_MD)
+            .line_height(line(LINE_MD))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
     ]
-    .into()
+    .spacing(SPACE_MD)
+    .align_x(Alignment::Center);
+    if let Some(waiting) = waiting {
+        message = message.push(text(waiting).size(TEXT_SM).color(t.text_muted));
+    }
+    message = message.push(
+        row![
+            text(t.tr("Press", "按")).size(TEXT_SM).color(t.text_muted),
+            kbd(t, KeyCap::Text("Esc"), Surface::Canvas),
+            text(t.tr("to cancel", "取消"))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center),
+    );
+    column![bar, centered(message)].into()
+}
+
+fn loading_indicator<'a>(frame: u32, t: &'a Tokens) -> Element<'a, Message> {
+    let dot = |index: usize| -> Element<'a, Message> {
+        text("●")
+            .size(9)
+            .color(loading_dot_color(frame, index, t))
+            .into()
+    };
+    row![dot(0), dot(1), dot(2)]
+        .spacing(5)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn loading_dot_color(frame: u32, index: usize, t: &Tokens) -> Color {
+    if usize::try_from(frame % 4).ok() == Some(index) {
+        t.accent
+    } else {
+        Color {
+            a: 0.32,
+            ..t.text_subtle
+        }
+    }
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {
@@ -280,4 +324,24 @@ fn failure_details<'a>(failure: &'a Failure, t: &'a Tokens) -> Element<'a, Messa
         failure.elapsed.as_str(),
     ));
     column![hairline(t), rows].spacing(SPACE_LG).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_dots_cycle_and_rest_once_per_round() {
+        let t = Tokens::for_theme(0);
+        for frame in 0..3 {
+            let active = (0..3)
+                .filter(|index| loading_dot_color(frame, *index, t) == t.accent)
+                .collect::<Vec<_>>();
+            assert_eq!(active, [frame as usize]);
+        }
+        assert!(
+            (0..3).all(|index| loading_dot_color(3, index, t) != t.accent),
+            "the fourth phase rests before the next sweep"
+        );
+    }
 }

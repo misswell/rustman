@@ -22,16 +22,14 @@ pub fn pane<'a>(
     tab: &'a RequestTabState,
     cookies: &'a [rustman_http::CookieRecord],
     cookie_editor: Option<&'a crate::state::cookies::CookieEditor>,
+    spinner_frame: u32,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
-    if !matches!(
-        tab.sse.status,
-        crate::state::sse::Status::Inactive | crate::state::sse::Status::Unsupported { .. }
-    ) {
+    if tab.sse.shows_panel() {
         return sse::view(tab, t);
     }
     if tab.is_loading {
-        return states::loading(tab, t);
+        return states::loading(tab, spinner_frame, t);
     }
     if tab.response.is_none() {
         return states::empty(t);
