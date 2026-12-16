@@ -49,6 +49,10 @@ pub struct Chrome {
     /// Why the last update check failed, for a quiet note in Settings.
     #[cfg(feature = "self-update")]
     pub update_check_error: Option<String>,
+    /// Whether the last check was started by the user rather than at launch;
+    /// only then does its failure surface in the status-bar chip.
+    #[cfg(feature = "self-update")]
+    pub update_check_manual: bool,
 }
 
 /// A press on the tab strip being tracked as a possible drag. A click has to

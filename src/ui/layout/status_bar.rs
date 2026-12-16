@@ -152,6 +152,11 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
     #[cfg(feature = "self-update")]
     let bar = bar.push(crate::ui::update_chip::chip(
         &state.update,
+        state
+            .chrome
+            .update_check_error
+            .as_deref()
+            .filter(|_| state.chrome.update_check_manual),
         &state.update_progress,
         t,
     ));
@@ -198,6 +203,86 @@ mod tests {
             ),
         ] {
             assert_eq!(tone_of(msg), tone, "{msg:?}");
+        }
+    }
+
+    #[cfg(feature = "self-update")]
+    mod update_chip_tests {
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::{Id, Operation};
+        use iced::{Pixels, Rectangle};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        use super::super::status_bar;
+        use crate::app::{AppState, UpdateState};
+        use crate::test_support::TempDir;
+
+        #[derive(Default)]
+        struct Texts(Vec<String>);
+
+        impl Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn text(&mut self, _id: Option<&Id>, _bounds: Rectangle, text: &str) {
+                self.0.push(text.to_owned());
+            }
+        }
+
+        fn rendered(state: &AppState) -> Vec<String> {
+            let mut renderer =
+                iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                    crate::ui::theme::UI_FONT,
+                    Pixels(16.0),
+                    Some("tiny-skia"),
+                ))
+                .expect("software renderer");
+            let mut ui = UserInterface::build(
+                status_bar(state, state.tokens()),
+                iced::Size::new(600.0, 30.0),
+                Cache::default(),
+                &mut renderer,
+            );
+            let mut texts = Texts::default();
+            ui.operate(&renderer, &mut texts);
+            texts.0
+        }
+
+        /// The bottom-right chip is present in every state and names the next
+        /// update action; only a user-started check shows its failure there.
+        #[test]
+        fn the_status_bar_always_offers_the_update_action() {
+            let dir = TempDir::new("status-update-chip");
+            let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+            let t = state.tokens();
+            let check = t.tr("Check for updates", "检查更新").to_owned();
+            let check_failed = t.tr("Update check failed", "检查更新失败").to_owned();
+            let downloading = t.tr("Downloading update…", "正在下载更新…").to_owned();
+            let up_to_date = t.tr("Up to date", "已是最新版本").to_owned();
+
+            state.update = UpdateState::Idle;
+            assert!(rendered(&state).contains(&check));
+
+            state.chrome.update_check_error = Some("offline".to_owned());
+            assert!(
+                rendered(&state).contains(&check),
+                "a background failure stays quiet"
+            );
+            state.chrome.update_check_manual = true;
+            assert!(rendered(&state).contains(&check_failed));
+
+            state.update = UpdateState::UpToDate;
+            assert!(rendered(&state).contains(&up_to_date));
+
+            state.update = UpdateState::Installing;
+            state.update_progress = crate::services::update::Progress {
+                received: 8,
+                total: Some(32),
+            };
+            let texts = rendered(&state);
+            assert!(texts.contains(&downloading), "{texts:?}");
+            assert!(texts.iter().any(|text| text == "25%"), "{texts:?}");
         }
     }
 }

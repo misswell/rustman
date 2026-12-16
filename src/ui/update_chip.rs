@@ -1,13 +1,15 @@
-//! The status-bar update chip. Background update checks never interrupt:
-//! a failed check is silent here (Settings shows it), and a found update is
-//! one small chip.
+//! The status-bar update chip: the always-visible entry point for checking
+//! and installing updates. Each state names the next step (check, install,
+//! restart, retry). A failed background check stays quiet in Settings; only
+//! a check the user asked for turns the chip into a retry.
 
+use iced::widget::tooltip::Position;
 use iced::widget::{button, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Padding};
 
 use crate::app::UpdateState;
 use crate::message::{Message, UpdateMsg};
-use crate::ui::components::tooltip;
+use crate::ui::components::tooltip::tooltip_at;
 use crate::ui::icons;
 use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
 
@@ -26,64 +28,111 @@ pub(crate) fn source_hint(t: &Tokens) -> String {
 /// What the chip says and does in each update state.
 #[derive(Debug, Clone)]
 pub struct Chip<'a> {
-    pub label: &'static str,
+    pub label: &'a str,
     pub detail: Option<&'a str>,
     pub hint: Option<&'a str>,
     pub action: Option<UpdateMsg>,
     pub failed: bool,
 }
 
-/// `None` while there is nothing worth showing.
-pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
-    let chip = |label, detail, hint, action, failed| {
-        Some(Chip {
-            label,
-            detail,
-            hint,
-            action,
-            failed,
-        })
+/// The chip is always present with the action that moves the update forward.
+pub fn describe<'a>(
+    update: &'a UpdateState,
+    check_error: Option<&'a str>,
+    t: &'a Tokens,
+) -> Chip<'a> {
+    let chip = |label, detail, hint, action, failed| Chip {
+        label,
+        detail,
+        hint,
+        action,
+        failed,
     };
     match update {
+        UpdateState::Idle => match check_error {
+            Some(error) => chip(
+                t.tr("Update check failed", "检查更新失败"),
+                None,
+                Some(error),
+                Some(UpdateMsg::Check),
+                true,
+            ),
+            None => chip(
+                t.tr("Check for updates", "检查更新"),
+                None,
+                None,
+                Some(UpdateMsg::Check),
+                false,
+            ),
+        },
+        UpdateState::Checking => chip(
+            t.tr("Checking for updates…", "正在检查更新…"),
+            None,
+            None,
+            None,
+            false,
+        ),
         UpdateState::Available(info) => chip(
-            "Update available",
+            t.tr("Install update", "执行更新"),
             Some(info.version.as_str()),
             None,
             Some(UpdateMsg::Install),
             false,
         ),
-        UpdateState::Installing => chip("Downloading update…", None, None, None, false),
+        UpdateState::Installing => chip(
+            t.tr("Downloading update…", "正在下载更新…"),
+            None,
+            None,
+            None,
+            false,
+        ),
         UpdateState::Ready(version) => chip(
-            "Restart to update",
+            t.tr("Restart to update", "重启以更新"),
             Some(version.as_str()),
             None,
             Some(UpdateMsg::Restart),
             false,
         ),
-        UpdateState::Failed(err) => chip(
-            "Update failed",
+        UpdateState::UpToDate => chip(
+            t.tr("Up to date", "已是最新版本"),
             None,
-            Some(err.as_str()),
-            Some(UpdateMsg::Dismiss),
+            None,
+            Some(UpdateMsg::Check),
+            false,
+        ),
+        UpdateState::Failed(error) => chip(
+            t.tr("Update failed", "更新失败"),
+            None,
+            Some(error.as_str()),
+            Some(UpdateMsg::Check),
             true,
         ),
-        UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate => None,
     }
 }
 
 pub fn chip<'a>(
     update: &'a UpdateState,
+    check_error: Option<&'a str>,
     progress: &crate::services::update::Progress,
     t: &'a Tokens,
-) -> Option<Element<'a, Message>> {
-    let c = describe(update)?;
+) -> Element<'a, Message> {
+    let c = describe(update, check_error, t);
     let accent = if c.failed {
         t.status.error
     } else {
         t.accent_text
     };
+    let glyph = if c.failed {
+        icons::alert()
+    } else if matches!(update, UpdateState::Checking | UpdateState::Installing) {
+        icons::timer()
+    } else if matches!(update, UpdateState::Idle | UpdateState::UpToDate) {
+        icons::refresh()
+    } else {
+        icons::update()
+    };
     let mut content = row![
-        icons::update().size(TEXT_SM).color(accent),
+        glyph.size(TEXT_SM).color(accent),
         text(c.label).size(TEXT_CAPTION).color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
@@ -121,51 +170,100 @@ pub fn chip<'a>(
             },
             ..Default::default()
         });
-    Some(match (update, c.hint) {
-        (UpdateState::Available(_), _) => tooltip(
-            t,
-            pill,
-            format!(
-                "{}\n{}",
-                t.tr("Download and install", "下载并安装"),
-                source_hint(t)
-            ),
-            None,
-        ),
-        (_, Some(hint)) => tooltip(t, pill, hint, None),
-        (_, None) => pill.into(),
-    })
+    let retry = t.tr("Click to try again", "点击重试");
+    let tip = match (update, c.hint) {
+        (UpdateState::Available(_), _) => Some(format!(
+            "{}\n{}",
+            t.tr("Download and install", "下载并安装"),
+            source_hint(t)
+        )),
+        (UpdateState::Idle, Some(error)) => Some(format!("{error}\n{retry}")),
+        (UpdateState::Failed(error), _) => Some(format!("{error}\n{retry}")),
+        (UpdateState::Idle, None) => Some(format!(
+            "{}\n{}",
+            t.tr("Check GitHub for a newer release", "从 GitHub 检查新版本"),
+            source_hint(t)
+        )),
+        (UpdateState::UpToDate, _) => Some(t.tr("Check again", "重新检查更新").to_owned()),
+        _ => None,
+    };
+    match tip {
+        Some(label) => tooltip_at(t, pill, label, None, Position::Top),
+        None => pill.into(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::i18n::Language;
 
-    #[test]
-    fn quiet_states_show_no_chip() {
-        for state in [
-            UpdateState::Idle,
-            UpdateState::Checking,
-            UpdateState::UpToDate,
-        ] {
-            assert!(describe(&state).is_none(), "{state:?}");
-        }
+    fn english() -> &'static Tokens {
+        Tokens::for_language(0, Language::English)
+    }
+
+    fn chinese() -> &'static Tokens {
+        Tokens::for_language(0, Language::SimplifiedChinese)
     }
 
     #[test]
-    fn an_install_failure_is_the_only_error_chip_and_can_be_dismissed() {
+    fn quiet_states_offer_a_check() {
+        let t = english();
+        for state in [UpdateState::Idle, UpdateState::UpToDate] {
+            let c = describe(&state, None, t);
+            assert!(matches!(c.action, Some(UpdateMsg::Check)), "{state:?}");
+            assert!(!c.failed, "{state:?}");
+        }
+        assert_eq!(
+            describe(&UpdateState::Idle, None, t).label,
+            "Check for updates"
+        );
+        assert_eq!(
+            describe(&UpdateState::UpToDate, None, t).label,
+            "Up to date"
+        );
+    }
+
+    #[test]
+    fn a_failed_check_or_install_is_retryable() {
+        let t = english();
         let failed = UpdateState::Failed("disk full".to_owned());
-        let c = describe(&failed).unwrap();
+        let c = describe(&failed, None, t);
         assert!(c.failed);
-        assert!(matches!(c.action, Some(UpdateMsg::Dismiss)));
+        assert!(matches!(c.action, Some(UpdateMsg::Check)));
         assert_eq!(c.hint, Some("disk full"));
+
+        let check_failed = describe(&UpdateState::Idle, Some("offline"), t);
+        assert!(check_failed.failed);
+        assert!(matches!(check_failed.action, Some(UpdateMsg::Check)));
+        assert_eq!(check_failed.hint, Some("offline"));
     }
 
     #[test]
     fn a_ready_update_restarts_on_click() {
         let ready = UpdateState::Ready("0.3.16".to_owned());
-        let c = describe(&ready).unwrap();
+        let c = describe(&ready, None, english());
         assert!(matches!(c.action, Some(UpdateMsg::Restart)));
         assert_eq!(c.detail, Some("0.3.16"));
+    }
+
+    #[test]
+    fn downloading_is_progress_only() {
+        let c = describe(&UpdateState::Installing, None, english());
+        assert!(c.action.is_none());
+        let c = describe(&UpdateState::Checking, None, english());
+        assert!(c.action.is_none());
+    }
+
+    #[test]
+    fn the_chip_is_localized() {
+        let t = chinese();
+        assert_eq!(describe(&UpdateState::Idle, None, t).label, "检查更新");
+        assert_eq!(
+            describe(&UpdateState::UpToDate, None, t).label,
+            "已是最新版本"
+        );
+        let failed = UpdateState::Failed("disk full".to_owned());
+        assert_eq!(describe(&failed, None, t).label, "更新失败");
     }
 }

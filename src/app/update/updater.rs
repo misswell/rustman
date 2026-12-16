@@ -11,6 +11,7 @@ use crate::services::update;
 pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
     if matches!(msg, UpdateMsg::Checked(Ok(_))) {
         state.chrome.update_check_error = None;
+        state.chrome.update_check_manual = false;
     }
     match msg {
         UpdateMsg::Check => {
@@ -21,6 +22,7 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
                 return Task::none();
             }
             state.update = UpdateState::Checking;
+            state.chrome.update_check_manual = true;
             return Task::perform(update::check(env!("CARGO_PKG_VERSION")), |res| {
                 Message::Update(UpdateMsg::Checked(res))
             });
@@ -88,10 +90,6 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
             if state.mcp_enabled {
                 crate::app::ipc::restart(state);
             }
-        }
-        UpdateMsg::Dismiss => {
-            state.update = UpdateState::Idle;
-            state.update_progress = Default::default();
         }
         UpdateMsg::Restart => restart(state, update::restart),
     }
@@ -203,11 +201,25 @@ mod tests {
         );
         assert_eq!(state.update_progress.received, 8);
         assert_eq!(state.update_progress.total, Some(32));
-        let _ = handle(&mut state, UpdateMsg::Dismiss);
-        assert_eq!(
-            state.update_progress,
-            Progress::default(),
-            "dismiss clears the bar"
-        );
+    }
+
+    /// A boot-time check failure stays out of the status-bar chip; only a
+    /// check the user asked for turns the chip into a retry.
+    #[test]
+    fn only_a_user_check_surfaces_its_failure_in_the_chip() {
+        let dir = crate::test_support::TempDir::new("update-check-manual");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let _ = handle(&mut state, UpdateMsg::Checked(Err("offline".to_owned())));
+        assert_eq!(state.chrome.update_check_error.as_deref(), Some("offline"));
+        assert!(!state.chrome.update_check_manual);
+        assert!(matches!(state.update, UpdateState::Idle));
+
+        let _ = handle(&mut state, UpdateMsg::Check);
+        assert!(matches!(state.update, UpdateState::Checking));
+        assert!(state.chrome.update_check_manual);
+        let _ = handle(&mut state, UpdateMsg::Checked(Err("offline".to_owned())));
+        assert_eq!(state.chrome.update_check_error.as_deref(), Some("offline"));
+        assert!(state.chrome.update_check_manual);
+        assert!(matches!(state.update, UpdateState::Idle));
     }
 }

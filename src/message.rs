@@ -1004,8 +1004,6 @@ pub enum UpdateMsg {
     Progress(crate::services::update::Progress),
     /// Result of an install: the new version on success.
     Installed(Result<String, String>),
-    /// Hide the update banner.
-    Dismiss,
     /// Relaunch into the updated binary.
     Restart,
 }
