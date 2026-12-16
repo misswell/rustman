@@ -256,12 +256,18 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     // The tab strip's menu acts on the tab it names, which need not be the
     // active one; before the borrow of the active tab below.
     match &msg {
-        RequestMsg::TabMenuOpened(id) => return open_tab_menu(state, id.clone()),
+        RequestMsg::TabMenuOpened(id) => {
+            super::finish_title_edit(state);
+            return open_tab_menu(state, id.clone());
+        }
         RequestMsg::TabMenuClosed => {
             state.chrome.tab_menu = None;
             return Task::none();
         }
-        RequestMsg::DuplicateTab(id) => return duplicate_tab(state, id.clone()),
+        RequestMsg::DuplicateTab(id) => {
+            super::finish_title_edit(state);
+            return duplicate_tab(state, id.clone());
+        }
         RequestMsg::CopyTabCurl(id) => return copy_tab_curl(state, id.clone()),
         RequestMsg::WsConnect => return super::ws::connect_active(state),
         RequestMsg::WsDisconnect => {
@@ -273,7 +279,34 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             super::ws::finish_export(state, result.clone());
             return Task::none();
         }
+        RequestMsg::TitleEditStarted => return super::title_edit::start(state),
+        RequestMsg::TitleEdited(action) => {
+            super::title_edit::edited(state, action.clone());
+            return Task::none();
+        }
+        RequestMsg::TitleUndo => {
+            super::title_edit::step_history(state, false);
+            return Task::none();
+        }
+        RequestMsg::TitleRedo => {
+            super::title_edit::step_history(state, true);
+            return Task::none();
+        }
+        RequestMsg::TitleEditFinished => {
+            super::title_edit::finish(state);
+            return Task::none();
+        }
+        RequestMsg::TitleEditCancelled => {
+            super::title_edit::cancel(state);
+            return Task::none();
+        }
         _ => {}
+    }
+    // Anything that can change the active tab or what the meta row shows
+    // commits the title first, so a field left open never retitles the
+    // wrong request.
+    if super::title_edit::is_lifecycle(&msg) {
+        super::finish_title_edit(state);
     }
     let target_tab_id = match &msg {
         RequestMsg::ForTab(tab_id, _) => tab_id.clone(),
@@ -345,6 +378,13 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         | RequestMsg::TabMenuClosed
         | RequestMsg::DuplicateTab(_)
         | RequestMsg::CopyTabCurl(_) => {}
+        // Answered before the tab borrow in `handle`.
+        RequestMsg::TitleEditStarted
+        | RequestMsg::TitleEdited(_)
+        | RequestMsg::TitleUndo
+        | RequestMsg::TitleRedo
+        | RequestMsg::TitleEditFinished
+        | RequestMsg::TitleEditCancelled => {}
         RequestMsg::Undo => walk_history(state, false),
         RequestMsg::Redo => walk_history(state, true),
         RequestMsg::Pasted(edit) => return handle(state, *edit),

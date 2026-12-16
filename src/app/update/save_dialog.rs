@@ -13,12 +13,19 @@ use super::sidebar::{NEW_COLLECTION, new_collection};
 
 /// Ctrl+S and the Save button.
 pub(super) fn save(state: &mut AppState) -> Task<Message> {
+    super::finish_title_edit(state);
     let tab = state.tabs.active_tab();
     let tab_id = tab.id.clone();
     if let Some((request_id, placement)) = current_placement(state, &tab_id) {
         return save_request(state, &tab_id, request_id, placement);
     }
-    let name = if tab.url.is_empty() {
+    // A name typed into the meta row is the natural default; otherwise the
+    // old rule stands (the empty URL's title, or the address).
+    let title = tab.title.trim();
+    let named = !title.is_empty() && title != "New Request";
+    let name = if named {
+        title.to_owned()
+    } else if tab.url.is_empty() {
         tab.title.clone()
     } else {
         tab.url.clone()
@@ -69,6 +76,7 @@ pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> 
 /// Saves where the dialog points, first creating the collection typed into
 /// it. Without a location the dialog stays open.
 fn confirm(state: &mut AppState) -> Task<Message> {
+    super::finish_title_edit(state);
     let Some(dialog) = state.save_dialog.take() else {
         return Task::none();
     };

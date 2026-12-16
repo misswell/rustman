@@ -36,6 +36,7 @@ pub(crate) fn persist_session(state: &mut AppState) {
 /// is on screen, and only Enter would otherwise store it.
 pub(crate) fn save_before_exit(state: &mut AppState) {
     super::update::finish_rename(state);
+    super::update::finish_title_edit(state);
     if state.session_dirty {
         persist_session(state);
     }

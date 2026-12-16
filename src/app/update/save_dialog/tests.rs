@@ -235,3 +235,25 @@ fn the_close_dialog_saves_a_new_tab_through_the_dialog_then_closes_it() {
     );
     assert_eq!(saved_in(&state, "other"), [("New".to_owned(), None)]);
 }
+
+#[test]
+fn a_title_typed_in_the_meta_row_is_the_suggested_name() {
+    use iced::widget::text_editor::{Action, Edit};
+
+    let (mut state, _dir) = app();
+    new_tab_with_url(&mut state, "https://api.example.com/users");
+    send(&mut state, Message::Request(RequestMsg::TitleEditStarted));
+    send(
+        &mut state,
+        Message::Request(RequestMsg::TitleEdited(Action::SelectAll)),
+    );
+    send(
+        &mut state,
+        Message::Request(RequestMsg::TitleEdited(Action::Edit(Edit::Insert('N')))),
+    );
+    send(&mut state, Message::Request(RequestMsg::TitleEditFinished));
+    assert_eq!(state.tabs.active_tab().title, "N");
+
+    send(&mut state, Message::Request(RequestMsg::SaveRequest));
+    assert_eq!(state.save_dialog.as_ref().unwrap().name, "N");
+}

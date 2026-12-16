@@ -315,6 +315,18 @@ pub enum RequestMsg {
     WsExport,
     WsAutoReconnectToggled(bool),
     WsExportFinished(Result<Option<std::path::PathBuf>, String>),
+    // Request title, edited in the meta row under the tab strip
+    /// The title became a text field.
+    TitleEditStarted,
+    /// Actions from that field; the handler decides per action, like the
+    /// URL field's.
+    TitleEdited(iced::widget::text_editor::Action),
+    TitleUndo,
+    TitleRedo,
+    /// Commit the title: Enter, or a click outside the field.
+    TitleEditFinished,
+    /// Abandon the edit and restore the original title.
+    TitleEditCancelled,
     // Tabs
     NewTab,
     /// By tab id: an index would point at another tab once an earlier

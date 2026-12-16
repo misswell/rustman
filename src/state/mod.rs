@@ -10,3 +10,4 @@ pub mod sidebar;
 pub mod source;
 pub mod sse;
 pub mod tabs;
+pub mod title_edit;

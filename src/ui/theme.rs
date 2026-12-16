@@ -63,6 +63,9 @@ pub const TAB_BAR_HEIGHT: f32 = 32.0;
 pub const STATUS_BAR_HEIGHT: f32 = 28.0;
 /// The open-request tab strip.
 pub const TAB_STRIP_HEIGHT: f32 = 36.0;
+/// The request meta row between the tab strip and the URL row: half as tall
+/// as the strip, holding the request name, environment and row actions.
+pub const META_ROW_HEIGHT: f32 = TAB_STRIP_HEIGHT / 2.0;
 /// From this window width a fresh install lays the panes out side by side.
 pub const SIDE_BY_SIDE_MIN_WIDTH: f32 = 1280.0;
 /// Default request pane size: its width side by side, its height stacked.

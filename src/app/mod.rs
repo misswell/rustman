@@ -44,6 +44,8 @@ pub struct Chrome {
     pub tab_drag: Option<TabDrag>,
     /// Copy as cURL keeps `{{variables}}` instead of filling them in.
     pub curl_keep_variables: bool,
+    /// The request title being edited in the meta row, if any.
+    pub title_edit: Option<crate::state::title_edit::TitleEdit>,
     /// Why the last update check failed, for a quiet note in Settings.
     #[cfg(feature = "self-update")]
     pub update_check_error: Option<String>,

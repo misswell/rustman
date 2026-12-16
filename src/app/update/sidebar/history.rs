@@ -50,6 +50,7 @@ pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntr
 /// A history entry opens as a new unsaved tab holding the request as it was
 /// sent, in no collection.
 fn open_as_draft(state: &mut AppState, entry: &HistoryEntry) {
+    crate::app::update::finish_title_edit(state);
     let mut tab = RequestTabState::from_saved(&entry.request);
     tab.saved_as = None;
     state.tabs.tabs.push(tab);

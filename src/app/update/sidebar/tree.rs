@@ -122,6 +122,7 @@ fn finish_gesture(state: &mut AppState) -> Task<Message> {
 /// Opens a request, or toggles a collection or folder. A second click on the
 /// same row within [`DOUBLE_CLICK`] renames it instead.
 fn click(state: &mut AppState, id: String) -> Task<Message> {
+    crate::app::update::finish_title_edit(state);
     let double = state
         .sidebar
         .last_press
@@ -172,6 +173,7 @@ fn find_request<'a>(
 }
 
 fn open_request(state: &mut AppState, id: &str) {
+    crate::app::update::finish_title_edit(state);
     let Some(request) = find_request(&state.requests, id) else {
         return;
     };
@@ -199,6 +201,7 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
 }
 
 fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool) {
+    crate::app::update::finish_title_edit(state);
     let collection_id = if parent_is_collection {
         Some(parent_id.to_owned())
     } else {
@@ -250,6 +253,7 @@ pub(super) fn new_group(
 /// Duplicates a request next to the original and opens the copy straight
 /// into its rename field: a copy only earns its keep once it has its own name.
 fn clone_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Message> {
+    crate::app::update::finish_title_edit(state);
     let Some(siblings) = state.requests.get(collection_id) else {
         return Task::none();
     };
@@ -288,6 +292,7 @@ fn clone_name(name: &str, existing: &[&str]) -> String {
 }
 
 fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
+    crate::app::update::finish_title_edit(state);
     let original = match &target {
         RenameTarget::Collection { id } => state
             .collections

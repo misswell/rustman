@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod dialogs;
+mod meta_bar;
 mod status_bar;
 mod style;
 mod tab_bar;
@@ -308,7 +309,6 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         active_env,
         collection,
         &globals,
-        &state.environments,
         state.chrome.open_menu,
         t,
     );
@@ -328,6 +328,9 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // App shortcuts belong to the main window, not to whatever modal is on
     // top of it: Ctrl+Tab must not switch tabs behind an open dialog.
     let modal_open = state.modal_open();
+    // While a title is being typed, Escape belongs to that field, not to
+    // aborting a running request.
+    let title_editing = state.chrome.title_edit.is_some();
 
     container(
         crate::ui::widgets::key_guard::key_guard(
@@ -339,6 +342,7 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             } else {
                 column![
                     tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+                    meta_bar::view(state, t),
                     url_bar,
                     panes(state, t)
                 ]
@@ -352,23 +356,26 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         .on_idle_undo(undo_delete)
         .untracked(&UNTRACKED_INPUTS)
         .enabled(!modal_open)
-        .shortcuts((!modal_open).then_some(if active_tab.is_loading {
-            loading_shortcuts as _
-        } else {
-            app_shortcuts as _
-        })),
+        .shortcuts(
+            (!modal_open).then_some(if active_tab.is_loading && !title_editing {
+                loading_shortcuts as _
+            } else {
+                app_shortcuts as _
+            }),
+        ),
     )
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
 }
 
-/// Main-area inputs no undo step records: the find bar, the socket draft and
-/// the script console.
-static UNTRACKED_INPUTS: [iced::widget::Id; 3] = [
+/// Main-area inputs no undo step records: the find bar, the socket draft,
+/// the script console and the request title.
+static UNTRACKED_INPUTS: [iced::widget::Id; 4] = [
     iced::widget::Id::new(response::body::SEARCH_INPUT_ID),
     iced::widget::Id::new(request::websocket::DRAFT_INPUT_ID),
     iced::widget::Id::new(response::console::CONSOLE_ID),
+    iced::widget::Id::new(crate::state::title_edit::TITLE_EDITOR_ID),
 ];
 
 /// Shortcuts every API client has that the global key listener lacks:

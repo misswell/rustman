@@ -58,6 +58,7 @@ fn prepare_viewer_body(body: String, is_xml: bool, use_tabs: bool) -> (String, &
 /// Moves the keyboard focus into the active tab's URL bar. The operation
 /// runs on the next view, so it finds a tab opened in the same update.
 pub(super) fn focus_url_bar(state: &mut AppState) -> Task<Message> {
+    super::finish_title_edit(state);
     state.tabs.reveal_active();
     // Code editors keep their own focus flag (they take no part in iced's
     // focus operations) and only drop it on an outside click. Moving focus

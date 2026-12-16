@@ -1,6 +1,6 @@
 //! The URL row: one 36 px field holding the method menu and the URL, then
-//! Send (or Cancel), the "…" menu for import and cURL export, and the
-//! environment chip.
+//! Send (or Cancel). The request title, environment chip and the row actions
+//! live on the meta row above it (see `layout::meta_bar`).
 
 use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
 use iced::advanced::widget::{Id, Operation};
@@ -11,14 +11,13 @@ use iced::{
 
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;
-use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel};
+use crate::message::{AppMsg, MenuId, Message, RequestMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::hover_box::hover_box;
-use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
-use crate::ui::components::{Surface, field, scroll, status_dot, tooltip};
+use crate::ui::components::{Surface, field, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
@@ -32,8 +31,6 @@ const METHOD_FIELD_ID: &str = "url-method";
 
 /// Width of the method menu inside the field.
 const METHOD_WIDTH: f32 = 92.0;
-/// Width of the "…" and environment menus.
-const MENU_WIDTH: f32 = 280.0;
 /// Expanded URLs longer than this are cut for the preview line.
 const PREVIEW_MAX_BYTES: usize = 256;
 /// How tall the editing textarea may grow: past this a URL scrolls inside
@@ -45,7 +42,6 @@ pub fn view<'a>(
     env: Option<&'a AppEnvironment>,
     collection: Option<&'a crate::domain::collection::Collection>,
     globals: &rustman_core::variables::Variables,
-    environments: &'a [AppEnvironment],
     open_menu: Option<MenuId>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
@@ -56,51 +52,19 @@ pub fn view<'a>(
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
     let lead = lead_field(lead, t);
-    let mut bar = row![lead, url_field(tab, t)]
+    let bar = row![lead, url_field(tab, t)]
         .spacing(SPACE_XS)
         .align_y(if tab.url_expanded {
             Alignment::Start
         } else {
             Alignment::Center
         })
-        .padding([SPACE_MD, SPACE_LG]);
-    bar = bar.push(if ws {
-        ws_action(tab, t)
-    } else {
-        send_or_cancel(tab, t)
-    });
-    if !ws {
-        if !tab.is_loading {
-            bar = bar.push(tooltip(
-                t,
-                crate::ui::components::icon_button::icon_button(
-                    t,
-                    icons::import(),
-                    IconSize::Large,
-                )
-                .on_press_maybe(
-                    (!tab.url.trim().is_empty())
-                        .then_some(Message::Request(RequestMsg::SendAndSave)),
-                ),
-                t.tr("Send and save response", "发送并保存响应"),
-                None,
-            ));
-        }
-        bar = bar.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
-    }
-    // The environment chip sits a step further out than the other controls.
-    bar = bar.push(
-        container(env_menu(
-            env,
-            environments,
-            open_menu == Some(MenuId::Environment),
-            t,
-        ))
-        .padding(Padding {
-            left: SPACE_MD,
-            ..Padding::ZERO
-        }),
-    );
+        .padding([SPACE_MD, SPACE_LG])
+        .push(if ws {
+            ws_action(tab, t)
+        } else {
+            send_or_cancel(tab, t)
+        });
     let mut outer = column![bar];
     if let Some(preview) = expanded_url(tab, env, collection, globals, ws, t) {
         outer = outer.push(preview);
@@ -481,138 +445,6 @@ fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg.map(Message::Request))
         .into()
-}
-
-fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
-    let trigger = icon_button_toggled(t, icons::ellipsis(), IconSize::Large, open)
-        .on_press(Message::App(AppMsg::MenuToggled(MenuId::UrlActions)));
-    let panel = open.then(|| {
-        menu::panel(
-            t,
-            vec![
-                Item::new(
-                    t.tr("Import cURL / HTTPie…", "导入 cURL / HTTPie…"),
-                    Message::Request(RequestMsg::OpenImportDialog),
-                )
-                .icon(icons::import())
-                .shortcut(shortcut("I"))
-                .into(),
-                Item::new(
-                    t.tr("Copy as cURL", "复制为 cURL"),
-                    Message::Request(RequestMsg::ExportCurl),
-                )
-                .icon(icons::curl())
-                .shortcut(shortcut("E"))
-                .into(),
-            ],
-            MENU_WIDTH,
-        )
-    });
-    tooltip(
-        t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
-        t.tr("Import cURL, copy as cURL", "导入 cURL、复制为 cURL"),
-        None,
-    )
-}
-
-fn env_menu<'a>(
-    env: Option<&'a AppEnvironment>,
-    environments: &'a [AppEnvironment],
-    open: bool,
-    t: &'a Tokens,
-) -> Element<'a, Message> {
-    let (dot, name) = match env {
-        Some(e) => (t.status.success, e.name.as_str()),
-        None => (t.text_subtle, t.tr("No environment", "无环境")),
-    };
-    let trigger = iced::widget::button(
-        row![
-            status_dot::dot(dot),
-            text(name).size(TEXT_SM),
-            icons::chevron_down().size(TEXT_SM).color(t.text_muted),
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .height(Length::Fill),
-    )
-    .on_press(Message::App(AppMsg::MenuToggled(MenuId::Environment)))
-    .height(CONTROL_XL)
-    .padding(Padding {
-        left: SPACE_LG,
-        right: SPACE_MD,
-        ..Padding::ZERO
-    })
-    .style(move |_, status| env_chip_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, env_entries(env, environments), MENU_WIDTH));
-    tooltip(
-        t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
-        t.tr("Environment", "环境"),
-        None,
-    )
-}
-
-fn env_chip_style(
-    t: &Tokens,
-    status: iced::widget::button::Status,
-    open: bool,
-) -> iced::widget::button::Style {
-    use iced::widget::button::Status;
-    let lit = open || matches!(status, Status::Hovered | Status::Pressed);
-    iced::widget::button::Style {
-        background: lit.then_some(Background::Color(t.hover)),
-        text_color: t.text,
-        border: Border {
-            color: t.border,
-            width: 1.0,
-            radius: RADIUS_SM.into(),
-        },
-        ..Default::default()
-    }
-}
-
-fn env_entries<'a>(
-    active: Option<&AppEnvironment>,
-    environments: &'a [AppEnvironment],
-) -> Vec<Entry<'a, Message>> {
-    let select = |id: &str| Message::Sidebar(SidebarMsg::EnvironmentSelected(id.to_owned()));
-    let mut entries: Vec<Entry<'a, Message>> = environments
-        .iter()
-        .map(|e| {
-            Item::new(e.name.as_str(), select(&e.id))
-                .checked(active.is_some_and(|a| a.id == e.id))
-                .into()
-        })
-        .collect();
-    entries.push(
-        Item::new(
-            crate::ui::theme::Palette::tokens().tr("No environment", "无环境"),
-            select(""),
-        )
-        .checked(active.is_none())
-        .into(),
-    );
-    entries.push(Entry::Separator);
-    entries.push(
-        Item::new(
-            crate::ui::theme::Palette::tokens().tr("Manage environments…", "管理环境…"),
-            Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)),
-        )
-        .icon(icons::environments())
-        .into(),
-    );
-    entries
 }
 
 /// The URL with `{{variables}}` expanded, under the field, when the active
@@ -1081,22 +913,6 @@ mod tests {
                 .any(|m| matches!(m, Message::Request(RequestMsg::UrlEdited(_)))),
             "the expanded editor still receives selection updates: {messages:?}"
         );
-    }
-
-    fn env(id: &str, name: &str) -> AppEnvironment {
-        AppEnvironment {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            variables: std::collections::HashMap::new(),
-            secret_keys: Default::default(),
-            is_active: false,
-        }
-    }
-
-    #[test]
-    fn the_environment_menu_lists_each_environment_then_none_and_manage() {
-        let envs = [env("a", "Local"), env("b", "Staging")];
-        assert_eq!(env_entries(Some(&envs[0]), &envs).len(), 5);
     }
 
     fn press(

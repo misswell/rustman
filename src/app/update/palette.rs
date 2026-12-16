@@ -12,6 +12,7 @@ use crate::ui::command_palette::{LIST_ID, SEARCH_ID, commands::COMMANDS, list_vi
 pub(super) fn handle(state: &mut AppState, msg: PaletteMsg) -> Task<Message> {
     match msg {
         PaletteMsg::Open => {
+            super::finish_title_edit(state);
             state.palette_open = true;
             state.palette_query.clear();
             return Task::batch([refresh(state), operation::focus(SEARCH_ID)]);

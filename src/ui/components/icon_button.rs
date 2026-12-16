@@ -3,30 +3,32 @@
 use iced::widget::{Button, Text, container};
 use iced::{Background, Border, Length};
 
-use crate::ui::theme::{CONTROL_MD, CONTROL_SM, CONTROL_XL, ICON_LG, ICON_MD, RADIUS_SM, Tokens};
+use crate::ui::theme::{
+    CONTROL_MD, CONTROL_SM, ICON_MD, ICON_SM, META_ROW_HEIGHT, RADIUS_SM, Tokens,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconSize {
+    /// 18 px, the request meta row.
+    Compact,
     /// 24 px, inside bars.
     Small,
     /// 28 px, the tab strip and dialog chrome.
     Medium,
-    /// 36 px, next to the URL field.
-    Large,
 }
 
 impl IconSize {
     pub const fn side(self) -> f32 {
         match self {
+            IconSize::Compact => META_ROW_HEIGHT,
             IconSize::Small => CONTROL_SM,
             IconSize::Medium => CONTROL_MD,
-            IconSize::Large => CONTROL_XL,
         }
     }
 
     const fn glyph(self) -> f32 {
         match self {
-            IconSize::Large => ICON_LG,
+            IconSize::Compact => ICON_SM,
             _ => ICON_MD,
         }
     }

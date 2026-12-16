@@ -63,11 +63,11 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Interface
 
 - **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview or Electron. Imported Postman JavaScript runs in the bounded local QuickJS helper described under Scripting.
-- **The 0.4.0 layout.** Underline tabs, a compact method control beside the URL field, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
+- **The 0.4.0 layout.** Underline tabs, a half-height row under the tab strip naming the current request and holding the environment, Send and save, and the import/cURL menu, a compact method control beside the URL field, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
 - **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
-- **A URL bar that grows.** Clicking into the URL field turns only that field into a wrapped, multi-line textarea, so a long address reads as a whole while you edit it. The method control stays one row high, and the field collapses back to a vertically centered single line when focus leaves.
+- **A URL bar that grows.** Clicking into the URL field turns only that field into a wrapped, multi-line textarea, so a long address reads as a whole while you edit it. The method control stays one row high, and the field collapses back to a vertically centered single line when focus leaves. The row above it names the request: click the title to rename it in place, with the saved collection/folder path beside it.
 - **New request from the clipboard.** Right-click the **+** button: a copied cURL or HTTPie command opens as its own request in a new tab, and a bare URL becomes that tab's address.
 - **Tabs you can reorder.** Drag a tab sideways along the strip and it takes the slot under the cursor; the order is saved with the session. Closing a tab with unsaved edits offers **Save changes**, **Discard changes** or **Cancel**.
 - **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar.
@@ -108,7 +108,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 
 ### Collections, history and Git
 
-- **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If the database can't be written, the status bar says so and the tab stays marked unsaved.
+- **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where, suggesting the title you typed in the row above the URL. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If the database can't be written, the status bar says so and the tab stays marked unsaved.
 - **Renaming.** Long collection, folder and request names wrap while you edit them. Press Enter or click outside to save, or press Escape to restore the original name.
 - **History.** Each entry records the request as it was sent, and opens as a new draft.
 - **Git for collections.** The Source Control panel commits collections as JSON files, shows the log and the working diff, restores any commit, makes and switches branches, and handles several repos. Clone, fetch, pull and push go through your system git, so they use the SSH keys and logins you already have.

@@ -14,6 +14,7 @@ mod response;
 mod save_dialog;
 mod settings;
 mod sidebar;
+mod title_edit;
 #[cfg(feature = "self-update")]
 mod updater;
 mod window;
@@ -21,6 +22,7 @@ mod window;
 pub(crate) use git::branch_task as git_branch_task;
 pub(crate) use git::default_identity_task as git_default_identity_task;
 pub(in crate::app) use sidebar::finish_rename;
+pub(in crate::app) use title_edit::finish as finish_title_edit;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
 mod ws;
 
@@ -62,6 +64,14 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     // into it, selecting text or leaving it changes nothing persisted, and
     // Enter never lands (the handler drops it).
     if let Message::Request(crate::message::RequestMsg::HeaderValueEdited(_, action)) = message {
+        return action.is_edit()
+            && !matches!(
+                action,
+                iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Enter)
+            );
+    }
+    // The title field writes back on content edits only, like a header cell.
+    if let Message::Request(crate::message::RequestMsg::TitleEdited(action)) = message {
         return action.is_edit()
             && !matches!(
                 action,
@@ -145,6 +155,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::RequestMsg::FormValuePageNext(_)
                 | crate::message::RequestMsg::HeaderValueEditStarted(_)
                 | crate::message::RequestMsg::HeaderValueEditEnded(_)
+                | crate::message::RequestMsg::TitleEditStarted
+                | crate::message::RequestMsg::TitleEditFinished
+                | crate::message::RequestMsg::TitleEditCancelled
                 | crate::message::RequestMsg::OversizedUrlRejected(_)
                 | crate::message::RequestMsg::OpenImportDialog
                 | crate::message::RequestMsg::CloseImportDialog
@@ -260,6 +273,9 @@ fn shift_click_extends_selection(
     match message {
         Message::Request(RequestMsg::UrlEdited(a)) => {
             Message::Request(RequestMsg::UrlEdited(extend(a)))
+        }
+        Message::Request(RequestMsg::TitleEdited(a)) => {
+            Message::Request(RequestMsg::TitleEdited(extend(a)))
         }
         Message::Request(RequestMsg::HeadersBulkEdited(a)) => {
             Message::Request(RequestMsg::HeadersBulkEdited(extend(a)))
