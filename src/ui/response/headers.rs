@@ -14,15 +14,27 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         return kv_table::empty_state(Palette::tokens().tr("No response yet.", "暂无响应。"));
     };
 
-    let mut entries: Vec<_> = resp.headers.iter().collect();
-    entries.sort_by_key(|(k, _)| k.as_str());
+    if resp.headers.is_empty() {
+        return kv_table::empty_state(Palette::tokens().tr("No response headers.", "没有响应头。"));
+    }
 
+    let mut entries: Vec<(String, String)> = resp
+        .headers
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    table(&entries)
+}
+
+/// Renders response header rows with index, name and value columns.
+pub fn table(entries: &[(String, String)]) -> Element<'static, Message> {
     if entries.is_empty() {
         return kv_table::empty_state(Palette::tokens().tr("No response headers.", "没有响应头。"));
     }
 
     let mut col = column![].spacing(0);
-    for (i, (k, v)) in entries.into_iter().enumerate() {
+    for (i, (k, v)) in entries.iter().enumerate() {
         let bg = if i % 2 == 0 {
             Some(Background::Color(Palette::row_odd()))
         } else {

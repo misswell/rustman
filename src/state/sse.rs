@@ -7,6 +7,15 @@ use rustman_http::{SseEvent, SseUpdate};
 pub const MAX_EVENTS: usize = 4_096;
 pub const MAX_RAW_BYTES: usize = 8 * 1024 * 1024;
 
+/// Which SSE panel tab the user is looking at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Events,
+    Raw,
+    Headers,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
     #[default]
@@ -41,6 +50,7 @@ pub enum Status {
 pub struct SseState {
     pub status: Status,
     events: VecDeque<SseEvent>,
+    headers: Vec<(String, String)>,
     raw_bytes: usize,
     pub dropped_events: usize,
 }
@@ -58,11 +68,13 @@ impl SseState {
             SseUpdate::Connected {
                 status,
                 content_type,
+                headers,
             } => {
+                self.headers = headers;
                 self.status = Status::Connected {
                     status,
                     content_type,
-                }
+                };
             }
             SseUpdate::Event(event) => {
                 let (status, content_type) = self.connection_details();
@@ -128,6 +140,11 @@ impl SseState {
 
     pub fn events(&self) -> impl DoubleEndedIterator<Item = &SseEvent> {
         self.events.iter()
+    }
+
+    /// Response headers received with the stream, in wire order.
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
     }
 
     pub fn raw(&self) -> String {
@@ -210,6 +227,7 @@ mod tests {
         state.update(SseUpdate::Connected {
             status: 200,
             content_type: "text/event-stream".into(),
+            headers: vec![("x-trace".into(), "abc".into())],
         });
         assert_eq!(
             state.status,
@@ -218,6 +236,7 @@ mod tests {
                 content_type: "text/event-stream".into()
             }
         );
+        assert_eq!(state.headers(), [("x-trace".to_owned(), "abc".to_owned())]);
         for number in 0..MAX_EVENTS + 2 {
             state.update(SseUpdate::Event(event(number)));
         }
@@ -251,6 +270,7 @@ mod tests {
         state.update(SseUpdate::Connected {
             status: 200,
             content_type: "text/event-stream".into(),
+            headers: Vec::new(),
         });
         assert!(state.shows_panel());
         state.fail("connection refused".into());

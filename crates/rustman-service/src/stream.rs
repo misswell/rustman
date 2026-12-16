@@ -341,6 +341,7 @@ impl Service {
             SseUpdate::Connected {
                 status,
                 content_type,
+                ..
             } => {
                 "running".clone_into(&mut session.state.status);
                 session.state.http_status = Some(status);

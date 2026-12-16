@@ -433,7 +433,7 @@ pub enum RequestTab {
 
 #[derive(Debug, Clone)]
 pub enum ResponseMsg {
-    SseRaw(bool),
+    SseView(crate::state::sse::View),
     Inspect(crate::state::response_view::inspect::Action),
     TabSelected(ResponseTab),
     CopyBody,

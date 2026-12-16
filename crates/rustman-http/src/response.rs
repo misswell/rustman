@@ -65,10 +65,15 @@ pub(crate) async fn read(
             .next()
             .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
         {
+            let observed_headers = headers
+                .iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect();
             Some(SseReader::new(
                 options.clone(),
                 status.as_u16(),
                 content_type,
+                observed_headers,
             ))
         } else {
             options.unsupported(content_type);

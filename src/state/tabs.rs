@@ -348,7 +348,7 @@ pub struct RequestTabState {
     pub active_response_tab: crate::message::ResponseTab,
     pub response: Option<HttpResponse>,
     pub sse: super::sse::SseState,
-    pub sse_raw: bool,
+    pub sse_view: super::sse::View,
     /// Display strings for `response`, derived when it is set.
     pub response_view: Option<ResponseView>,
     pub(crate) inspector: super::response_view::inspect::Inspector,
@@ -974,7 +974,7 @@ impl RequestTabState {
             ws: WsState::default(),
             response: None,
             sse: Default::default(),
-            sse_raw: false,
+            sse_view: Default::default(),
             response_view: None,
             inspector: Default::default(),
             sent: None,
@@ -1490,7 +1490,7 @@ impl RequestTabState {
         self.active_response_tab = old.active_response_tab;
         self.response = old.response;
         self.sse = old.sse;
-        self.sse_raw = old.sse_raw;
+        self.sse_view = old.sse_view;
         self.response_view = old.response_view;
         self.inspector = old.inspector;
         self.sent = old.sent;

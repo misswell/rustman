@@ -191,10 +191,23 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             generation,
             update,
         } => {
+            let is_active = state.tabs.active_tab().id == tab_id;
+            let mut follow = false;
             if let Some(tab) = state.tabs.get_mut(&tab_id)
                 && tab.jobs.is_current(JobKind::Request, generation)
             {
+                let is_event = matches!(&update, rustman_http::SseUpdate::Event(_));
                 tab.sse.update(update);
+                follow = is_event && is_active && tab.sse_view == crate::state::sse::View::Events;
+            }
+            if follow {
+                return iced::widget::operation::scroll_to(
+                    crate::ui::response::sse::SSE_SCROLL_ID,
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(f32::MAX),
+                    },
+                );
             }
         }
         AppMsg::HttpResponse { generation, result } => {

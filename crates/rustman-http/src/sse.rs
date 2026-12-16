@@ -38,6 +38,8 @@ pub enum SseUpdate {
     Connected {
         status: u16,
         content_type: String,
+        /// Response headers as received, in wire order.
+        headers: Vec<(String, String)>,
     },
     Event(SseEvent),
     /// The bounded event cache stopped accepting events. The network stream
@@ -134,7 +136,12 @@ pub(crate) struct SseReader {
 }
 
 impl SseReader {
-    pub(crate) fn new(options: SseOptions, status: u16, content_type: String) -> Self {
+    pub(crate) fn new(
+        options: SseOptions,
+        status: u16,
+        content_type: String,
+        headers: Vec<(String, String)>,
+    ) -> Self {
         let mut options = options;
         options.max_events = options.max_events.clamp(1, DEFAULT_MAX_EVENTS);
         options.max_event_bytes = options.max_event_bytes.clamp(1, DEFAULT_MAX_EVENT_BYTES);
@@ -143,6 +150,7 @@ impl SseReader {
         options.emit(SseUpdate::Connected {
             status,
             content_type,
+            headers,
         });
         Self {
             options,
@@ -465,7 +473,7 @@ mod tests {
         let mut options = SseOptions::new(move |update| sink.lock().unwrap().push(update));
         options.max_line_bytes = limit;
         (
-            SseReader::new(options, 200, "text/event-stream".into()),
+            SseReader::new(options, 200, "text/event-stream".into(), Vec::new()),
             updates,
         )
     }
@@ -571,7 +579,7 @@ mod tests {
         let updates = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&updates);
         let options = SseOptions::new(move |update| sink.lock().unwrap().push(update));
-        let mut reader = SseReader::new(options, 200, "text/event-stream".into());
+        let mut reader = SseReader::new(options, 200, "text/event-stream".into(), Vec::new());
         reader.push(b"id: 7\r\nevent: mess").unwrap();
         reader.push(b"age\r\ndata: hel").unwrap();
         assert!(updates.lock().unwrap().len() == 1);
@@ -599,6 +607,7 @@ mod tests {
             SseOptions::new(move |update| sink.lock().unwrap().push(update)),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader
             .push(b": keepalive\nretry: 1500\ndata: done")
@@ -620,6 +629,7 @@ mod tests {
             SseOptions::new(move |update| sink.lock().unwrap().push(update)).with_limits(1, 16),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader.push(b"data: 012345678901234567890\n\n").unwrap();
         reader.push(b"data: second\n\n").unwrap();
@@ -647,6 +657,7 @@ mod tests {
             SseOptions::new(move |update| sink.lock().unwrap().push(update)).with_limits(1, 3),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader.push("data: éé\n\n".as_bytes()).unwrap();
         reader.finish().unwrap();
@@ -666,6 +677,7 @@ mod tests {
             SseOptions::new(move |update| sink.lock().unwrap().push(update)),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader.push(b"data: one\r\rdata: two\r\r").unwrap();
         reader.finish().unwrap();
@@ -689,6 +701,7 @@ mod tests {
                 .with_redactions(vec!["opaque-secret".into()]),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader
             .push(b"event: opaque-secret\ndata: opaque-secret\n\n")
@@ -712,6 +725,7 @@ mod tests {
                 .with_stream_limit(32),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         for _ in 0..4 {
             reader.push(b"data: 0123456789\n\n").unwrap();
@@ -742,6 +756,7 @@ mod tests {
             SseOptions::new(move |update| sink.lock().unwrap().push(update)).with_limits(8, 32),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader
             .push(
@@ -791,6 +806,7 @@ mod tests {
                 .with_stream_limit(16),
             200,
             "text/event-stream".into(),
+            Vec::new(),
         );
         reader.push(b"data: first\n\n").unwrap();
         reader.push(b"data: second\n\n").unwrap();

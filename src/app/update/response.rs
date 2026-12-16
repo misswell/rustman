@@ -9,7 +9,7 @@ use crate::state::tabs::{RequestTabState, editor_message_edits_content};
 pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
     match msg {
         ResponseMsg::Cookies(msg) => return cookies(state, msg),
-        ResponseMsg::SseRaw(raw) => state.tabs.active_tab_mut().sse_raw = raw,
+        ResponseMsg::SseView(view) => state.tabs.active_tab_mut().sse_view = view,
         ResponseMsg::Inspect(action) => return inspect(state, action),
         ResponseMsg::TabSelected(t) => {
             state.tabs.active_tab_mut().active_response_tab = t;

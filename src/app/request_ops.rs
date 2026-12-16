@@ -704,6 +704,112 @@ mod tests {
     use crate::test_support::{TempDir, serve_once};
 
     #[test]
+    fn sse_events_reach_the_tab_before_the_stream_closes() {
+        use futures_util::StreamExt as _;
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stream server");
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            socket.write_all(b"data: first\n\n").unwrap();
+            socket.flush().unwrap();
+            // Stay open until the test saw the first event in the tab state.
+            release_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            socket.write_all(b"data: second\n\n").unwrap();
+            socket.flush().unwrap();
+        });
+
+        let dir = TempDir::new("sse-live");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.url = url;
+            tab.method = HttpMethod::Get;
+        }
+        let task = send_request(&mut state);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut stream = iced_runtime::task::into_stream(task).expect("task stream");
+            let mut seen_first = false;
+            let mut finished = false;
+            while !finished {
+                let action =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), stream.next())
+                        .await
+                        .expect("the stream test timed out")
+                        .expect("task stream ended before the response");
+                let iced_runtime::Action::Output(message) = action else {
+                    continue;
+                };
+                let final_message = matches!(&message, Message::App(AppMsg::HttpResponse { .. }));
+                let _ = crate::app::update::update(&mut state, message);
+                if !seen_first
+                    && state
+                        .tabs
+                        .active_tab()
+                        .sse
+                        .events()
+                        .any(|e| e.data == "first")
+                {
+                    let tab = state.tabs.active_tab();
+                    assert!(tab.is_loading, "the stream is still open");
+                    assert!(
+                        tab.sse.shows_panel(),
+                        "the live SSE panel replaced the spinner"
+                    );
+                    assert!(tab.sse.headers().iter().any(|(name, value)| {
+                        name.eq_ignore_ascii_case("content-type")
+                            && value.contains("text/event-stream")
+                    }));
+                    release_tx.send(()).unwrap();
+                    seen_first = true;
+                }
+                if final_message {
+                    finished = true;
+                }
+            }
+            assert!(
+                seen_first,
+                "first event must update state while the stream is open"
+            );
+        });
+        server.join().unwrap();
+        let tab = state.tabs.active_tab();
+        assert!(!tab.is_loading);
+        assert_eq!(
+            tab.sse
+                .events()
+                .map(|event| event.data.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+    }
+
+    #[test]
     fn cancelled_save_dialog_preserves_the_previous_response_and_sent_metadata() {
         let dir = TempDir::new("cancel-save-dialog");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());

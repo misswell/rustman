@@ -2,13 +2,16 @@ use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::message::{Message, RequestMsg, ResponseMsg};
-use crate::state::sse::{MAX_RAW_BYTES, Status};
+use crate::state::sse::{MAX_RAW_BYTES, Status, View};
 use crate::state::tabs::RequestTabState;
 use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
 
 const DISPLAY_EVENTS: usize = 200;
 const DISPLAY_RAW_BYTES: usize = 256 * 1024;
 const DISPLAY_DATA_BYTES: usize = 64 * 1024;
+
+/// Scrollable id of the live event list, so new events can follow the tail.
+pub const SSE_SCROLL_ID: &str = "sse-events";
 
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let status = match &tab.sse.status {
@@ -51,14 +54,20 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         Status::Failed(error) => error.clone(),
         _ => format!("{} events", tab.sse.events().count()),
     };
-    let raw = tab.sse_raw;
+    let headers_label = match tab.sse.headers().len() {
+        0 => t.tr("Headers", "响应头").to_owned(),
+        count => format!("{} ({count})", t.tr("Headers", "响应头")),
+    };
     let mut controls = row![
         button(text(t.tr("Events", "事件")).size(TEXT_CAPTION))
             .style(crate::ui::styles::ghost_button)
-            .on_press(Message::Response(ResponseMsg::SseRaw(false))),
+            .on_press(Message::Response(ResponseMsg::SseView(View::Events))),
         button(text(t.tr("Raw", "原文")).size(TEXT_CAPTION))
             .style(crate::ui::styles::ghost_button)
-            .on_press(Message::Response(ResponseMsg::SseRaw(true))),
+            .on_press(Message::Response(ResponseMsg::SseView(View::Raw))),
+        button(text(headers_label).size(TEXT_CAPTION))
+            .style(crate::ui::styles::ghost_button)
+            .on_press(Message::Response(ResponseMsg::SseView(View::Headers))),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
@@ -68,10 +77,10 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
                 .on_press(Message::Request(RequestMsg::Abort)),
         );
     }
-    let content = if raw {
-        raw_view(tab, t)
-    } else {
-        event_view(tab, t)
+    let content = match tab.sse_view {
+        View::Events => event_view(tab, t),
+        View::Raw => raw_view(tab, t),
+        View::Headers => crate::ui::response::headers::table(tab.sse.headers()),
     };
     column![
         container(
@@ -86,7 +95,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         )
         .padding([6, 12])
         .width(Length::Fill),
-        crate::ui::components::scroll::vertical(t, content),
+        crate::ui::components::scroll::vertical(t, content).id(SSE_SCROLL_ID),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
