@@ -71,6 +71,9 @@ pub(crate) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
         controls = controls.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
     }
 
+    // The URL row leaves SPACE_MD above its field. Mirror that above the meta
+    // content so the title row sits equally spaced between the tab strip and
+    // the address field instead of hugging the tab strip's hairline.
     container(
         row![title, controls]
             .spacing(SPACE_MD)
@@ -79,8 +82,9 @@ pub(crate) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     )
     .id(META_ROW_ID)
     .width(Length::Fill)
-    .height(Length::Fixed(META_ROW_HEIGHT))
+    .height(Length::Fixed(META_ROW_HEIGHT + SPACE_MD))
     .padding(Padding {
+        top: SPACE_MD,
         left: SPACE_MD,
         right: SPACE_LG,
         ..Padding::ZERO
@@ -673,12 +677,46 @@ mod tests {
         let url = find(&mut ui, &renderer, URL_EDITOR_ID).expect("the URL editor");
 
         assert!(
-            (meta.height - META_ROW_HEIGHT).abs() < 0.5,
+            (meta.height - (META_ROW_HEIGHT + SPACE_MD)).abs() < 0.5,
             "the meta row is {} tall",
             meta.height
         );
         assert!(strip.y + strip.height <= meta.y + 0.5, "{strip:?} {meta:?}");
         assert!(meta.y + meta.height <= url.y + 0.5, "{meta:?} {url:?}");
+    }
+
+    #[test]
+    fn the_title_row_has_equal_air_above_and_below() {
+        let (mut state, _dir) = app();
+        let tab = state.tabs.active_tab();
+        let tab_id = tab.id.clone();
+        let title = tab.title.clone();
+        state.chrome.title_edit = Some(TitleEdit::new(tab_id, title, "Old"));
+        let mut renderer = renderer();
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(&state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let strip = find(&mut ui, &renderer, TAB_STRIP_ID).expect("the tab strip");
+        let field = find(
+            &mut ui,
+            &renderer,
+            crate::ui::request::url_bar::URL_FIELD_ID,
+        )
+        .expect("the URL field");
+        let editor = find(&mut ui, &renderer, TITLE_EDITOR_ID).expect("the title editor");
+        let above = editor.y - (strip.y + strip.height);
+        let below = field.y - (editor.y + editor.height);
+        assert!(
+            (above - below).abs() < 0.5,
+            "title editor air: above {above}, below {below}"
+        );
+        assert!(
+            (above - SPACE_MD).abs() < 0.5,
+            "expected {SPACE_MD} px above the title editor, got {above}"
+        );
     }
 
     fn find(

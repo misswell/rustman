@@ -28,6 +28,8 @@ use crate::ui::widgets::text_area;
 
 /// Widget id of the URL editor, for Ctrl+L focus.
 pub const URL_EDITOR_ID: &str = "url-bar";
+/// Widget id of the URL field container, for layout tests.
+pub(crate) const URL_FIELD_ID: &str = "url-field";
 const METHOD_FIELD_ID: &str = "url-method";
 
 /// Width of the method menu inside the field.
@@ -159,6 +161,7 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
     })
     .height(Length::Shrink);
     let field = container(viewport)
+        .id(URL_FIELD_ID)
         .height(if expanded {
             Length::Shrink
         } else {
