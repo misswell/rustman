@@ -153,6 +153,7 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
                 "输入 URL，或粘贴 cURL 命令",
             ))
             .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
+            .key_binding(url_key_binding)
             .font(MONO)
             .size(TEXT_MD)
             .line_height(line(LINE_MD))
@@ -208,6 +209,41 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
         },
         ..Default::default()
     })
+}
+
+/// Key handling for the URL editor.
+///
+/// iced's `text_editor` has no undo history, and `Binding::from_key_press`
+/// falls through to inserting the first printable character of `text`
+/// without looking at the command/control modifiers. Command chords arrive
+/// with `text = "z"` and an input method can do the same for Ctrl+Z, so a
+/// history chord that the app's `KeyGuard` left to the field (for instance
+/// while a code editor still claims the history key) typed `z` instead of
+/// undoing. Route history chords to the request undo stack and keep other
+/// command chords from typing; leave the editor's own Copy/Cut/Paste/Select
+/// All bindings (and AltGr text) to iced.
+fn url_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    use text_editor::Binding;
+
+    if !matches!(key.status, text_editor::Status::Focused { .. }) {
+        return None;
+    }
+    if let Some(redo) =
+        crate::ui::widgets::key_guard::history_key(&key.key, key.physical_key, key.modifiers)
+    {
+        return Some(Binding::Custom(Message::Request(if redo {
+            RequestMsg::Redo
+        } else {
+            RequestMsg::Undo
+        })));
+    }
+    let command_chord =
+        (key.modifiers.command() || key.modifiers.control() || key.modifiers.logo())
+            && !key.modifiers.alt();
+    match Binding::from_key_press(key) {
+        Some(Binding::Insert(_)) if command_chord => None,
+        binding => binding,
+    }
 }
 
 fn url_field_border(t: &Tokens, expanded: bool, hovered: bool) -> Color {
@@ -1061,5 +1097,87 @@ mod tests {
     fn the_environment_menu_lists_each_environment_then_none_and_manage() {
         let envs = [env("a", "Local"), env("b", "Staging")];
         assert_eq!(env_entries(Some(&envs[0]), &envs).len(), 5);
+    }
+
+    fn press(
+        letter: &str,
+        code: iced::keyboard::key::Code,
+        modifiers: iced::keyboard::Modifiers,
+        text: Option<&str>,
+    ) -> text_editor::KeyPress {
+        use iced::keyboard::{Key, key};
+        text_editor::KeyPress {
+            key: Key::Character(letter.into()),
+            modified_key: Key::Character(letter.into()),
+            physical_key: key::Physical::Code(code),
+            modifiers,
+            text: text.map(Into::into),
+            status: text_editor::Status::Focused { is_hovered: false },
+        }
+    }
+
+    #[test]
+    fn history_chords_undo_instead_of_typing_z_into_the_url() {
+        use iced::keyboard::Modifiers;
+        use iced::keyboard::key::Code;
+
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let z = |modifiers, text| press("z", Code::KeyZ, modifiers, text);
+        assert!(matches!(
+            url_key_binding(z(command, Some("z"))),
+            Some(text_editor::Binding::Custom(Message::Request(
+                RequestMsg::Undo
+            )))
+        ));
+        assert!(matches!(
+            url_key_binding(z(command | Modifiers::SHIFT, Some("z"))),
+            Some(text_editor::Binding::Custom(Message::Request(
+                RequestMsg::Redo
+            )))
+        ));
+        assert!(matches!(
+            url_key_binding(z(Modifiers::CTRL, Some("z"))),
+            Some(text_editor::Binding::Custom(Message::Request(
+                RequestMsg::Undo
+            ))),
+        ));
+        assert!(matches!(
+            url_key_binding(z(Modifiers::CTRL | Modifiers::SHIFT, Some("z"))),
+            Some(text_editor::Binding::Custom(Message::Request(
+                RequestMsg::Redo
+            ))),
+        ));
+        assert!(matches!(
+            url_key_binding(z(Modifiers::empty(), Some("z"))),
+            Some(text_editor::Binding::Insert('z'))
+        ));
+    }
+
+    #[test]
+    fn command_chords_that_are_not_editor_bindings_never_type() {
+        use iced::keyboard::Modifiers;
+        use iced::keyboard::key::Code;
+
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        assert!(url_key_binding(press("b", Code::KeyB, command, Some("b"))).is_none());
+        assert!(matches!(
+            url_key_binding(press("v", Code::KeyV, command, Some("v"))),
+            Some(text_editor::Binding::Paste)
+        ));
+        assert!(matches!(
+            url_key_binding(press("z", Code::KeyZ, Modifiers::ALT, Some("Ω"))),
+            Some(text_editor::Binding::Insert('Ω'))
+        ));
+        let mut unfocused = press("z", Code::KeyZ, command, Some("z"));
+        unfocused.status = text_editor::Status::Active;
+        assert!(url_key_binding(unfocused).is_none());
     }
 }

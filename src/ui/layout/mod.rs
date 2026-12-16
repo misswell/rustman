@@ -693,6 +693,96 @@ mod undo_key_tests {
         messages
     }
 
+    fn press_z_with(
+        state: &AppState,
+        focused: Option<&'static str>,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> Vec<Message> {
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            super::view(state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        if let Some(id) = focused {
+            ui.operate(&renderer, &mut focusable::focus(id.into()));
+            let mut probe = focusable::is_focused(id.into());
+            ui.operate(&renderer, &mut operation::black_box(&mut probe));
+            assert!(
+                matches!(probe.finish(), Outcome::Some(true)),
+                "{id} is on screen and took the focus"
+            );
+        }
+        let press = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Character("z".into()),
+            modified_key: Key::Character("z".into()),
+            physical_key: key::Physical::Code(key::Code::KeyZ),
+            location: Location::Standard,
+            modifiers,
+            text: text.map(Into::into),
+            repeat: false,
+        });
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[press],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        messages
+    }
+
+    /// A history chord arrives with `text` set to the letter (`"z"` on
+    /// macOS); iced's text_editor would otherwise insert it. The shortcut
+    /// must undo/redo and never reach the URL field as an edit, whether the
+    /// field is the collapsed strip or the expanded textarea.
+    #[test]
+    fn history_chord_with_event_text_undoes_instead_of_typing_z() {
+        let url = crate::ui::request::url_bar::URL_EDITOR_ID;
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let typed_into_url = |messages: &[Message]| {
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Request(RequestMsg::UrlEdited(_))))
+        };
+        for expanded in [false, true] {
+            let (_dir, mut state) = app("undo-key-text");
+            state.tabs.active_tab_mut().url_expanded = expanded;
+            for modifiers in [command, Modifiers::CTRL] {
+                let messages = press_z_with(&state, Some(url), modifiers, Some("z"));
+                assert!(
+                    undoes_request(&messages) && !typed_into_url(&messages),
+                    "expanded={expanded}, {modifiers:?}: {messages:?}"
+                );
+            }
+            let redo = press_z_with(&state, Some(url), command | Modifiers::SHIFT, Some("z"));
+            assert!(
+                redo.iter()
+                    .any(|m| matches!(m, Message::Request(RequestMsg::Redo)))
+                    && !typed_into_url(&redo)
+                    && !undoes_request(&redo),
+                "expanded={expanded}: {redo:?}"
+            );
+            let plain = press_z_with(&state, Some(url), Modifiers::empty(), Some("z"));
+            assert!(
+                typed_into_url(&plain) && !undoes_request(&plain),
+                "a plain z still types: expanded={expanded}: {plain:?}"
+            );
+        }
+    }
+
     fn undoes_request(messages: &[Message]) -> bool {
         messages
             .iter()

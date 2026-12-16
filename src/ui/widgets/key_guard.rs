@@ -42,12 +42,15 @@ pub fn key_guard<'a, Message, Theme, Renderer>(
 /// Whether a key press is undo (`Some(false)`) or redo (`Some(true)`):
 /// Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and, off macOS, Ctrl+Y. A key counts by its
 /// Latin letter, so the Z key still undoes on a Cyrillic or Greek layout.
+/// Ctrl counts on macOS as well as Cmd: the bundled code editor accepts
+/// both, and a field left to iced's `text_editor` would otherwise insert
+/// the chord's text (a `z`) instead of undoing.
 pub fn history_key(
     key: &keyboard::Key,
     physical: Physical,
     modifiers: keyboard::Modifiers,
 ) -> Option<bool> {
-    if !modifiers.command() {
+    if !(modifiers.command() || modifiers.control()) {
         return None;
     }
     match key.to_latin(physical)?.to_ascii_lowercase() {
@@ -292,6 +295,15 @@ mod tests {
         assert_eq!(
             history_key(&Key::Character("z".into()), unknown, cmd()),
             Some(false)
+        );
+    }
+
+    #[test]
+    fn control_z_undoes_on_every_platform() {
+        assert_eq!(press("z", Code::KeyZ, Modifiers::CTRL), Some(false));
+        assert_eq!(
+            press("Z", Code::KeyZ, Modifiers::CTRL | Modifiers::SHIFT),
+            Some(true)
         );
     }
 
