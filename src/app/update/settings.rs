@@ -201,8 +201,8 @@ fn toggle_tls(state: &mut AppState, option: TlsOption) {
         TlsOption::ForceTls12 => tls.pin = toggled_pin(tls.pin, TlsPin::Tls12),
         TlsOption::ForceTls13 => tls.pin = toggled_pin(tls.pin, TlsPin::Tls13),
     }
-    // The client owns its TLS config and pool, so a change needs a new one.
-    state.invalidate_http_client();
+    // The send service rebuilds its transport from the current settings on the
+    // next request, and imports build a fresh one too; nothing is cached here.
 }
 
 /// Selecting the active pin clears it; selecting another replaces it.

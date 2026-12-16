@@ -7,7 +7,9 @@ use rustman_core::domain::response::Redirect;
 use rustman_core::run::{HttpTransport, Response, SendOptions, TransportError};
 use tokio_util::sync::CancellationToken;
 
-use crate::client::{TlsOptions, build_with_shared_cookies};
+use crate::client::{
+    TlsOptions, build_direct_with_shared_cookies, build_with_shared_cookies, is_loopback,
+};
 use crate::client_certificate::{self, ClientCertificate};
 use crate::cookies::{SharedCookieJar, new_shared_cookie_jar};
 use crate::download::{DownloadFile, ResponseDownload};
@@ -21,6 +23,11 @@ use crate::{digest, oauth1, redirect, request, response};
 #[derive(Debug, Clone)]
 pub struct ReqwestTransport {
     client: Client,
+    /// Same TLS, cookies and redirect policy, but never proxied. Loopback
+    /// requests use this even when the system proxy is active: a proxy cannot
+    /// reach the user's own machine, and a local 502 from the proxy hides the
+    /// real connection result (usually refused).
+    direct_client: Client,
     cookies: SharedCookieJar,
     tls: TlsOptions,
     client_certificates: Vec<ClientCertificate>,
@@ -30,20 +37,6 @@ pub struct ReqwestTransport {
 }
 
 impl ReqwestTransport {
-    /// Use a client from [`crate::build_client_with`] or disable reqwest's
-    /// automatic redirects so this transport can guard each hop before sending.
-    pub fn new(client: Client) -> Self {
-        Self {
-            client,
-            cookies: new_shared_cookie_jar(None).expect("an empty cookie jar always builds"),
-            tls: TlsOptions::default(),
-            client_certificates: Vec::new(),
-            download: None,
-            upload: None,
-            sse: None,
-        }
-    }
-
     /// Builds the shared send transport with a cookie jar used by both
     /// ordinary and client-certificate connections.
     pub fn with_tls(tls: TlsOptions) -> Result<Self, String> {
@@ -54,8 +47,10 @@ impl ReqwestTransport {
     /// settings.
     pub fn with_tls_and_cookies(tls: TlsOptions, cookies: SharedCookieJar) -> Result<Self, String> {
         let client = build_with_shared_cookies(tls, &cookies)?;
+        let direct_client = build_direct_with_shared_cookies(tls, &cookies)?;
         Ok(Self {
             client,
+            direct_client,
             cookies,
             tls,
             client_certificates: Vec::new(),
@@ -68,6 +63,18 @@ impl ReqwestTransport {
     pub fn with_client_certificates(mut self, certificates: Vec<ClientCertificate>) -> Self {
         self.client_certificates = certificates;
         self
+    }
+
+    /// Pick the client for a hop: a matching client certificate takes over,
+    /// loopback goes direct, and everything else uses the proxied client.
+    fn client_for<'a>(&'a self, identity: Option<&'a Client>, url: &reqwest::Url) -> &'a Client {
+        if let Some(identity) = identity {
+            identity
+        } else if is_loopback(url) {
+            &self.direct_client
+        } else {
+            &self.client
+        }
     }
 
     /// Supply only files explicitly chosen for this request.
@@ -231,7 +238,7 @@ async fn exchange(
             next.headers_mut().insert(AUTHORIZATION, signed);
         }
         *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
-        let client = identity.as_ref().unwrap_or(&transport.client);
+        let client = transport.client_for(identity.as_ref(), next.url());
         let mut response = client.execute(next).await.map_err(SendError::Transport)?;
         if response.status() == StatusCode::UNAUTHORIZED
             && let Some((user, pass)) = &digest

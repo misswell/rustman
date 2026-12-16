@@ -121,6 +121,38 @@ pub(crate) fn build_with_shared_cookies(
         .map_err(|e| e.to_string())
 }
 
+/// A matching client that never uses a proxy. Loopback requests use this so
+/// neither env proxies nor macOS/Windows system proxies can send them to a
+/// proxy that can't reach the user's own machine.
+pub(crate) fn build_direct_with_shared_cookies(
+    options: TlsOptions,
+    cookies: &crate::SharedCookieJar,
+) -> Result<Client, String> {
+    let provider = crate::StrictCookieProvider::new(cookies.clone());
+    client_builder(options)
+        .no_proxy()
+        .cookie_provider(std::sync::Arc::new(provider))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Whether a URL targets the local machine and must bypass proxies.
+pub(crate) fn is_loopback(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    let lower = host.to_ascii_lowercase();
+    lower == "localhost"
+        || lower.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +170,29 @@ mod tests {
                     assert!(try_build_client(options).is_ok(), "{options:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn loopback_hosts_are_recognized() {
+        for url in [
+            "http://localhost:8086/x",
+            "http://LOCALHOST./x",
+            "http://api.localhost/x",
+            "http://127.0.0.1/x",
+            "http://127.5.5.5/x",
+            "http://[::1]/x",
+        ] {
+            assert!(is_loopback(&reqwest::Url::parse(url).unwrap()), "{url}");
+        }
+        for url in [
+            "http://example.com/x",
+            "http://localhost.evil.test/x",
+            "http://127.0.0.1.evil.test/x",
+            "http://10.0.0.1/x",
+            "http://192.168.1.1/x",
+        ] {
+            assert!(!is_loopback(&reqwest::Url::parse(url).unwrap()), "{url}");
         }
     }
 

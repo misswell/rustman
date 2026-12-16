@@ -141,11 +141,12 @@ fn fetch_source(
     cancel: CancellationToken,
     done: impl FnOnce(Result<Fetched, String>) -> Message + Send + 'static,
 ) -> Task<Message> {
-    let client = match state.http() {
-        Ok(client) => client.clone(),
-        Err(e) => return Task::done(done(Err(format!("Couldn't set up the HTTP client: {e}")))),
+    let transport = match ReqwestTransport::with_tls(state.tls_options) {
+        Ok(transport) => transport,
+        Err(e) => {
+            return Task::done(done(Err(format!("Couldn't set up the HTTP client: {e}"))));
+        }
     };
-    let transport = ReqwestTransport::new(client);
     let env = state.active_env().cloned();
     let options = SendOptions {
         timeout: state.request_timeout(),

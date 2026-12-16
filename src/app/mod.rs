@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -117,7 +116,6 @@ pub struct AppState {
     /// Persistent and live cookies from the shared HTTP service.
     pub cookies: Vec<rustman_http::CookieRecord>,
     pub cookie_editor: Option<crate::state::cookies::CookieEditor>,
-    pub http_client: OnceCell<reqwest::Client>,
     /// The storage thread; `None` when the database couldn't be opened.
     pub store: Option<store::Store>,
     /// The same workspace through the shared application service, which the
@@ -380,29 +378,6 @@ impl AppState {
             store.flush().expect("queued writes land");
         }
         crate::services::storage::open(&self.data_dir).expect("the database opens")
-    }
-
-    /// Lazily build the HTTP client on first use so that TLS cert loading does
-    /// not block the initial render.
-    ///
-    /// The client is cached because it owns the connection pool. It is built
-    /// from `tls_options`, so any change there must call
-    /// `invalidate_http_client` — otherwise a new setting would silently have
-    /// no effect until restart. Fails when TLS can't be set up at all, as
-    /// with a broken system certificate store.
-    pub(crate) fn http(&self) -> Result<&reqwest::Client, String> {
-        if let Some(client) = self.http_client.get() {
-            return Ok(client);
-        }
-        let client = crate::services::http::build_client_with(self.tls_options)?;
-        Ok(self.http_client.get_or_init(|| client))
-    }
-
-    /// Drops the cached HTTP client so the next request picks up new
-    /// `tls_options`. Also clears the pool, which is intended: connections
-    /// negotiated under the old TLS settings must not be reused.
-    pub(crate) fn invalidate_http_client(&mut self) {
-        self.http_client = OnceCell::new();
     }
 
     /// Whether a code editor that's *currently on screen* has keyboard

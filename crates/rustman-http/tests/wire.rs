@@ -16,9 +16,7 @@ use rustman_core::domain::request::{
 use rustman_core::domain::response::{HttpResponse, Redirect};
 use rustman_core::run::{Runner, SendOptions};
 use rustman_core::url::percent_encode;
-use rustman_http::{
-    RequestUpload, ReqwestTransport, SseOptions, SseUpdate, TlsOptions, build_client_with,
-};
+use rustman_http::{RequestUpload, ReqwestTransport, SseOptions, SseUpdate, TlsOptions};
 use rustman_testkit::TempDir;
 use sha2::{Digest, Sha256};
 use sspi::{
@@ -188,7 +186,7 @@ async fn send(req: &SavedRequest) -> HttpResponse {
 }
 
 async fn send_with_options(req: &SavedRequest, options: SendOptions) -> HttpResponse {
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap());
+    let transport = ReqwestTransport::with_tls(TlsOptions::default()).unwrap();
     HttpResponse::from(
         Runner::new(transport, options)
             .execute(req.resolve(None))
@@ -897,7 +895,7 @@ async fn oauth1_signs_the_resolved_form_and_query_and_rejects_a_wrong_secret() {
         env.variables.insert(key.to_owned(), value.to_owned());
     }
     let runner = Runner::new(
-        ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap()),
+        ReqwestTransport::with_tls(TlsOptions::default()).unwrap(),
         SendOptions {
             timeout: Duration::from_secs(5),
             ..SendOptions::default()
@@ -1046,7 +1044,8 @@ async fn multiple_selected_files_stream_with_progress_and_original_names() {
     let upload = RequestUpload::new(move |update| observed.lock().unwrap().push(update))
         .field("first".into(), first)
         .field("second".into(), second);
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+    let transport = ReqwestTransport::with_tls(TlsOptions::default())
+        .unwrap()
         .with_upload(upload, tokio_util::sync::CancellationToken::new());
     let response = HttpResponse::from(
         Runner::new(
@@ -1087,7 +1086,8 @@ async fn raw_binary_streams_without_loading_the_file_in_memory() {
     let observed = Arc::clone(&progress);
     let upload =
         RequestUpload::new(move |update| observed.lock().unwrap().push(update)).binary(path);
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+    let transport = ReqwestTransport::with_tls(TlsOptions::default())
+        .unwrap()
         .with_upload(upload, tokio_util::sync::CancellationToken::new());
     let response = HttpResponse::from(
         Runner::new(
@@ -1130,7 +1130,8 @@ async fn an_active_upload_can_be_cancelled_after_bytes_start_streaming() {
         }
     })
     .binary(path);
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+    let transport = ReqwestTransport::with_tls(TlsOptions::default())
+        .unwrap()
         .with_upload(upload, cancel);
     let mut req = post(url, BodyType::Binary);
     req.body = "large.bin".into();
@@ -1495,6 +1496,27 @@ async fn loopback_skips_the_environment_s_proxy_and_other_hosts_use_it() {
     );
 }
 
+/// A closed port on localhost must fail at the socket, not be sent through the
+/// system proxy: a proxy answers 502 after its own timeout and hides the real
+/// "connection refused". This catches the regression on machines with a
+/// system proxy configured.
+#[tokio::test]
+async fn a_closed_loopback_port_is_refused_not_proxied() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let mut request = post(format!("http://localhost:{port}/down"), BodyType::None);
+    request.method = HttpMethod::Get;
+    let response = send(&request).await;
+    let error = response
+        .error
+        .expect("a closed local port must fail, not return a proxy's 502");
+    assert!(
+        error.to_ascii_lowercase().contains("connection refused"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn sse_events_arrive_before_the_stream_closes() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1535,7 +1557,8 @@ async fn sse_events_arrive_before_the_stream_closes() {
             let _ = ack_tx.send(());
         }
     });
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+    let transport = ReqwestTransport::with_tls(TlsOptions::default())
+        .unwrap()
         .with_sse(options, tokio_util::sync::CancellationToken::new());
     let runner = Runner::new(
         transport,
@@ -1625,7 +1648,8 @@ async fn sse_keeps_reading_past_the_body_preview_limit() {
     })
     .with_limits(2, 96)
     .with_stream_limit(1024);
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+    let transport = ReqwestTransport::with_tls(TlsOptions::default())
+        .unwrap()
         .with_sse(options, tokio_util::sync::CancellationToken::new());
     let runner = Runner::new(
         transport,
@@ -1706,7 +1730,8 @@ async fn an_open_sse_stream_stops_immediately_when_cancelled() {
         let _ = event_tx.send(update);
     });
     let cancel = tokio_util::sync::CancellationToken::new();
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap())
+    let transport = ReqwestTransport::with_tls(TlsOptions::default())
+        .unwrap()
         .with_sse(options, cancel.clone());
     let runner = Runner::new(
         transport,

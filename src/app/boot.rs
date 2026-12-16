@@ -248,7 +248,6 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         environments,
         cookies,
         cookie_editor: None,
-        http_client: std::cell::OnceCell::new(),
         store,
         service,
         mcp_ipc: None,
