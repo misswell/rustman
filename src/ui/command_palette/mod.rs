@@ -21,6 +21,7 @@ use crate::ui::theme::{
 use search::{End, Group, Hit};
 
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 /// Inner width of a key cap beyond its label: padding and border.
 const KBD_CHROME: f32 = 2.0 * (SPACE_XS + 2.0) + 2.0 * HAIRLINE;
@@ -175,26 +176,28 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let muted = t.on_raised.text_muted;
-    let field = text_input(
-        t.tr(
-            "Search requests, tabs, history and commands",
-            "搜索请求、标签页、历史记录和命令",
-        ),
-        &state.palette_query,
-    )
-    .id(SEARCH_ID)
-    .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
-    .on_submit(Message::Palette(PaletteMsg::Confirm))
-    .size(TEXT_LG)
-    .padding(0)
-    .style(move |_, _| text_input::Style {
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
-        icon: muted,
-        placeholder: muted,
-        value: t.text,
-        selection: crate::ui::components::field::selection(t),
-    });
+    let field = guard_input(
+        text_input(
+            t.tr(
+                "Search requests, tabs, history and commands",
+                "搜索请求、标签页、历史记录和命令",
+            ),
+            &state.palette_query,
+        )
+        .id(SEARCH_ID)
+        .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
+        .on_submit(Message::Palette(PaletteMsg::Confirm))
+        .size(TEXT_LG)
+        .padding(0)
+        .style(move |_, _| text_input::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            icon: muted,
+            placeholder: muted,
+            value: t.text,
+            selection: crate::ui::components::field::selection(t),
+        }),
+    );
     container(
         row![
             icons::search().size(ICON_LG).color(muted),

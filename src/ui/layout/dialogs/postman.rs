@@ -4,6 +4,7 @@ use crate::app::AppState;
 use crate::message::{Message, SidebarMsg};
 use crate::state::postman::{Editor, Field, PostmanMsg as Msg, Template};
 use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::widgets::shortcut_guard::editor_binding;
 use iced::widget::{Space, button, column, container, row, text, text_editor};
 use iced::{Element, Length};
 
@@ -64,12 +65,14 @@ pub(in crate::ui::layout) fn view<'a>(
 
     let field_text: Element<'a, Message> = match &draft.content {
         Some(content) if editor.visible => text_editor(content)
+            .key_binding(editor_binding)
             .font(MONO)
             .size(TEXT_SM)
             .height(Length::Fixed(340.0))
             .on_action(|action| message(Msg::Edit(action)))
             .into(),
         Some(content) => text_editor(content)
+            .key_binding(editor_binding)
             .font(MONO)
             .size(TEXT_SM)
             .height(Length::Fixed(340.0))

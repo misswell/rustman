@@ -15,6 +15,7 @@ use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::{Surface, field};
 use crate::ui::styles;
 use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 #[derive(Clone)]
 pub(crate) struct ProfileChoice {
@@ -155,11 +156,11 @@ pub(super) fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
             let enabled = can_operate && writable;
             let secret =
                 input(t, t.tr("Client secret", "客户端密钥"), &oauth.secret.0).secure(true);
-            let secret = if enabled {
+            let secret = guard_input(if enabled {
                 secret.on_input(|s| message(OAuthMsg::SecretChanged(ClientSecret(s))))
             } else {
                 secret
-            };
+            });
             content = content.push(
                 row![
                     secret,
@@ -491,13 +492,13 @@ fn edit_input<'a>(
     value: &str,
     enabled: bool,
     edit: impl Fn(String) -> ProfileEdit + 'a,
-) -> TextInput<'a, Message> {
+) -> Element<'a, Message> {
     let field = input(t, placeholder, value);
-    if enabled {
+    guard_input(if enabled {
         field.on_input(move |value| message(OAuthMsg::Edit(edit(value))))
     } else {
         field
-    }
+    })
 }
 
 fn labeled<'a>(

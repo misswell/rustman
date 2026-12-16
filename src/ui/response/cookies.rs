@@ -3,6 +3,7 @@ use iced::{
     widget::{Space, button, column, container, row, text, text_input},
 };
 
+use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{
     message::{Message, ResponseMsg},
     state::{
@@ -132,19 +133,23 @@ pub fn view<'a>(
 fn editor_panel<'a>(editor: &'a CookieEditor, t: &'a Tokens) -> Element<'a, Message> {
     let mut panel = column![
         text(t.tr("Set-Cookie value", "Set-Cookie 内容")).size(TEXT_CAPTION),
-        text_input("session=abc; Path=/; Secure; HttpOnly", &editor.set_cookie,)
-            .font(MONO)
-            .size(TEXT_CAPTION)
-            .on_input(|value| Message::Response(ResponseMsg::Cookies(
-                CookieMsg::SetCookieChanged(value),
-            ))),
+        guard_input(
+            text_input("session=abc; Path=/; Secure; HttpOnly", &editor.set_cookie,)
+                .font(MONO)
+                .size(TEXT_CAPTION)
+                .on_input(|value| Message::Response(ResponseMsg::Cookies(
+                    CookieMsg::SetCookieChanged(value),
+                ))),
+        ),
         text(t.tr("Cookie origin URL", "Cookie 来源 URL")).size(TEXT_CAPTION),
-        text_input("https://api.example.test/", &editor.origin)
-            .font(MONO)
-            .size(TEXT_CAPTION)
-            .on_input(
-                |value| Message::Response(ResponseMsg::Cookies(CookieMsg::OriginChanged(value),))
-            ),
+        guard_input(
+            text_input("https://api.example.test/", &editor.origin)
+                .font(MONO)
+                .size(TEXT_CAPTION)
+                .on_input(|value| Message::Response(ResponseMsg::Cookies(
+                    CookieMsg::OriginChanged(value),
+                ))),
+        ),
     ]
     .spacing(SPACE_XS);
     if let Some(error) = &editor.error {

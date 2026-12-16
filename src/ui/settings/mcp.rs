@@ -7,25 +7,30 @@ use crate::ui::components::{Surface, field};
 use crate::ui::theme::{
     CONTROL_MD, MONO, RADIUS_SM, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_SM, Tokens,
 };
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::{rows, section, setting_row, switch};
 
 const PORT_FIELD: f32 = 90.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let port = text_input("7799", &state.mcp_http_port_text)
-        .on_input(|value| Message::Settings(SettingsMsg::McpHttpPortChanged(value)))
-        .on_submit(Message::Settings(SettingsMsg::McpHttpPortApplied))
-        .size(TEXT_SM)
-        .padding([SPACE_XS + 1.0, SPACE_MD])
-        .width(PORT_FIELD)
-        .style(move |_, status| field::field_on(t, status, Surface::Raised));
-    let denied = text_input("internal.corp, 10.0.0.8", &state.mcp_denied_hosts_text)
-        .on_input(|value| Message::Settings(SettingsMsg::McpDeniedHostsChanged(value)))
-        .size(TEXT_SM)
-        .padding([SPACE_XS + 1.0, SPACE_MD])
-        .width(Length::Fill)
-        .style(move |_, status| field::field_on(t, status, Surface::Raised));
+    let port = guard_input(
+        text_input("7799", &state.mcp_http_port_text)
+            .on_input(|value| Message::Settings(SettingsMsg::McpHttpPortChanged(value)))
+            .on_submit(Message::Settings(SettingsMsg::McpHttpPortApplied))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .width(PORT_FIELD)
+            .style(move |_, status| field::field_on(t, status, Surface::Raised)),
+    );
+    let denied = guard_input(
+        text_input("internal.corp, 10.0.0.8", &state.mcp_denied_hosts_text)
+            .on_input(|value| Message::Settings(SettingsMsg::McpDeniedHostsChanged(value)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .width(Length::Fill)
+            .style(move |_, status| field::field_on(t, status, Surface::Raised)),
+    );
     let permission = row![
         permission_button(state, t.tr("Read only", "只读"), "read_only"),
         permission_button(state, t.tr("Read write", "读写"), "read_write"),

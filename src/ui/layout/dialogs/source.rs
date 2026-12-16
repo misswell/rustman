@@ -10,6 +10,7 @@ use crate::state::source::RefreshPhase;
 use crate::ui::theme::{
     LINE_MD, LINE_SM, MONO, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
 };
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::locations::name_field;
 use super::{Dialog, MEDIUM, cancel, confirm, label, note, paragraph, title};
@@ -20,17 +21,23 @@ const HEADER_NAME_WIDTH: f32 = 148.0;
 pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let form = &state.url_import;
     let send = |msg| Message::Import(ImportMsg::Url(msg));
-    let url = name_field(t, "https://api.example.com/openapi.json", &form.url)
-        .on_input(move |s| send(UrlMsg::UrlChanged(s)))
-        .on_submit(send(UrlMsg::Submitted));
-    let header = row![
-        name_field(t, t.tr("Header", "请求头"), &form.header_name)
-            .on_input(move |s| send(UrlMsg::HeaderNameChanged(s)))
-            .on_submit(send(UrlMsg::Submitted))
-            .width(HEADER_NAME_WIDTH),
-        name_field(t, "Bearer {{token}}", &form.header_value)
-            .on_input(move |s| send(UrlMsg::HeaderValueChanged(s)))
+    let url = guard_input(
+        name_field(t, "https://api.example.com/openapi.json", &form.url)
+            .on_input(move |s| send(UrlMsg::UrlChanged(s)))
             .on_submit(send(UrlMsg::Submitted)),
+    );
+    let header = row![
+        guard_input(
+            name_field(t, t.tr("Header", "请求头"), &form.header_name)
+                .on_input(move |s| send(UrlMsg::HeaderNameChanged(s)))
+                .on_submit(send(UrlMsg::Submitted))
+                .width(HEADER_NAME_WIDTH),
+        ),
+        guard_input(
+            name_field(t, "Bearer {{token}}", &form.header_value)
+                .on_input(move |s| send(UrlMsg::HeaderValueChanged(s)))
+                .on_submit(send(UrlMsg::Submitted)),
+        ),
     ]
     .spacing(SPACE_MD);
     let status = match (&form.error, form.fetching) {

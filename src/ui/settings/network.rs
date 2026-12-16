@@ -10,6 +10,7 @@ use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens,
 };
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::{Page, rows, section, setting_row, switch};
 
@@ -63,7 +64,7 @@ fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'
             .size(TEXT_SM)
             .padding([SPACE_XS + 1.0, SPACE_MD])
             .style(move |_, status| field::field_on(t, status, Surface::Raised));
-        if editable {
+        guard_input(if editable {
             input.on_input(move |value| {
                 Message::Settings(SettingsMsg::ClientCertificateInput(
                     kind,
@@ -72,7 +73,7 @@ fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'
             })
         } else {
             input
-        }
+        })
     };
     let mut content = column![].spacing(SPACE_MD);
     for (index, item) in state.client_certificates.iter().enumerate() {

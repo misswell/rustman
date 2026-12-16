@@ -5,6 +5,7 @@ use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::{Surface, field};
 use crate::ui::theme::{SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::{rows, setting_row};
 
@@ -15,12 +16,14 @@ const FIELD_WIDTH: f32 = 260.0;
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let fallback = state.git.default_identity.as_ref();
     let input = |placeholder: &'a str, value: &'a str, on_input: fn(String) -> SettingsMsg| {
-        text_input(placeholder, value)
-            .on_input(move |v| Message::Settings(on_input(v)))
-            .size(TEXT_SM)
-            .padding([SPACE_XS + 1.0, SPACE_MD])
-            .width(FIELD_WIDTH)
-            .style(move |_, s| field::field_on(t, s, Surface::Raised))
+        guard_input(
+            text_input(placeholder, value)
+                .on_input(move |v| Message::Settings(on_input(v)))
+                .size(TEXT_SM)
+                .padding([SPACE_XS + 1.0, SPACE_MD])
+                .width(FIELD_WIDTH)
+                .style(move |_, s| field::field_on(t, s, Surface::Raised)),
+        )
     };
     rows(
         t,

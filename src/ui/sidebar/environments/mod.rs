@@ -20,6 +20,7 @@ use crate::ui::theme::{
     TEXT_MD, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM, line,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
+use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding, guard_input};
 
 /// The chevron box in front of each name, as in the collections tree.
 const DISCLOSURE: f32 = ICON_LG;
@@ -287,6 +288,7 @@ fn rename_row<'a>(t: &'static Tokens, editor: &'a text_editor::Content) -> Eleme
 fn rename_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
     use text_editor::Binding;
 
+    let chord = command_chord(key.modifiers);
     if let Some(redo) =
         crate::ui::widgets::key_guard::history_key(&key.key, key.physical_key, key.modifiers)
     {
@@ -296,13 +298,14 @@ fn rename_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding
             SidebarMsg::RenameUndo
         })));
     }
-    match Binding::from_key_press(key) {
+    let binding = match Binding::from_key_press(key) {
         Some(Binding::Enter) => Some(Binding::Custom(Message::Sidebar(
             SidebarMsg::RenameFinished,
         ))),
         Some(Binding::Unfocus) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::CancelRename))),
         binding => binding,
-    }
+    };
+    guard_editor_binding(chord, binding)
 }
 
 /// The open environment's variables: key and value cells that stay
@@ -383,19 +386,21 @@ fn variable_row<'a>(
             .padding([SPACE_XS, SPACE_XS + 2.0])
             .style(move |_, status| field::cell(t, status))
     };
-    let key_cell = cell(t.tr("name", "名称"), &variable.key)
-        .style(move |_, status| iced::widget::text_input::Style {
-            value: if duplicate { t.status.error } else { t.text },
-            ..field::cell(t, status)
-        })
-        .on_input(move |k| {
-            Message::Sidebar(SidebarMsg::EnvironmentVarKeyChanged(
-                env_id.to_owned(),
-                id.to_owned(),
-                k,
-            ))
-        })
-        .width(Length::FillPortion(KEY_PORTION));
+    let key_cell = guard_input(
+        cell(t.tr("name", "名称"), &variable.key)
+            .style(move |_, status| iced::widget::text_input::Style {
+                value: if duplicate { t.status.error } else { t.text },
+                ..field::cell(t, status)
+            })
+            .on_input(move |k| {
+                Message::Sidebar(SidebarMsg::EnvironmentVarKeyChanged(
+                    env_id.to_owned(),
+                    id.to_owned(),
+                    k,
+                ))
+            })
+            .width(Length::FillPortion(KEY_PORTION)),
+    );
     let value_cell = container(
         text_editor(variable.editor())
             .placeholder(t.tr("value", "值"))
@@ -468,6 +473,7 @@ fn value_key_binding(
 ) -> Option<text_editor::Binding<Message>> {
     use text_editor::Binding;
 
+    let chord = command_chord(key.modifiers);
     if matches!(key.status, text_editor::Status::Focused { .. })
         && let Some(redo) =
             crate::ui::widgets::key_guard::history_key(&key.key, key.physical_key, key.modifiers)
@@ -476,7 +482,7 @@ fn value_key_binding(
             SidebarMsg::EnvironmentVarValueHistory(env_id, row, redo),
         )));
     }
-    Binding::from_key_press(key)
+    guard_editor_binding(chord, Binding::from_key_press(key))
 }
 
 fn value_editor_style(t: &Tokens, _status: text_editor::Status) -> text_editor::Style {
@@ -607,5 +613,28 @@ mod tests {
             value_key_binding(value_press(Modifiers::empty()), "env".into(), "row".into()),
             Some(text_editor::Binding::Insert('z'))
         ));
+    }
+
+    #[test]
+    fn shortcut_chords_do_not_type_into_environment_fields() {
+        use crate::ui::widgets::shortcut_guard::shortcut_text_chord;
+        let press = |letter: &str, code: key::Code, modifiers: Modifiers| {
+            let key = Key::Character(letter.into());
+            shortcut_text_chord(&key, key::Physical::Code(code), modifiers, Some(letter))
+        };
+        for modifiers in [Modifiers::CTRL, Modifiers::LOGO] {
+            assert!(press("s", key::Code::KeyS, modifiers));
+            assert!(press("w", key::Code::KeyW, modifiers));
+            assert!(!press("s", key::Code::KeyS, Modifiers::empty()));
+        }
+        let ctrl_s = text_editor::KeyPress {
+            key: Key::Character("s".into()),
+            modified_key: Key::Character("s".into()),
+            physical_key: key::Physical::Code(key::Code::KeyS),
+            modifiers: Modifiers::CTRL,
+            text: Some("s".into()),
+            status: text_editor::Status::Focused { is_hovered: false },
+        };
+        assert!(value_key_binding(ctrl_s, "env".into(), "row".into()).is_none());
     }
 }

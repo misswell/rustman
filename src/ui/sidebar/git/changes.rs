@@ -15,6 +15,7 @@ use crate::ui::theme::{
     TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::section;
 
@@ -134,14 +135,16 @@ fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
 }
 
 pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let search = text_input(
-        t.tr("Search commits", "搜索提交"),
-        &state.git_history_search,
-    )
-    .on_input(|v| Message::Git(GitMsg::HistorySearchChanged(v)))
-    .size(TEXT_SM)
-    .padding([SPACE_XS, SPACE_MD])
-    .style(move |_, s| field::field(t, s));
+    let search = guard_input(
+        text_input(
+            t.tr("Search commits", "搜索提交"),
+            &state.git_history_search,
+        )
+        .on_input(|v| Message::Git(GitMsg::HistorySearchChanged(v)))
+        .size(TEXT_SM)
+        .padding([SPACE_XS, SPACE_MD])
+        .style(move |_, s| field::field(t, s)),
+    );
     let mut list = column![
         section(
             t,

@@ -12,6 +12,7 @@ use crate::state::console::tag_len;
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::theme::{MONO, Palette, Tokens, UI_FONT_MEDIUM};
+use crate::ui::widgets::shortcut_guard::editor_binding;
 
 const LINE_HEIGHT: f32 = 20.0;
 const MIN_HEIGHT: f32 = 140.0;
@@ -37,6 +38,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, max_height: f32) -> Ele
     let height = (lines as f32 * LINE_HEIGHT + 24.0).clamp(MIN_HEIGHT.min(max_height), max_height);
     let editor = text_editor(&tab.console_editor)
         .id(CONSOLE_ID)
+        .key_binding(editor_binding)
         .on_action(|a| Message::Response(ResponseMsg::ConsoleEdited(a)))
         .font(MONO)
         .size(12)

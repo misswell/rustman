@@ -3,6 +3,7 @@ use iced::{
     widget::{Space, button, column, container, row, text, text_input},
 };
 
+use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{
     message::{Message, RequestMsg},
     state::tabs::{RequestTabState, WsDraftKind, WsFilter, WsFrame, WsMessage},
@@ -173,21 +174,23 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             Message::Request(RequestMsg::WsDraftKindChanged("binary".to_owned())),
             true,
         ),
-        text_input(
-            if binary {
-                Palette::tokens().tr("Hex bytes, e.g. 00 ff 7f", "十六进制字节，例如 00 ff 7f")
-            } else {
-                Palette::tokens().tr("Message to send…", "输入要发送的消息…")
-            },
-            &ws.draft
-        )
-        .id(DRAFT_INPUT_ID)
-        .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
-        .on_submit(Message::Request(RequestMsg::WsSend))
-        .size(12)
-        .padding([8, 10])
-        .width(Length::Fill)
-        .style(crate::ui::styles::field_input),
+        guard_input(
+            text_input(
+                if binary {
+                    Palette::tokens().tr("Hex bytes, e.g. 00 ff 7f", "十六进制字节，例如 00 ff 7f")
+                } else {
+                    Palette::tokens().tr("Message to send…", "输入要发送的消息…")
+                },
+                &ws.draft
+            )
+            .id(DRAFT_INPUT_ID)
+            .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
+            .on_submit(Message::Request(RequestMsg::WsSend))
+            .size(12)
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(crate::ui::styles::field_input),
+        ),
         button(
             row![
                 icons::send().size(12).color(Color::WHITE),

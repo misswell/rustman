@@ -23,6 +23,7 @@ use crate::ui::theme::{
     UI_FONT, UI_FONT_MEDIUM, line,
 };
 use crate::ui::widgets::key_guard::history_key;
+use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
 use crate::ui::widgets::typing_scope::typing_scope;
 
 pub(crate) const META_ROW_ID: &str = "request-meta";
@@ -187,6 +188,7 @@ fn title_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<
     if !matches!(key.status, text_editor::Status::Focused { .. }) {
         return None;
     }
+    let chord = command_chord(key.modifiers);
     if let Some(redo) = history_key(&key.key, key.physical_key, key.modifiers) {
         return Some(Binding::Custom(Message::Request(if redo {
             RequestMsg::TitleRedo
@@ -194,20 +196,16 @@ fn title_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<
             RequestMsg::TitleUndo
         })));
     }
-    let command_chord =
-        (key.modifiers.command() || key.modifiers.control() || key.modifiers.logo())
-            && !key.modifiers.alt();
-    match Binding::from_key_press(key) {
+    let binding = match Binding::from_key_press(key) {
         Some(Binding::Enter) => Some(Binding::Custom(Message::Request(
             RequestMsg::TitleEditFinished,
         ))),
         Some(Binding::Unfocus) => Some(Binding::Custom(Message::Request(
             RequestMsg::TitleEditCancelled,
         ))),
-        // A shortcut chord must reach the app, not insert its letter.
-        Some(Binding::Insert(_)) if command_chord => None,
         binding => binding,
-    }
+    };
+    guard_editor_binding(chord, binding)
 }
 
 fn title_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {

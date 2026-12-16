@@ -4,13 +4,16 @@ use iced::{Element, Length, Padding};
 use crate::message::{Message, RequestMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::theme::{SPACE_2XL, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let timeout = text_input(t.tr("Default timeout", "默认超时"), &tab.timeout_input)
-        .padding([7, 9])
-        .width(Length::Fixed(180.0))
-        .style(crate::ui::styles::field_input)
-        .on_input(|value| Message::Request(RequestMsg::TimeoutEdited(value)));
+    let timeout = guard_input(
+        text_input(t.tr("Default timeout", "默认超时"), &tab.timeout_input)
+            .padding([7, 9])
+            .width(Length::Fixed(180.0))
+            .style(crate::ui::styles::field_input)
+            .on_input(|value| Message::Request(RequestMsg::TimeoutEdited(value))),
+    );
     let timeout_note = if tab.timeout_valid {
         t.tr(
             "Milliseconds for this request only. Empty uses the app setting.",

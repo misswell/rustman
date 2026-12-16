@@ -20,6 +20,7 @@ use crate::ui::theme::{
 };
 use crate::ui::widgets::focus_watch::focus_watch;
 use crate::ui::widgets::kv_table as bulk;
+use crate::ui::widgets::shortcut_guard::editor_binding;
 use crate::ui::widgets::text_area;
 
 const CONTENT_TYPE_SUGGESTIONS: &[&str] = &[
@@ -150,6 +151,7 @@ fn value_editor<'a>(
         let edited = row_id.to_owned();
         let editor = text_editor(content)
             .id(id.clone())
+            .key_binding(editor_binding)
             .on_action(move |action| {
                 Message::Request(RequestMsg::HeaderValueEdited(edited.clone(), action))
             })

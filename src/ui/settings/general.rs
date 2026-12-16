@@ -10,6 +10,8 @@ use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_MD, SPACE_XL, SPACE_XS,
     TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
 };
+use crate::ui::widgets::shortcut_guard::editor_binding;
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::{rows, section, setting_row, switch};
 
@@ -17,23 +19,27 @@ const TIMEOUT_FIELD: f32 = 120.0;
 const SCRIPT_HEIGHT: f32 = 120.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let timeout = text_input("30000", &state.default_timeout_text)
-        .on_input(|v| Message::Settings(SettingsMsg::DefaultTimeoutChanged(v)))
-        .size(TEXT_SM)
-        .padding([SPACE_XS + 1.0, SPACE_MD])
-        .width(TIMEOUT_FIELD)
-        .style(move |_, s| field::field_on(t, s, Surface::Raised));
+    let timeout = guard_input(
+        text_input("30000", &state.default_timeout_text)
+            .on_input(|v| Message::Settings(SettingsMsg::DefaultTimeoutChanged(v)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .width(TIMEOUT_FIELD)
+            .style(move |_, s| field::field_on(t, s, Surface::Raised)),
+    );
     let scripts = column![
         script(
             t,
             t.tr("Pre-request", "请求前"),
             text_editor(&state.global_pre_request_editor)
+                .key_binding(editor_binding)
                 .on_action(|a| { Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a)) })
         ),
         script(
             t,
             t.tr("Test", "测试"),
             text_editor(&state.global_test_editor)
+                .key_binding(editor_binding)
                 .on_action(|a| { Message::Settings(SettingsMsg::GlobalTestScriptEdited(a)) })
         ),
     ]
@@ -42,6 +48,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         t,
         t.tr("Variables", "变量"),
         text_editor(&state.global_variables_editor)
+            .key_binding(editor_binding)
             .on_action(|action| Message::Settings(SettingsMsg::GlobalVariablesEdited(action))),
     );
     column![

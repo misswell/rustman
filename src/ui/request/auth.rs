@@ -3,6 +3,7 @@ use iced::{
     widget::{Space, button, column, container, pick_list, row, text, text_input},
 };
 
+use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{
     domain::request::AuthType,
     message::{AwsSigV4Field, Message, RequestMsg, SettingsMsg},
@@ -599,14 +600,16 @@ fn labeled_input_secure<'a>(
 ) -> Element<'a, Message> {
     row![
         field_label(label),
-        text_input(placeholder, value)
-            .on_input(on_input)
-            .on_paste(move |s| on_input(s).pasted())
-            .secure(secure)
-            .size(TEXT_SM)
-            .padding([6, 10])
-            .width(Length::Fill)
-            .style(styles::field_input),
+        guard_input(
+            text_input(placeholder, value)
+                .on_input(on_input)
+                .on_paste(move |s| on_input(s).pasted())
+                .secure(secure)
+                .size(TEXT_SM)
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(styles::field_input),
+        ),
     ]
     .spacing(8)
     .align_y(Alignment::Center)

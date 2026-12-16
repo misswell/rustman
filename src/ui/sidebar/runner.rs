@@ -5,6 +5,7 @@ use iced::{
     widget::{button, checkbox, column, container, pick_list, row, scrollable, text, text_input},
 };
 
+use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{
     app::AppState,
     message::{Message, RunnerMsg, SidebarMsg},
@@ -339,21 +340,27 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .style(styles::pick_list)
             .width(Length::Fill),
             row![
-                text_input("1", &state.runner.iterations)
-                    .on_input(|value| Message::Sidebar(SidebarMsg::Runner(
-                        RunnerMsg::IterationsChanged(value)
-                    )))
-                    .style(styles::field_input),
-                text_input("0 ms", &state.runner.delay_ms)
-                    .on_input(|value| Message::Sidebar(SidebarMsg::Runner(
-                        RunnerMsg::DelayChanged(value)
-                    )))
-                    .style(styles::field_input),
-                text_input("1", &state.runner.concurrency)
-                    .on_input(|value| Message::Sidebar(SidebarMsg::Runner(
-                        RunnerMsg::ConcurrencyChanged(value)
-                    )))
-                    .style(styles::field_input),
+                guard_input(
+                    text_input("1", &state.runner.iterations)
+                        .on_input(|value| Message::Sidebar(SidebarMsg::Runner(
+                            RunnerMsg::IterationsChanged(value)
+                        )))
+                        .style(styles::field_input)
+                ),
+                guard_input(
+                    text_input("0 ms", &state.runner.delay_ms)
+                        .on_input(|value| Message::Sidebar(SidebarMsg::Runner(
+                            RunnerMsg::DelayChanged(value)
+                        )))
+                        .style(styles::field_input)
+                ),
+                guard_input(
+                    text_input("1", &state.runner.concurrency)
+                        .on_input(|value| Message::Sidebar(SidebarMsg::Runner(
+                            RunnerMsg::ConcurrencyChanged(value)
+                        )))
+                        .style(styles::field_input)
+                ),
             ]
             .spacing(6),
             checkbox(state.runner.stop_on_error)

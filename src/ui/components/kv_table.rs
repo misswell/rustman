@@ -17,6 +17,7 @@ use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, TABLE_ROW_HEIGHT,
     TEXT_SM, Tokens, UI_FONT, line,
 };
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 /// Percent of the width up to the value column's hairline.
 const KEY_PORTION: u16 = 35;
@@ -291,14 +292,15 @@ fn cell<'a, M: Clone + 'a>(
     if let Some(id) = id {
         input = input.id(id);
     }
-    input
-        .on_input(on_input)
-        .on_paste(move |s| paste(on_input(s)))
-        .font(font)
-        .size(TEXT_SM)
-        .padding([0.0, SPACE_MD])
-        .style(move |_, status| field::cell(t, status))
-        .into()
+    guard_input(
+        input
+            .on_input(on_input)
+            .on_paste(move |s| paste(on_input(s)))
+            .font(font)
+            .size(TEXT_SM)
+            .padding([0.0, SPACE_MD])
+            .style(move |_, status| field::cell(t, status)),
+    )
 }
 
 pub(crate) fn checkbox_style(

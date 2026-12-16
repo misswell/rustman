@@ -17,6 +17,7 @@ use iced::{
     widget::{container, row, text, text_input},
 };
 
+use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{consts::INLINE_LIMIT, message::Message, ui::theme::Palette};
 
 /// Chars of the leading line shown in a preview.
@@ -39,14 +40,15 @@ pub fn text_cell<'a>(
     on_input: impl Fn(String) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
     if is_inline(value) {
-        return text_input(placeholder, value)
-            .on_input(on_input)
-            .on_paste(move |s| on_input(s).pasted())
-            .size(size)
-            .padding(padding)
-            .width(width)
-            .style(crate::ui::styles::cell_input)
-            .into();
+        return guard_input(
+            text_input(placeholder, value)
+                .on_input(on_input)
+                .on_paste(move |s| on_input(s).pasted())
+                .size(size)
+                .padding(padding)
+                .width(width)
+                .style(crate::ui::styles::cell_input),
+        );
     }
     // Preview path: bounded head line + size. The full value never enters a
     // widget — head extraction is O(200 chars), the tip slice O(1).

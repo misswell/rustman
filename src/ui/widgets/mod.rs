@@ -7,6 +7,7 @@ pub mod natural_height;
 pub mod overlay;
 pub mod panel_splitter;
 pub mod resize_frame;
+pub mod shortcut_guard;
 pub mod sidebar_splitter;
 pub mod text_area;
 pub mod toast_timer;

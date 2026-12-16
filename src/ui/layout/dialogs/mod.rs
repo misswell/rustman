@@ -18,6 +18,7 @@ use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
     SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 mod locations;
 pub(super) mod postman;
@@ -220,7 +221,7 @@ pub(super) fn custom_method<'a>(t: &'a Tokens, draft: &'a str) -> Element<'a, Me
         width: NARROW,
         title: title(t, t.tr("Custom HTTP method", "自定义 HTTP 方法")),
         subtitle: None,
-        body: column![field, hint].into(),
+        body: column![guard_input(field), hint].into(),
         footer: vec![
             cancel(t, t.tr("Cancel", "取消"), dismiss.clone()),
             confirm(t, t.tr("Apply", "应用"), apply),

@@ -23,6 +23,7 @@ use crate::ui::theme::{
     CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
     TEXT_SM, Tokens, line,
 };
+use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
 use crate::ui::widgets::text_area;
 
 /// Widget id of the URL editor, for Ctrl+L focus.
@@ -201,13 +202,8 @@ fn url_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<Me
             RequestMsg::Undo
         })));
     }
-    let command_chord =
-        (key.modifiers.command() || key.modifiers.control() || key.modifiers.logo())
-            && !key.modifiers.alt();
-    match Binding::from_key_press(key) {
-        Some(Binding::Insert(_)) if command_chord => None,
-        binding => binding,
-    }
+    let chord = command_chord(key.modifiers);
+    guard_editor_binding(chord, Binding::from_key_press(key))
 }
 
 fn url_field_border(t: &Tokens, expanded: bool, hovered: bool) -> Color {

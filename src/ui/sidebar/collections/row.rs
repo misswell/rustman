@@ -19,6 +19,7 @@ use crate::ui::theme::{
     TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, Tokens, line,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
+use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
 
 use super::cache::Line;
 use super::drag_row::drag_row;
@@ -410,6 +411,7 @@ fn rename_row<'a>(
 fn rename_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
     use text_editor::Binding;
 
+    let chord = command_chord(key.modifiers);
     if let Some(redo) =
         crate::ui::widgets::key_guard::history_key(&key.key, key.physical_key, key.modifiers)
     {
@@ -419,13 +421,14 @@ fn rename_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding
             SidebarMsg::RenameUndo
         })));
     }
-    match Binding::from_key_press(key) {
+    let binding = match Binding::from_key_press(key) {
         Some(Binding::Enter) => Some(Binding::Custom(Message::Sidebar(
             SidebarMsg::RenameFinished,
         ))),
         Some(Binding::Unfocus) => Some(Binding::Custom(Message::Sidebar(SidebarMsg::CancelRename))),
         binding => binding,
-    }
+    };
+    guard_editor_binding(chord, binding)
 }
 
 /// The child row of an open collection or folder that has none: an action
@@ -609,5 +612,18 @@ mod tests {
             rename_key_binding(rename_press(Modifiers::empty())),
             Some(text_editor::Binding::Insert('z'))
         ));
+    }
+
+    #[test]
+    fn shortcut_chords_do_not_type_into_a_rename() {
+        let s = text_editor::KeyPress {
+            key: iced::keyboard::Key::Character("s".into()),
+            modified_key: iced::keyboard::Key::Character("s".into()),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyS),
+            modifiers: Modifiers::CTRL,
+            text: Some("s".into()),
+            status: text_editor::Status::Focused { is_hovered: false },
+        };
+        assert!(rename_key_binding(s).is_none());
     }
 }

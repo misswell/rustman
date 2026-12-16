@@ -3,6 +3,7 @@ use iced::{
     widget::{Space, button, column, container, row, text, text_editor},
 };
 
+use crate::ui::widgets::shortcut_guard::editor_binding;
 use crate::{
     message::Message,
     ui::theme::{Palette, TEXT_CAPTION, TEXT_SM},
@@ -46,6 +47,7 @@ pub fn bulk_panel<'a>(
     .width(Length::Fill);
 
     let editor = text_editor(content)
+        .key_binding(editor_binding)
         .on_action(on_edited)
         .height(Length::Fill)
         .font(crate::ui::theme::MONO)

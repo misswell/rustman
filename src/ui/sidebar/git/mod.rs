@@ -19,6 +19,7 @@ use crate::ui::theme::{
     TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 /// The commit message box, focused when a switch prompt sends the user to
 /// commit first.
@@ -112,16 +113,18 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
     .align_y(Alignment::Center);
 
     let busy = state.git.jobs.is_busy();
-    let message = text_input(
-        t.tr("Commit message", "提交说明"),
-        &state.git_commit_message,
-    )
-    .id(COMMIT_INPUT_ID)
-    .on_input(|v| Message::Git(GitMsg::CommitMessageChanged(v)))
-    .on_submit_maybe((!busy).then_some(Message::Git(GitMsg::Commit)))
-    .size(TEXT_SM)
-    .padding([SPACE_XS + 2.0, SPACE_MD])
-    .style(move |_, s| field::field(t, s));
+    let message = guard_input(
+        text_input(
+            t.tr("Commit message", "提交说明"),
+            &state.git_commit_message,
+        )
+        .id(COMMIT_INPUT_ID)
+        .on_input(|v| Message::Git(GitMsg::CommitMessageChanged(v)))
+        .on_submit_maybe((!busy).then_some(Message::Git(GitMsg::Commit)))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 2.0, SPACE_MD])
+        .style(move |_, s| field::field(t, s)),
+    );
     let ready = !busy && !state.git_commit_message.trim().is_empty();
     let commit = button_with_icon(
         t,
@@ -221,12 +224,14 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     if is_local {
         return Space::new().into();
     }
-    let remote = text_input(t.tr("Remote URL", "远程仓库 URL"), &state.git_remote_input)
-        .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
-        .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
-        .size(TEXT_SM)
-        .padding([SPACE_XS, SPACE_MD])
-        .style(move |_, s| field::field(t, s));
+    let remote = guard_input(
+        text_input(t.tr("Remote URL", "远程仓库 URL"), &state.git_remote_input)
+            .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
+            .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS, SPACE_MD])
+            .style(move |_, s| field::field(t, s)),
+    );
     row![
         remote,
         button(

@@ -5,6 +5,7 @@ use iced::{
     widget::{Space, button, column, container, row, text, text_input},
 };
 
+use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{
     domain::response::HttpResponse,
     message::{Message, ResponseMsg},
@@ -340,19 +341,21 @@ pub const SEARCH_INPUT_ID: &str = "response-body-search";
 fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message> {
     let has_matches = !search.matches.is_empty();
 
-    let input = text_input(
-        Palette::tokens().tr("Find in body", "在正文中查找"),
-        &search.query,
-    )
-    .id(SEARCH_INPUT_ID)
-    .on_input(|q| Message::Response(ResponseMsg::SearchQueryChanged(q)))
-    // Fallback only: `FindKeys` handles Enter itself so it can tell
-    // Shift+Enter apart.
-    .on_submit(Message::Response(ResponseMsg::SearchNext))
-    .size(TEXT_SM)
-    .padding([3, 8])
-    .width(Length::Fixed(240.0))
-    .style(crate::ui::styles::field_input);
+    let input = guard_input(
+        text_input(
+            Palette::tokens().tr("Find in body", "在正文中查找"),
+            &search.query,
+        )
+        .id(SEARCH_INPUT_ID)
+        .on_input(|q| Message::Response(ResponseMsg::SearchQueryChanged(q)))
+        // Fallback only: `FindKeys` handles Enter itself so it can tell
+        // Shift+Enter apart.
+        .on_submit(Message::Response(ResponseMsg::SearchNext))
+        .size(TEXT_SM)
+        .padding([3, 8])
+        .width(Length::Fixed(240.0))
+        .style(crate::ui::styles::field_input),
+    );
 
     let counter: Element<Message> = match search.counter() {
         Some(label) => text(label)

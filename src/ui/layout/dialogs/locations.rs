@@ -17,6 +17,7 @@ use crate::ui::theme::{
     SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, line,
 };
 use crate::ui::tree_label::{Face, baseline_shift_in, on_baseline};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::{Dialog, MEDIUM, cancel, confirm, label, note, panel, title};
 
@@ -65,10 +66,12 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     let send = Message::SaveDialog;
-    let name = name_field(t, t.tr("Request name", "请求名称"), &dialog.name)
-        .id("save-dialog-name")
-        .on_input(move |s| send(SaveDialogMsg::NameChanged(s)))
-        .on_submit(send(SaveDialogMsg::Confirm));
+    let name = guard_input(
+        name_field(t, t.tr("Request name", "请求名称"), &dialog.name)
+            .id("save-dialog-name")
+            .on_input(move |s| send(SaveDialogMsg::NameChanged(s)))
+            .on_submit(send(SaveDialogMsg::Confirm)),
+    );
     let picker = Picker {
         checked: dialog
             .new_collection
@@ -136,10 +139,12 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
         return Space::new().into();
     };
     let send = |msg| Message::Sidebar(SidebarMsg::FolderDialog(msg));
-    let name = name_field(t, t.tr("New Folder", "新建文件夹"), &dialog.name)
-        .id(folder_name_input_id())
-        .on_input(move |s| send(FolderDialogMsg::NameChanged(s)))
-        .on_submit(send(FolderDialogMsg::Confirmed));
+    let name = guard_input(
+        name_field(t, t.tr("New Folder", "新建文件夹"), &dialog.name)
+            .id(folder_name_input_id())
+            .on_input(move |s| send(FolderDialogMsg::NameChanged(s)))
+            .on_submit(send(FolderDialogMsg::Confirmed)),
+    );
     let picker = Picker {
         checked: dialog
             .new_collection
@@ -217,12 +222,14 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
         list = folders(state, t, &picker, list, &collection.id, true, 1);
     }
     let new: Element<'a, Message> = if let Some(typed) = picker.new_collection {
-        let input = text_input(t.tr("Collection name", "集合名称"), typed)
-            .on_input(picker.name_new)
-            .on_submit(picker.submit)
-            .size(TEXT_MD)
-            .padding([SPACE_XS, SPACE_MD])
-            .style(move |_, s| field::field_on(t, s, Surface::Raised));
+        let input = guard_input(
+            text_input(t.tr("Collection name", "集合名称"), typed)
+                .on_input(picker.name_new)
+                .on_submit(picker.submit)
+                .size(TEXT_MD)
+                .padding([SPACE_XS, SPACE_MD])
+                .style(move |_, s| field::field_on(t, s, Surface::Raised)),
+        );
         container(
             row![icon(icons::folder_plus(), t), input]
                 .spacing(SPACE_MD)

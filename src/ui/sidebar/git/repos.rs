@@ -13,6 +13,7 @@ use crate::ui::theme::{
     TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
+use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::section;
 
@@ -42,12 +43,14 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
             .then(|| Message::Git(GitMsg::SwitchBranch(branch.name.clone())));
         list = list.push(selectable_row(t, content, switch));
     }
-    let name = text_input(t.tr("New branch", "新建分支"), &state.git_new_branch)
-        .on_input(|v| Message::Git(GitMsg::NewBranchNameChanged(v)))
-        .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)))
-        .size(TEXT_SM)
-        .padding([SPACE_XS, SPACE_MD])
-        .style(move |_, s| field::field(t, s));
+    let name = guard_input(
+        text_input(t.tr("New branch", "新建分支"), &state.git_new_branch)
+            .on_input(|v| Message::Git(GitMsg::NewBranchNameChanged(v)))
+            .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS, SPACE_MD])
+            .style(move |_, s| field::field(t, s)),
+    );
     let create = icon_button(t, icons::plus(), IconSize::Small)
         .on_press_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)));
     list.push(
@@ -158,12 +161,14 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             list = list.push(hover(row_el, actions));
         }
     }
-    let url = text_input(t.tr("Clone from URL", "从 URL 克隆"), &state.git_clone_url)
-        .on_input(|v| Message::Git(GitMsg::CloneUrlChanged(v)))
-        .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)))
-        .size(TEXT_SM)
-        .padding([SPACE_XS, SPACE_MD])
-        .style(move |_, s| field::field(t, s));
+    let url = guard_input(
+        text_input(t.tr("Clone from URL", "从 URL 克隆"), &state.git_clone_url)
+            .on_input(|v| Message::Git(GitMsg::CloneUrlChanged(v)))
+            .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS, SPACE_MD])
+            .style(move |_, s| field::field(t, s)),
+    );
     let clone = button(t, t.tr("Clone", "克隆"), Variant::Secondary, Size::Compact)
         .on_press_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)));
     let open = button_with_icon(
