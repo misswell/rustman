@@ -5,25 +5,28 @@ use iced::{Color, Font};
 
 pub const MONO: Font = Font::with_name("JetBrains Mono");
 
-pub const UI_FONT: Font = Font::with_name("Noto Sans");
+pub const UI_FONT: Font = Font::with_name("Inter");
 pub const UI_FONT_MEDIUM: Font = Font {
     weight: Weight::Medium,
     ..UI_FONT
 };
 
 // ── Type scale ──────────────────────────────────────────────────────────────
-// Nothing renders below 11 px: smaller text is unreadable at 1x.
-pub const TEXT_CAPTION: f32 = 11.0; // meta: timestamps, hashes, hints, section labels
-pub const TEXT_SM: f32 = 12.0; // tabs, tables, buttons, secondary labels
-pub const TEXT_MD: f32 = 13.0; // body text, inputs, the editor
-pub const TEXT_LG: f32 = 15.0; // panel titles
-pub const TEXT_XL: f32 = 18.0; // dialog and page titles
+// Nothing renders below 12 px: smaller text is unreadable at 1x. The scale
+// is one step larger than iced's typical 11/12/13 because the wgpu text
+// renderer draws grayscale glyphs with no subpixel weight; 12/13/14 keeps
+// small labels legible without making the layout feel oversized.
+pub const TEXT_CAPTION: f32 = 12.0; // meta: timestamps, hashes, hints, section labels
+pub const TEXT_SM: f32 = 13.0; // tabs, tables, buttons, secondary labels
+pub const TEXT_MD: f32 = 14.0; // body text, inputs, the editor
+pub const TEXT_LG: f32 = 16.0; // panel titles
+pub const TEXT_XL: f32 = 19.0; // dialog and page titles
 
 // Explicit line heights: iced's default is 1.3× the size, which leaves
 // multi-line blocks short of the design.
-pub const LINE_SM: f32 = 18.0; // for TEXT_CAPTION and TEXT_SM
-pub const LINE_MD: f32 = 20.0; // for TEXT_MD (the editor's line pitch)
-pub const LINE_LG: f32 = 24.0; // for TEXT_LG and TEXT_XL
+pub const LINE_SM: f32 = 20.0; // for TEXT_CAPTION and TEXT_SM
+pub const LINE_MD: f32 = 22.0; // for TEXT_MD (the editor's line pitch)
+pub const LINE_LG: f32 = 26.0; // for TEXT_LG and TEXT_XL
 
 /// An absolute line height for `text(..).line_height(..)`.
 pub fn line(px: f32) -> iced::widget::text::LineHeight {

@@ -16,7 +16,7 @@ use crate::ui::theme::{MONO, Tokens, UI_FONT, UI_FONT_MEDIUM};
 const ELLIPSIS: char = '…';
 /// JetBrains Mono advances every glyph by exactly this many em.
 const MONO_ADVANCE_EM: f32 = 0.6;
-/// Advance used for glyphs the font lacks, about the Noto Sans mean.
+/// Advance used for glyphs the font lacks, about the Inter mean.
 const FALLBACK_ADVANCE_EM: f32 = 0.55;
 /// Ascent used when a bundled font cannot be parsed.
 const FALLBACK_ASCENT_EM: f32 = 1.0;
@@ -48,11 +48,11 @@ impl Face {
         let (cell, data): (&std::sync::OnceLock<ParsedFace>, &'static [u8]) = match self {
             Face::Regular => (
                 &REGULAR,
-                include_bytes!("../../assets/fonts/NotoSans-Regular.ttf"),
+                include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
             ),
             Face::Medium => (
                 &MEDIUM,
-                include_bytes!("../../assets/fonts/NotoSans-Medium.ttf"),
+                include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
             ),
             Face::Mono => (
                 &MONO_FACE,
@@ -298,10 +298,11 @@ mod tests {
     fn a_smaller_label_is_lowered_to_meet_the_baseline_beside_it() {
         use crate::ui::theme::{TEXT_CAPTION, TEXT_MD};
 
-        // 13 px Noto Sans beside 11 px JetBrains Mono: the mono ascends
-        // less and its line box is shorter, so box-centering leaves it high.
+        // 14 px Inter beside 12 px JetBrains Mono: Inter's taller ascent
+        // almost exactly cancels the shorter mono line box, so box-centering
+        // lands their baselines within a fraction of a pixel.
         let shift = baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono);
-        assert!((shift - 1.38).abs() < 0.1, "shift {shift}");
+        assert!(shift.abs() < 0.1, "shift {shift}");
         // Same size and face needs no correction.
         assert_eq!(
             baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_CAPTION, Face::Mono),

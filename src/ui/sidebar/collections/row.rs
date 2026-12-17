@@ -523,10 +523,10 @@ mod tests {
         }
     }
 
-    /// The method label is nudged down so its baseline meets the name's; the
-    /// fix has to reach the laid-out text, not just the metrics.
+    /// The method label's baseline meets the name's after layout: the
+    /// correction has to reach the laid-out text, not just the metrics.
     #[test]
-    fn the_method_label_sits_lower_than_box_centering_would_leave_it() {
+    fn the_method_label_baseline_meets_the_name() {
         use iced::advanced::renderer::Headless;
         use iced::advanced::widget::{Id, Operation};
         use iced::{Pixels, Rectangle};
@@ -575,9 +575,14 @@ mod tests {
         ui.operate(&renderer, &mut texts);
         let method = find(&texts.0, "OPT");
         let name = find(&texts.0, "New Request");
+        // Inter (14 px) ascends 13.56 px; JetBrains Mono (12 px) ascends
+        // 12.24 px inside its shorter line box, which centering places at
+        // y = 1.3. Both baselines land at ~13.56 from the row top.
+        let method_baseline = method.y + 12.0 * 1.02;
+        let name_baseline = name.y + 14.0 * 0.968_75;
         assert!(
-            method.y - name.y > 2.0,
-            "method at {method:?}, name at {name:?}: box-centering alone leaves ~1.3 px"
+            (method_baseline - name_baseline).abs() < 0.5,
+            "method at {method:?}, name at {name:?}"
         );
 
         fn find(texts: &[(String, Rectangle)], wanted: &str) -> Rectangle {
