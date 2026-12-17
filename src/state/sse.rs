@@ -142,9 +142,59 @@ impl SseState {
         self.events.iter()
     }
 
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// Response headers received with the stream, in wire order.
     pub fn headers(&self) -> &[(String, String)] {
         &self.headers
+    }
+
+    /// Headers as `Name: value` lines for Copy. Embedded newlines in a value
+    /// stay as received so repeated header lines are not silently merged.
+    pub fn headers_text(&self) -> String {
+        self.headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Parsed events rendered back as SSE blocks with their full cached
+    /// fields. The view clips long data and old events for rendering; Copy
+    /// takes the complete bounded cache instead.
+    pub fn events_text(&self) -> String {
+        let mut out = String::new();
+        for event in &self.events {
+            if let Some(name) = &event.event {
+                out.push_str("event: ");
+                out.push_str(name);
+                out.push('\n');
+            }
+            if let Some(id) = &event.id {
+                out.push_str("id: ");
+                out.push_str(id);
+                out.push('\n');
+            }
+            if let Some(retry) = event.retry {
+                out.push_str("retry: ");
+                out.push_str(&retry.to_string());
+                out.push('\n');
+            }
+            for comment in &event.comments {
+                out.push_str(": ");
+                out.push_str(comment);
+                out.push('\n');
+            }
+            for line in event.data.split('\n') {
+                out.push_str("data: ");
+                out.push_str(line);
+                out.push('\n');
+            }
+            out.push('\n');
+        }
+        out
     }
 
     pub fn raw(&self) -> String {
@@ -259,6 +309,42 @@ mod tests {
             }
         );
         assert!(state.raw().contains(&format!("data: {MAX_EVENTS}\n\n")));
+    }
+
+    #[test]
+    fn copied_headers_and_events_keep_their_full_content() {
+        let mut state = SseState::default();
+        state.update(SseUpdate::Connected {
+            status: 200,
+            content_type: "text/event-stream".into(),
+            headers: vec![
+                ("content-type".into(), "text/event-stream".into()),
+                ("x-trace".into(), "abc".into()),
+                ("x-trace".into(), "def".into()),
+            ],
+        });
+        state.update(SseUpdate::Event(SseEvent {
+            event: Some("delta".into()),
+            data: "line one\nline two".into(),
+            id: Some("7".into()),
+            retry: Some(1500),
+            comments: vec!["keep-alive".into()],
+            raw: "event: delta\nid: 7\ndata: line one\ndata: line two\n".into(),
+            received_at_ms: 0,
+            truncated: false,
+        }));
+        assert_eq!(
+            state.headers_text(),
+            "content-type: text/event-stream\nx-trace: abc\nx-trace: def"
+        );
+        assert_eq!(
+            state.events_text(),
+            "event: delta\nid: 7\nretry: 1500\n: keep-alive\ndata: line one\ndata: line two\n\n"
+        );
+        assert_eq!(
+            state.raw(),
+            "event: delta\nid: 7\ndata: line one\ndata: line two\n\n"
+        );
     }
 
     #[test]

@@ -190,6 +190,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::ResponseMsg::ViewerPageNext
                 | crate::message::ResponseMsg::Inspect(_)
                 | crate::message::ResponseMsg::SseView(_)
+                | crate::message::ResponseMsg::CopySse
                 | crate::message::ResponseMsg::ConsoleEdited(_)
         )
         // Sockets and their feeds are not part of the session. The palette

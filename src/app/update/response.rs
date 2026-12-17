@@ -10,6 +10,16 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
     match msg {
         ResponseMsg::Cookies(msg) => return cookies(state, msg),
         ResponseMsg::SseView(view) => state.tabs.active_tab_mut().sse_view = view,
+        ResponseMsg::CopySse => {
+            let tab = state.tabs.active_tab();
+            let text = match tab.sse_view {
+                crate::state::sse::View::Events => tab.sse.events_text(),
+                crate::state::sse::View::Raw => tab.sse.raw(),
+                crate::state::sse::View::Headers => tab.sse.headers_text(),
+            };
+            state.status_message = Some("Copied!".to_owned());
+            return clipboard::write::<Message>(text);
+        }
         ResponseMsg::Inspect(action) => return inspect(state, action),
         ResponseMsg::TabSelected(t) => {
             state.tabs.active_tab_mut().active_response_tab = t;
@@ -1056,5 +1066,69 @@ mod console_tests {
         let tab = state.tabs.active_tab();
         assert!(tab.script_logs.is_empty());
         assert_eq!(tab.console_editor.text(), "");
+    }
+}
+
+#[cfg(test)]
+mod sse_copy_tests {
+    use rustman_http::{SseEvent, SseUpdate};
+
+    use super::*;
+    use crate::state::sse::View;
+    use crate::test_support::TempDir;
+
+    /// What `task` puts on the clipboard.
+    fn copied(task: Task<Message>) -> Option<String> {
+        use futures_util::StreamExt;
+        use iced_runtime::{Action, clipboard::Action as Clipboard};
+        let stream = iced_runtime::task::into_stream(task)?;
+        let written: Vec<String> = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(
+                stream
+                    .filter_map(|action| async move {
+                        match action {
+                            Action::Clipboard(Clipboard::Write { contents, .. }) => Some(contents),
+                            _ => None,
+                        }
+                    })
+                    .collect(),
+            );
+        written.into_iter().next()
+    }
+
+    #[test]
+    fn copy_sse_copies_the_selected_view() {
+        let dir = TempDir::new("sse-copy");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.sse.update(SseUpdate::Connected {
+            status: 200,
+            content_type: "text/event-stream".into(),
+            headers: vec![("content-type".into(), "text/event-stream".into())],
+        });
+        tab.sse.update(SseUpdate::Event(SseEvent {
+            event: Some("delta".into()),
+            data: "hello".into(),
+            id: Some("1".into()),
+            retry: None,
+            comments: Vec::new(),
+            raw: "event: delta\nid: 1\ndata: hello\n\n".into(),
+            received_at_ms: 0,
+            truncated: false,
+        }));
+
+        for (view, expected) in [
+            (View::Headers, "content-type: text/event-stream"),
+            (View::Events, "event: delta\nid: 1\ndata: hello\n\n"),
+            (View::Raw, "event: delta\nid: 1\ndata: hello\n\n"),
+        ] {
+            state.tabs.active_tab_mut().sse_view = view;
+            let task = handle(&mut state, ResponseMsg::CopySse);
+            assert_eq!(copied(task).as_deref(), Some(expected), "{view:?}");
+            assert_eq!(state.status_message.as_deref(), Some("Copied!"));
+        }
     }
 }

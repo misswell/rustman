@@ -58,6 +58,15 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         0 => t.tr("Headers", "响应头").to_owned(),
         count => format!("{} ({count})", t.tr("Headers", "响应头")),
     };
+    let copy_label = match tab.sse_view {
+        View::Events => t.tr("Copy events", "复制事件"),
+        View::Raw => t.tr("Copy raw", "复制原文"),
+        View::Headers => t.tr("Copy headers", "复制响应头"),
+    };
+    let copy_enabled = match tab.sse_view {
+        View::Headers => !tab.sse.headers().is_empty(),
+        View::Events | View::Raw => tab.sse.has_events(),
+    };
     let mut controls = row![
         button(text(t.tr("Events", "事件")).size(TEXT_CAPTION))
             .style(crate::ui::styles::ghost_button)
@@ -68,6 +77,9 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         button(text(headers_label).size(TEXT_CAPTION))
             .style(crate::ui::styles::ghost_button)
             .on_press(Message::Response(ResponseMsg::SseView(View::Headers))),
+        button(text(copy_label).size(TEXT_CAPTION))
+            .style(crate::ui::styles::ghost_button)
+            .on_press_maybe(copy_enabled.then_some(Message::Response(ResponseMsg::CopySse)),),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);

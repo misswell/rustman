@@ -434,6 +434,8 @@ pub enum RequestTab {
 #[derive(Debug, Clone)]
 pub enum ResponseMsg {
     SseView(crate::state::sse::View),
+    /// Copy the current SSE view's content (headers, parsed events or raw).
+    CopySse,
     Inspect(crate::state::response_view::inspect::Action),
     TabSelected(ResponseTab),
     CopyBody,
