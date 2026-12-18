@@ -163,7 +163,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
-    let pill = button(content)
+    let pill = button(container(content).center_y(Length::Fill))
         .height(CONTROL_SM - SPACE_XS)
         .padding(Padding::from([0.0, SPACE_MD]))
         .on_press(Message::Settings(SettingsMsg::PageSelected(Page::Network)))

@@ -4,8 +4,8 @@
 //! a check the user asked for turns the chip into a retry.
 
 use iced::widget::tooltip::Position;
-use iced::widget::{button, row, text};
-use iced::{Alignment, Background, Border, Color, Element, Padding};
+use iced::widget::{button, container, row, text};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::UpdateState;
 use crate::message::{Message, UpdateMsg};
@@ -15,6 +15,8 @@ use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XS, TEXT_CAPTION, 
 
 /// Chip height: a step below the compact control height.
 const HEIGHT: f32 = CONTROL_SM - SPACE_XS;
+/// Id of the full-height row inside the pill, for layout tests.
+const CONTENT_ID: &str = "update-chip-content";
 
 /// Keep both install entry points tied to the updater's actual repository.
 pub(crate) fn source_hint(t: &Tokens) -> String {
@@ -156,7 +158,9 @@ pub fn chip<'a>(
     } else {
         t.accent_soft
     };
-    let pill = button(content)
+    // A button places its content at the padding's top edge; without a
+    // full-height centering container the label rides high inside the pill.
+    let pill = button(container(content).id(CONTENT_ID).center_y(Length::Fill))
         .height(HEIGHT)
         .padding(Padding::from([0.0, SPACE_MD]))
         .on_press_maybe(c.action.map(Message::Update))
@@ -265,5 +269,74 @@ mod tests {
         );
         let failed = UpdateState::Failed("disk full".to_owned());
         assert_eq!(describe(&failed, None, t).label, "更新失败");
+    }
+
+    /// The label sits on the pill's vertical center: a button puts its
+    /// content at the padding's top edge unless a full-height container
+    /// centers it.
+    #[test]
+    fn the_chip_label_is_vertically_centered_in_its_pill() {
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::{Id, Operation};
+        use iced::{Pixels, Rectangle};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let t = chinese();
+        let label = t.tr("Up to date", "已是最新版本").to_owned();
+        let progress = crate::services::update::Progress {
+            received: 0,
+            total: None,
+        };
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            chip(&UpdateState::UpToDate, None, &progress, t),
+            iced::Size::new(400.0, 60.0),
+            Cache::default(),
+            &mut renderer,
+        );
+
+        struct Probe {
+            label: String,
+            content: Option<Rectangle>,
+            label_bounds: Option<Rectangle>,
+        }
+        impl Operation for Probe {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+            fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+                if id == Some(&Id::from(CONTENT_ID)) {
+                    self.content = Some(bounds);
+                }
+            }
+            fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+                if text == self.label {
+                    self.label_bounds = Some(bounds);
+                }
+            }
+        }
+        let mut probe = Probe {
+            label,
+            content: None,
+            label_bounds: None,
+        };
+        ui.operate(&renderer, &mut probe);
+        let (content, label_bounds) = (
+            probe.content.expect("chip content container"),
+            probe.label_bounds.expect("chip label"),
+        );
+        assert!(
+            (content.height - HEIGHT).abs() < 0.5,
+            "the content fills the pill's height: content={content:?}"
+        );
+        assert!(
+            (label_bounds.center().y - content.center().y).abs() < 0.5,
+            "label and pill share a vertical center: label={label_bounds:?}, content={content:?}"
+        );
     }
 }
