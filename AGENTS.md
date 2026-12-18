@@ -118,7 +118,11 @@ not moved, fast-forwards when the fork has no local commits, aborts on conflict 
 tags either `v<version>` (only when upstream itself has that tag on an ancestor commit) or
 `v<version>-fork.<YYYYMMDD>`, which triggers `.github/workflows/release.yml`. It then waits for
 that run and verifies the release assets. `--dry-run` does the merge and tag math locally and
-rolls back. Do not force-push, and never auto-resolve an upstream merge conflict.
+rolls back. Do not force-push, and the script itself never auto-resolves an upstream merge
+conflict: it aborts (exit 3) and the daily automation hands the conflict to an agent, which
+resolves it semantically (keeping fork customizations and absorbing upstream changes), passes the
+full local preflight, commits the merge and finishes with `--resume`; if it cannot resolve
+cleanly it aborts the merge and reports instead of pushing.
 
 ## macOS signing and notarization (this project)
 

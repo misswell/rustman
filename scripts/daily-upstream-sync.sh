@@ -13,7 +13,9 @@
 #   3. No such commits → RESULT=noop, nothing pushed, nothing released.
 #   4. Otherwise merges upstream/master into master (fast-forward when possible,
 #      merge commit when the fork has its own commits). A conflict aborts the
-#      merge and exits 3 — upstream code is never auto-resolved.
+#      merge and exits 3 — this script never resolves conflicts itself. The
+#      daily automation hands exit 3 to an agent, which resolves semantically,
+#      runs the full local preflight, commits the merge and then calls --resume.
 #   5. Derives the release tag from the merged Cargo.toml version:
 #        v<version>            when upstream itself has that tag on an ancestor
 #                              commit (we mirror its stable release)
@@ -25,7 +27,12 @@
 #      dropped), then verifies every asset the updater and the downloads page
 #      need.
 #
-# Usage:  scripts/daily-upstream-sync.sh [--dry-run]
+# Usage:  scripts/daily-upstream-sync.sh [--dry-run | --resume]
+#
+# --resume: skip the merge and publish the current HEAD (master must already
+#           contain upstream/master; used after an agent resolved a conflict
+#           by hand and committed the merge). Idempotent: no-ops when HEAD is
+#           already on origin/master.
 #
 # Env overrides: RUSTMAN_REPO, UPSTREAM_REMOTE, ORIGIN_REMOTE, BRANCH,
 #                RUSTMAN_SLUG, WATCH_TIMEOUT (seconds).
@@ -50,10 +57,12 @@ WORKFLOW_NAME="${WORKFLOW_NAME:-Release}"
 LOCK_DIR="/tmp/rustman-upstream-sync.lock"
 
 DRY_RUN=0
+RESUME=0
 case "${1:-}" in
   --dry-run) DRY_RUN=1 ;;
+  --resume) RESUME=1 ;;
   "") ;;
-  *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--dry-run | --resume]" >&2; exit 2 ;;
 esac
 
 say() { printf '%s\n' "$*"; }
@@ -99,31 +108,53 @@ say "upstream $UPSTREAM_REMOTE/$BRANCH = $UPSTREAM_SHA"
 say "origin   $ORIGIN_REMOTE/$BRANCH = $ORIGIN_SHA"
 say "commits in upstream not in $BRANCH = $NEW_UPSTREAM, commits behind origin = $BEHIND_ORIGIN"
 
-if [ "$NEW_UPSTREAM" = 0 ]; then
-  # Still fast-forward to origin if someone else pushed; that is not a release.
-  if [ "$BEHIND_ORIGIN" != 0 ]; then
-    git merge --quiet --ff-only "$ORIGIN_REMOTE/$BRANCH"
-    say "RESULT=noop reason=upstream-has-nothing-new"
-    say "SUMMARY: fast-forwarded to $ORIGIN_REMOTE/$BRANCH $ORIGIN_SHA; no new upstream commits, nothing released"
+if [ "$RESUME" = 1 ]; then
+  # The conflict was resolved by an agent and committed on master already;
+  # only the publish half is left. Refuse anything that is not a real merge.
+  [ "$CURRENT_BRANCH" = "$BRANCH" ] \
+    || die 2 "--resume expects $BRANCH checked out; current branch is $CURRENT_BRANCH"
+  git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD \
+    || die 2 "$UPSTREAM_REMOTE/$BRANCH ($UPSTREAM_SHA) is not merged into HEAD; resolve and commit the merge first"
+  if git merge-base --is-ancestor HEAD "$ORIGIN_REMOTE/$BRANCH" 2>/dev/null; then
+    say "RESULT=noop reason=already-published"
+    say "SUMMARY: HEAD $HEAD_BEFORE is already on $ORIGIN_REMOTE/$BRANCH; nothing pushed, nothing released"
     exit 0
   fi
-  say "RESULT=noop reason=upstream-has-nothing-new"
-  say "SUMMARY: upstream $UPSTREAM_SHA contributes 0 commits to $BRANCH; nothing merged, nothing released"
-  exit 0
-fi
+  if [ "$BEHIND_ORIGIN" != 0 ]; then
+    if ! git merge --no-edit "$ORIGIN_REMOTE/$BRANCH" >/dev/null 2>&1; then
+      CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+      git merge --abort
+      die 3 "merge conflict with $ORIGIN_REMOTE/$BRANCH while resuming, merge aborted. Files: $CONFLICTS"
+    fi
+  fi
+  MERGE_KIND="resumed-after-conflict-resolution"
+else
+  if [ "$NEW_UPSTREAM" = 0 ]; then
+    # Still fast-forward to origin if someone else pushed; that is not a release.
+    if [ "$BEHIND_ORIGIN" != 0 ]; then
+      git merge --quiet --ff-only "$ORIGIN_REMOTE/$BRANCH"
+      say "RESULT=noop reason=upstream-has-nothing-new"
+      say "SUMMARY: fast-forwarded to $ORIGIN_REMOTE/$BRANCH $ORIGIN_SHA; no new upstream commits, nothing released"
+      exit 0
+    fi
+    say "RESULT=noop reason=upstream-has-nothing-new"
+    say "SUMMARY: upstream $UPSTREAM_SHA contributes 0 commits to $BRANCH; nothing merged, nothing released"
+    exit 0
+  fi
 
-# ── merge ───────────────────────────────────────────────────────────────────
-if [ "$BEHIND_ORIGIN" != 0 ]; then
-  git merge --quiet --ff-only "$ORIGIN_REMOTE/$BRANCH"
-fi
+  # ── merge ─────────────────────────────────────────────────────────────────
+  if [ "$BEHIND_ORIGIN" != 0 ]; then
+    git merge --quiet --ff-only "$ORIGIN_REMOTE/$BRANCH"
+  fi
 
-MERGE_KIND="merge-or-fast-forward"
-if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
-  MERGE_KIND="already-contains-upstream"
-elif ! git merge --no-edit "$UPSTREAM_SHA" >/dev/null 2>&1; then
-  CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
-  git merge --abort
-  die 3 "merge conflict, merge aborted; resolve by hand. Files: $CONFLICTS"
+  MERGE_KIND="merge-or-fast-forward"
+  if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
+    MERGE_KIND="already-contains-upstream"
+  elif ! git merge --no-edit "$UPSTREAM_SHA" >/dev/null 2>&1; then
+    CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+    git merge --abort
+    die 3 "merge conflict, merge aborted; resolve by hand. Files: $CONFLICTS"
+  fi
 fi
 NEW_HEAD="$(git rev-parse HEAD)"
 say "merged ($MERGE_KIND) -> $NEW_HEAD"
