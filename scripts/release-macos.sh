@@ -179,9 +179,28 @@ lipo -create \
   target/x86_64-apple-darwin/release/rustman-mcp \
   -output "$OUT/rustman-mcp"
 
+# Both slices must carry the patched version. A stale slice (the arm64
+# binary of beta.37 still reported the base 0.5.2) makes the updater treat the
+# running build as newer than every later beta, so it never offers an update.
+verify_embedded_version() {
+  local binary="$1"
+  local tmp
+  tmp="$(mktemp -d)"
+  for arch in arm64 x86_64; do
+    lipo -thin "$arch" "$binary" -output "$tmp/$arch"
+    if ! LC_ALL=C grep -a -q -F -- "$VERSION" "$tmp/$arch"; then
+      echo "error: $binary ($arch) does not embed version $VERSION" >&2
+      rm -rf "$tmp"
+      exit 1
+    fi
+  done
+  rm -rf "$tmp"
+}
+
 for binary in "$OUT/rustmanx" "$OUT/rustman-cli" "$OUT/rustman-mcp"; do
   relink_system_zlib "$binary"
   verify_system_only "$binary"
+  verify_embedded_version "$binary"
 done
 
 rm -rf "$APP"
