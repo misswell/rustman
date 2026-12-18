@@ -237,6 +237,12 @@ pub enum RequestMsg {
     ParamAppended(KvField, String),
     ParamsBulkToggle,
     ParamsBulkEdited(iced::widget::text_editor::Action),
+    /// A parameter value cell was clicked: edit it as a wrapped textarea.
+    ParamValueEditStarted(String),
+    /// Actions from that textarea, written back into the row and the URL.
+    ParamValueEdited(String, iced::widget::text_editor::Action),
+    /// The textarea gave up the focus: collapse the cell again.
+    ParamValueEditEnded(String),
     // Body
     BodyTypeChanged(crate::domain::request::BodyType),
     BodyEdited(iced_code_editor::Message),

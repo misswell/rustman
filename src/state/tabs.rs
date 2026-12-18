@@ -285,7 +285,10 @@ pub struct RequestTabState {
     /// The header value cell that is open as a wrapped textarea, seeded when
     /// the cell is clicked. Transient: it dies with the focus and never
     /// enters the session snapshot.
-    pub header_value_editor: Option<HeaderValueEditor>,
+    pub header_value_editor: Option<ValueEditor>,
+    /// The query parameter value cell open as a wrapped textarea, like the
+    /// header value editor above.
+    pub param_value_editor: Option<ValueEditor>,
     pub params: Vec<KeyValue>,
     pub body_type: BodyType,
     pub body_editor: CodeEditor,
@@ -603,16 +606,16 @@ pub struct StripLabel {
 /// Real header rows have UUIDs, so it cannot collide.
 pub const AUTH_ROW_ID: &str = "auth-header";
 
-/// One header value open as a wrapped textarea, seeded when its cell is
+/// One table value open as a wrapped textarea, seeded when its cell is
 /// clicked. The canonical value stays in the row (`AUTH_ROW_ID` writes into
 /// the Auth tab instead): every action writes back, so the editor and the
 /// request cannot drift.
-pub struct HeaderValueEditor {
+pub struct ValueEditor {
     pub row: String,
     pub content: text_editor::Content,
 }
 
-impl HeaderValueEditor {
+impl ValueEditor {
     /// Open on `value` with the caret after the text. A click on a short
     /// token should land where the next edit goes, not at the front where
     /// it would prepend.
@@ -927,6 +930,7 @@ impl RequestTabState {
             url: text.url,
             headers: Vec::new(),
             header_value_editor: None,
+            param_value_editor: None,
             params: Vec::new(),
             body_type: BodyType::None,
             body_editor: make_code_editor(text.body, text.body_syntax),

@@ -63,7 +63,11 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     // A header value's textarea writes back on content edits only; clicking
     // into it, selecting text or leaving it changes nothing persisted, and
     // Enter never lands (the handler drops it).
-    if let Message::Request(crate::message::RequestMsg::HeaderValueEdited(_, action)) = message {
+    if let Message::Request(
+        crate::message::RequestMsg::HeaderValueEdited(_, action)
+        | crate::message::RequestMsg::ParamValueEdited(_, action),
+    ) = message
+    {
         return action.is_edit()
             && !matches!(
                 action,
@@ -155,6 +159,8 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::RequestMsg::FormValuePageNext(_)
                 | crate::message::RequestMsg::HeaderValueEditStarted(_)
                 | crate::message::RequestMsg::HeaderValueEditEnded(_)
+                | crate::message::RequestMsg::ParamValueEditStarted(_)
+                | crate::message::RequestMsg::ParamValueEditEnded(_)
                 | crate::message::RequestMsg::TitleEditStarted
                 | crate::message::RequestMsg::TitleEditFinished
                 | crate::message::RequestMsg::TitleEditCancelled

@@ -5,8 +5,15 @@
 
 use std::borrow::Cow;
 
-use iced::widget::{Space, checkbox, column, container, hover, mouse_area, row, text, text_input};
-use iced::{Alignment, Background, Border, Element, Font, Length, Padding};
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
+use iced::widget::{
+    Space, checkbox, column, container, hover, responsive, row, text, text_editor, text_input,
+};
+use iced::{
+    Alignment, Background, Border, Element, Event, Font, Length, Padding, Rectangle, Size, Vector,
+};
+use iced_core::text::Wrapping;
 
 use crate::message::KvField;
 use crate::ui::components::hover_box::hover_box;
@@ -14,16 +21,21 @@ use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, TABLE_ROW_HEIGHT,
-    TEXT_SM, Tokens, UI_FONT, line,
+    CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS,
+    TABLE_ROW_HEIGHT, TEXT_SM, Tokens, UI_FONT, line,
 };
-use crate::ui::widgets::shortcut_guard::guard_input;
+use crate::ui::widgets::focus_watch::focus_watch;
+use crate::ui::widgets::shortcut_guard::{editor_binding, guard_input};
+use crate::ui::widgets::text_area;
 
 /// Percent of the width up to the value column's hairline.
 const KEY_PORTION: u16 = 35;
 /// Side of the checkbox and delete cells.
 const EDGE_CELL: f32 = CONTROL_LG;
 const CHECKBOX: f32 = 14.0;
+/// How tall an expanded value textarea may grow: past this the editor scrolls
+/// inside the row instead of pushing the table down any further.
+const VALUE_MAX_HEIGHT: f32 = 120.0;
 
 pub struct Row<'a, M> {
     /// What the row's messages carry.
@@ -59,7 +71,7 @@ pub struct Actions<M> {
     pub remove: fn(String) -> M,
     pub append: fn(KvField, String) -> M,
     /// Clicking a value cell asks to open it as a textarea. `None` where the
-    /// table offers no expanded editing (params).
+    /// table offers no expanded editing.
     pub value_press: Option<fn(String) -> M>,
     /// Marks a cell's edit as a paste.
     pub paste: fn(M) -> M,
@@ -101,6 +113,226 @@ pub fn kv_table<'a, M: Clone + 'a>(
     content.into()
 }
 
+/// Widget id of a row's expanded value editor, so the click that opens it can
+/// move the focus into it.
+pub fn value_editor_id(row_id: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("kv-value-editor-{row_id}"))
+}
+
+/// A row's value open as a wrapped textarea.
+///
+/// The height is reserved from the same wrap estimate the row lays out with,
+/// so the table grows around the text before the editor measures it. Past
+/// [`VALUE_MAX_HEIGHT`] the editor scrolls inside the row, like the URL bar.
+pub fn expanded_value_editor<'a, M: Clone + 'a>(
+    row_id: &'a str,
+    value: Cow<'a, str>,
+    content: &'a text_editor::Content,
+    t: &'a Tokens,
+    focused: M,
+    blurred: M,
+    edited: fn(String, text_editor::Action) -> M,
+) -> Element<'a, M> {
+    let id = value_editor_id(row_id);
+    responsive(move |size| {
+        let lines = text_area::wrapped_lines(&value, size.width - 2.0 * SPACE_MD - 2.0, TEXT_SM);
+        let height = (LINE_SM * lines as f32 + 2.0 * SPACE_XS).min(VALUE_MAX_HEIGHT);
+        let editor = text_editor(content)
+            .id(id.clone())
+            .key_binding(editor_binding)
+            .on_action(move |action| edited(row_id.to_owned(), action))
+            .placeholder("Value")
+            .font(MONO)
+            .size(TEXT_SM)
+            .line_height(line(LINE_SM))
+            .height(Length::Fixed(height))
+            .padding([SPACE_XS, SPACE_MD])
+            .wrapping(Wrapping::WordOrGlyph)
+            .style(move |_, _| value_editor_style(t));
+        focus_watch(editor, focused.clone(), blurred.clone()).into()
+    })
+    .height(Length::Shrink)
+    .into()
+}
+
+/// The editing cell gets a box of its own, unlike the borderless inputs it
+/// replaces: the row is taller than a strip, and the outline is what says
+/// which row is being edited (the URL bar makes the same move in its wand).
+fn value_editor_style(t: &Tokens) -> text_editor::Style {
+    text_editor::Style {
+        background: Background::Color(t.surface),
+        border: Border {
+            color: t.border_strong,
+            width: 1.0,
+            radius: RADIUS_SM.into(),
+        },
+        placeholder: t.text_subtle,
+        value: t.text,
+        selection: field::selection(t),
+    }
+}
+
+/// Captures a left press inside its bounds before the wrapped widget sees it.
+///
+/// iced's `mouse_area` delegates to its child first and then gives up if the
+/// child captured the press; a `text_input` always does, so the press never
+/// reached the handler that opens the expanded editor.
+struct PressArea<'a, M, Theme, Renderer> {
+    content: Element<'a, M, Theme, Renderer>,
+    on_press: M,
+}
+
+fn press_area<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    on_press: M,
+) -> Element<'a, M> {
+    Element::new(PressArea {
+        content: content.into(),
+        on_press,
+    })
+}
+
+impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
+    for PressArea<'_, Message, Theme, Renderer>
+where
+    Message: Clone,
+    Renderer: renderer::Renderer,
+{
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                | Event::Touch(iced::touch::Event::FingerPressed { .. })
+        ) && cursor.is_over(layout.bounds())
+        {
+            shell.publish(self.on_press.clone());
+            shell.capture_event();
+            return;
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message: 'a, Theme: 'a, Renderer: 'a> From<PressArea<'a, Message, Theme, Renderer>>
+    for Element<'a, Message, Theme, Renderer>
+where
+    Message: Clone,
+    Renderer: renderer::Renderer + 'a,
+{
+    fn from(area: PressArea<'a, Message, Theme, Renderer>) -> Self {
+        Element::new(area)
+    }
+}
+
 fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
     let id = r.id;
     let key = cell(
@@ -126,10 +358,12 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
                 a.paste,
             );
             // A press opens the expanded textarea instead of placing a caret
-            // in the one-line input: `mouse_area` captures the click, so the
-            // input never takes the focus the textarea is about to.
+            // in the one-line input: `PressArea` captures the press before the
+            // input sees it, so the input never takes the focus the textarea
+            // is about to. (`mouse_area` runs its child first, so the input
+            // captured the click and the press message never fired.)
             match a.value_press {
-                Some(press) => mouse_area(input).on_press(press(id.to_owned())).into(),
+                Some(press) => press_area(input, press(id.to_owned())),
                 None => input,
             }
         }

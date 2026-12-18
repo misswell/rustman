@@ -14,8 +14,8 @@ use crate::message::{AppMsg, FormatTarget, Message, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
 use crate::state::tabs::{
-    AUTH_ROW_ID, EditKind, HeaderValueEditor, Keeps, RequestTabState, WsDraftKind, WsFilter,
-    body_syntax, editor_message_edits_content,
+    AUTH_ROW_ID, EditKind, Keeps, RequestTabState, ValueEditor, WsDraftKind, WsFilter, body_syntax,
+    editor_message_edits_content,
 };
 use rustman_core::text::human_size;
 
@@ -141,6 +141,15 @@ fn header_value(tab: &RequestTabState, id: &str) -> Option<String> {
         .iter()
         .find(|header| header.id == id)
         .map(|header| header.value.clone())
+}
+
+/// The canonical value of the param row `id`. `None` when a stale click names
+/// a row that is already gone.
+fn param_value(tab: &RequestTabState, id: &str) -> Option<String> {
+    tab.params
+        .iter()
+        .find(|param| param.id == id)
+        .map(|param| param.value.clone())
 }
 
 /// Rewrites an open bulk editor from its rows after they changed outside
@@ -352,6 +361,7 @@ fn walk_history(state: &mut AppState, forward: bool) {
         // The expanded value editor was seeded from the row as it was before
         // the step; its text no longer matches the restored row.
         tab.header_value_editor = None;
+        tab.param_value_editor = None;
         tab.modified = match &tab.saved_as {
             Some(link) => !crate::app::tree::saved_request(&state.requests, link)
                 .is_some_and(|saved| tab.matches_saved(Some(saved))),
@@ -799,6 +809,13 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.params.remove(i);
                 sync_url_to_params(tab);
             }
+            if tab
+                .param_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == id)
+            {
+                tab.param_value_editor = None;
+            }
         }
         RequestMsg::ParamToggled(id) => {
             if let Some(param) = row_mut(&mut tab.params, &id) {
@@ -816,6 +833,66 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             if let Some(param) = row_mut(&mut tab.params, &id) {
                 param.value = v;
                 sync_url_to_params(tab);
+            }
+        }
+        // A parameter value as a wrapped textarea, like a header value: the
+        // row keeps the canonical value, and each edit also updates the URL.
+        RequestMsg::ParamValueEditStarted(id) => {
+            if tab
+                .param_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == id)
+            {
+                return Task::none();
+            }
+            let Some(value) = param_value(tab, &id) else {
+                return Task::none();
+            };
+            if !crate::ui::request::cell::is_inline(&value) {
+                return Task::none();
+            }
+            tab.param_value_editor = Some(ValueEditor::open(&id, &value));
+            return iced::widget::operation::focus(
+                crate::ui::components::kv_table::value_editor_id(&id),
+            );
+        }
+        RequestMsg::ParamValueEdited(id, action) => {
+            use iced::widget::text_editor::{Action, Edit};
+            let Some(editor) = tab
+                .param_value_editor
+                .as_mut()
+                .filter(|editor| editor.row == id)
+            else {
+                return Task::none();
+            };
+            let edits = action.is_edit();
+            match action {
+                // A query parameter value stays one line on the wire.
+                Action::Edit(Edit::Enter) => return Task::none(),
+                Action::Edit(Edit::Paste(text)) => {
+                    let clean = text.replace("\r\n", "").replace(['\r', '\n'], "");
+                    editor
+                        .content
+                        .perform(Action::Edit(Edit::Paste(Arc::new(clean))));
+                }
+                action => editor.content.perform(action),
+            }
+            if !edits {
+                return Task::none();
+            }
+            let value = editor.content.text();
+            if let Some(param) = row_mut(&mut tab.params, &id) {
+                param.value = value;
+                sync_url_to_params(tab);
+            }
+        }
+        RequestMsg::ParamValueEditEnded(id) => {
+            if tab
+                .param_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == id)
+            {
+                tab.param_value_editor = None;
             }
         }
         RequestMsg::HeadersBulkToggle => {
@@ -844,7 +921,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             {
                 return Task::none();
             }
-            let Some(value) = header_value(&tab, &id) else {
+            let Some(value) = header_value(tab, &id) else {
                 return Task::none();
             };
             // A value too large for an inline cell stays a preview: seeding
@@ -852,10 +929,10 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             if !crate::ui::request::cell::is_inline(&value) {
                 return Task::none();
             }
-            tab.header_value_editor = Some(HeaderValueEditor::open(&id, &value));
-            return iced::widget::operation::focus(crate::ui::request::headers::value_editor_id(
-                &id,
-            ));
+            tab.header_value_editor = Some(ValueEditor::open(&id, &value));
+            return iced::widget::operation::focus(
+                crate::ui::components::kv_table::value_editor_id(&id),
+            );
         }
         RequestMsg::HeaderValueEdited(id, action) => {
             use iced::widget::text_editor::{Action, Edit};
@@ -908,6 +985,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::ParamsBulkToggle => {
+            tab.param_value_editor = None;
             toggle_bulk_editor(&mut tab.params_bulk, &tab.params, true);
         }
         RequestMsg::ParamsBulkEdited(action) => {
@@ -1610,6 +1688,19 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         }
         M::ParamValueChanged(id, v) => {
             row(&tab.params, id).map_or(Skip, |r| field(&r.value, v, K::ParamValue(id.clone())))
+        }
+        M::ParamValueEdited(id, action) => {
+            let open = tab
+                .param_value_editor
+                .as_ref()
+                .is_some_and(|editor| editor.row == *id);
+            match action {
+                _ if !open => Skip,
+                Action::Edit(Edit::Enter) => Skip,
+                Action::Edit(Edit::Paste(_)) => Discrete(Keeps::Fields),
+                action if action.is_edit() => Coalesce(K::ParamValue(id.clone()), Keeps::Fields),
+                _ => Skip,
+            }
         }
         M::HeadersBulkEdited(action) => bulk(tab.headers_bulk.is_some(), action, K::HeadersBulk),
         M::ParamsBulkEdited(action) => bulk(tab.params_bulk.is_some(), action, K::ParamsBulk),
@@ -2929,6 +3020,59 @@ mod undo_tests {
         assert!(state.tabs.active_tab().header_value_editor.is_none());
     }
 
+    /// A parameter value opens as a wrapped textarea seeded from the row,
+    /// writes back into the row and keeps the URL in sync.
+    #[test]
+    fn a_param_value_opens_as_a_textarea_and_writes_back() {
+        use iced::widget::text_editor::{Action, Edit};
+        let (_dir, mut state) = app();
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("https://x.io/?a=1".into());
+        state.tabs.active_tab_mut().params = sync_params_from_url("https://x.io/?a=1", &[]);
+        let id = state.tabs.active_tab().params[0].id.clone();
+        send(&mut state, RequestMsg::ParamValueEditStarted(id.clone()));
+        let editor = state
+            .tabs
+            .active_tab()
+            .param_value_editor
+            .as_ref()
+            .expect("the clicked cell opens");
+        assert_eq!(editor.row, id);
+        assert_eq!(editor.content.text(), "1");
+
+        send(
+            &mut state,
+            RequestMsg::ParamValueEdited(id.clone(), Action::Edit(Edit::Insert('x'))),
+        );
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.params[0].value, "1x", "the edit lands in the row");
+        assert!(tab.url.contains("a=1x"), "the URL follows: {}", tab.url);
+        assert!(tab.modified);
+
+        // Enter never lands and pasted breaks are dropped.
+        send(
+            &mut state,
+            RequestMsg::ParamValueEdited(id.clone(), Action::Edit(Edit::Enter)),
+        );
+        send(
+            &mut state,
+            RequestMsg::ParamValueEdited(
+                id.clone(),
+                Action::Edit(Edit::Paste(Arc::new(
+                    "a
+b"
+                    .into(),
+                ))),
+            ),
+        );
+        assert_eq!(state.tabs.active_tab().params[0].value, "1xab");
+
+        send(&mut state, RequestMsg::ParamValueEditEnded(id));
+        assert!(state.tabs.active_tab().param_value_editor.is_none());
+    }
+
     /// A value too big for an inline cell keeps its preview row: seeding the
     /// editor would shape it on the UI thread.
     #[test]
@@ -2944,6 +3088,19 @@ mod undo_tests {
         assert!(
             state.tabs.active_tab().header_value_editor.is_none(),
             "no textarea for a value the table shows as a preview"
+        );
+        let tab = state.tabs.active_tab_mut();
+        let param_id = "p".to_owned();
+        tab.params.push(KeyValue {
+            id: param_id.clone(),
+            key: "q".into(),
+            value: "x".repeat(crate::consts::INLINE_LIMIT + 1),
+            enabled: true,
+        });
+        send(&mut state, RequestMsg::ParamValueEditStarted(param_id));
+        assert!(
+            state.tabs.active_tab().param_value_editor.is_none(),
+            "no textarea for a param value the table shows as a preview"
         );
     }
 
