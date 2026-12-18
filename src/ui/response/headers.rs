@@ -10,21 +10,26 @@ use crate::{
 };
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+    let t = Palette::tokens();
     let Some(resp) = &tab.response else {
-        return kv_table::empty_state(Palette::tokens().tr("No response yet.", "暂无响应。"));
+        return kv_table::empty_state(t.tr("No response yet.", "暂无响应。"));
     };
 
     if resp.headers.is_empty() {
-        return kv_table::empty_state(Palette::tokens().tr("No response headers.", "没有响应头。"));
+        return kv_table::empty_state(t.tr("No response headers.", "没有响应头。"));
     }
 
-    let mut entries: Vec<(String, String)> = resp
-        .headers
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    table(&entries)
+    crate::ui::components::selectable_text::view(
+        &tab.response_texts.headers,
+        crate::ui::components::selectable_text::ReportKind::Headers,
+        |action| {
+            Message::Response(crate::message::ResponseMsg::PageEdited(
+                crate::message::ResponsePage::Headers,
+                action,
+            ))
+        },
+        t,
+    )
 }
 
 /// Renders response header rows with index, name and value columns.

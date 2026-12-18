@@ -27,6 +27,47 @@ pub struct HttpResponse {
     /// The redirects followed to get here, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redirects: Vec<Redirect>,
+    /// How the exchange went: phases, protocol and frozen traffic sizes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<Performance>,
+}
+
+/// Measures taken while a response was exchanged. Times are microseconds so
+/// sub-millisecond requests still show their shape; sizes are bytes as they
+/// crossed the wire (or were offered to the transport).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Performance {
+    /// Unique id for this send.
+    #[serde(default)]
+    pub request_id: String,
+    /// Wall-clock start in Unix milliseconds.
+    #[serde(default)]
+    pub started_unix_ms: u64,
+    /// HTTP version spoken, e.g. "HTTP/1.1".
+    #[serde(default)]
+    pub protocol: String,
+    /// Time spent before the request could be sent: guards, signing, body setup.
+    #[serde(default)]
+    pub prepare_us: u64,
+    /// Time from sending until the response headers arrived, including
+    /// connection, upload and server processing, summed over redirect hops.
+    #[serde(default)]
+    pub response_us: u64,
+    /// Time spent reading the response body after its headers.
+    #[serde(default)]
+    pub download_us: u64,
+    /// Whole exchange time, including any remainder not in the phases above.
+    #[serde(default)]
+    pub total_us: u64,
+    /// Request headers and request line on the wire.
+    #[serde(default)]
+    pub request_headers_bytes: u64,
+    /// Request body bytes; `None` when the body streamed without a known length.
+    #[serde(default)]
+    pub request_body_bytes: Option<u64>,
+    /// Response status line and headers.
+    #[serde(default)]
+    pub response_headers_bytes: u64,
 }
 
 /// A redirect that was followed.

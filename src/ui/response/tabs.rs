@@ -5,9 +5,10 @@ use crate::state::tabs::RequestTabState;
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::theme::Tokens;
 
-const TABS: [(ResponseTab, &str); 4] = [
+const TABS: [(ResponseTab, &str); 5] = [
     (ResponseTab::Body, "Body"),
     (ResponseTab::Headers, "Headers"),
+    (ResponseTab::Performance, "Performance"),
     (ResponseTab::Cookies, "Cookies"),
     (ResponseTab::Tests, "Tests"),
 ];
@@ -20,6 +21,7 @@ pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
                 match kind {
                     ResponseTab::Body => t.tr(label, "正文"),
                     ResponseTab::Headers => t.tr(label, "响应头"),
+                    ResponseTab::Performance => t.tr(label, "性能"),
                     ResponseTab::Cookies => t.tr(label, "Cookie"),
                     ResponseTab::Tests => t.tr(label, "测试"),
                 },
@@ -47,7 +49,7 @@ fn count(tab: &RequestTabState, kind: &ResponseTab) -> usize {
                 .count()
         }),
         ResponseTab::Tests => tab.test_results.len(),
-        ResponseTab::Body => 0,
+        ResponseTab::Body | ResponseTab::Performance => 0,
     }
 }
 

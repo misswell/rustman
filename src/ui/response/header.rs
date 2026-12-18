@@ -7,7 +7,7 @@ use iced::widget::{Text, row, text};
 use iced::{Alignment, Element};
 
 use crate::domain::response::HttpResponse;
-use crate::message::{Message, ResponseMsg};
+use crate::message::{Message, ResponseMsg, ResponseTab};
 use crate::state::response_view::ResponseView;
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::icon_button::IconSize;
@@ -32,7 +32,7 @@ pub fn trailing<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Option<Element<'
             status_dot::status_text(view.status.as_str(), t.status_color(resp.status)),
             meta(view, t),
             vsep(t, INLINE_SEPARATOR),
-            actions(resp, t),
+            actions(tab, resp, t),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
@@ -68,8 +68,12 @@ fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
     line.into()
 }
 
-fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
-    let action = |icon, msg: Option<ResponseMsg>, label: &'static str, keys: Option<String>| {
+fn actions<'a>(
+    tab: &'a RequestTabState,
+    resp: &'a HttpResponse,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
+    let action = |icon, msg: Option<ResponseMsg>, label: &'a str, keys: Option<String>| {
         tooltip(
             t,
             icon_button(t, icon, IconSize::Small).on_press_maybe(msg.map(Message::Response)),
@@ -78,6 +82,17 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
         )
     };
     let savable = !resp.body_stored || resp.binary_data.is_some();
+    let on_body = tab.active_response_tab == ResponseTab::Body;
+    // Copy follows the visible tab: Body copies the response body, the
+    // read-only pages copy their whole report.
+    let (copy_msg, copy_label) = if on_body {
+        (
+            (!resp.is_binary).then_some(ResponseMsg::CopyBody),
+            t.tr("Copy body", "复制响应正文"),
+        )
+    } else {
+        (Some(ResponseMsg::CopyPage), t.tr("Copy page", "复制当前页"))
+    };
     row![
         action(
             icons::search(),
@@ -91,12 +106,7 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
             t.tr("Save to file", "保存到文件"),
             None
         ),
-        action(
-            icons::copy(),
-            (!resp.is_binary).then_some(ResponseMsg::CopyBody),
-            t.tr("Copy body", "复制响应正文"),
-            None
-        ),
+        action(icons::copy(), copy_msg, copy_label, None),
     ]
     .spacing(SPACE_MD)
     .into()

@@ -173,6 +173,7 @@ mod tests {
             truncated: false,
             size: Default::default(),
             redirects: Vec::new(),
+            transfer: Default::default(),
         }
     }
 

@@ -12,6 +12,8 @@ pub mod console;
 pub mod cookies;
 pub mod header;
 pub mod headers;
+pub mod performance;
+pub mod report;
 pub mod sse;
 pub mod states;
 pub mod tabs;
@@ -47,6 +49,7 @@ pub fn pane<'a>(
     let content = match tab.active_response_tab {
         ResponseTab::Body => body::view(tab),
         ResponseTab::Headers => headers::view(tab),
+        ResponseTab::Performance => performance::view(tab, t),
         ResponseTab::Cookies => cookies::view(tab, cookies, cookie_editor, t),
         ResponseTab::Tests => tests::view(tab, t),
     };

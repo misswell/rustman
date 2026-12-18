@@ -224,6 +224,33 @@ fn credentialed(url: String) -> SavedRequest {
 }
 
 #[tokio::test]
+async fn performance_records_protocol_phases_and_traffic_sizes() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/perf"), BodyType::Text);
+    req.body = "hello".to_owned();
+    let response = send_to_test_server(&req).await;
+    let perf = response.performance.as_ref().expect("performance metadata");
+    assert_eq!(perf.protocol, "HTTP/1.1");
+    assert!(perf.request_id.starts_with("rustman-id-"));
+    assert!(perf.started_unix_ms > 0);
+    assert_eq!(perf.request_body_bytes, Some(5));
+    assert!(perf.request_headers_bytes > 5);
+    assert!(perf.response_headers_bytes > 0);
+    assert!(perf.total_us >= perf.download_us);
+    assert!(
+        perf.total_us + 1_000
+            >= perf
+                .prepare_us
+                .saturating_add(perf.response_us)
+                .saturating_add(perf.download_us),
+        "phases should fit inside the whole exchange: {perf:?}"
+    );
+    assert_eq!(response.body, "ok");
+    assert_eq!(response.wire_size, Some(2));
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn a_redirect_to_another_host_carries_none_of_the_request_s_headers() {
     let (landing, landed) = serve_once(ok());
     let (start, first) = serve_once(redirect("302 Found", &format!("{landing}/landing")));

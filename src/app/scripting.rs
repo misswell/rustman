@@ -68,6 +68,7 @@ mod tests {
             duration_ms: 5,
             error: None,
             redirects: Vec::new(),
+            ..Default::default()
         };
 
         let pre = pre_request_host_input(&tab, None);
@@ -169,6 +170,7 @@ mod tests {
             duration_ms: 5,
             error: None,
             redirects: Vec::new(),
+            ..Default::default()
         };
 
         let input = test_host_input(&tab, None, &resp);
@@ -196,6 +198,7 @@ mod tests {
             duration_ms: 5,
             error: None,
             redirects: Vec::new(),
+            ..Default::default()
         };
 
         let input = test_host_input(&tab, None, &resp);

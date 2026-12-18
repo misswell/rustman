@@ -90,6 +90,23 @@ pub struct Response {
     pub size: BodySize,
     /// The redirects followed to get here, in order.
     pub redirects: Vec<Redirect>,
+    /// Measures gathered by the transport while exchanging this request.
+    pub transfer: ResponseTransfer,
+}
+
+/// Transport-level measurements carried from the exchange into the domain
+/// response. Times are microseconds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResponseTransfer {
+    pub request_id: String,
+    pub started_unix_ms: u64,
+    pub protocol: String,
+    pub prepare_us: u64,
+    pub response_us: u64,
+    pub download_us: u64,
+    pub request_headers_bytes: u64,
+    pub request_body_bytes: Option<u64>,
+    pub response_headers_bytes: u64,
 }
 
 /// Body bytes read, as sent and once decoded. A truncated body counts only
@@ -255,6 +272,8 @@ impl From<Execution> for HttpResponse {
                 };
             }
         };
+        let transfer = response.transfer;
+        let total_us = u64::try_from(execution.duration.as_micros()).unwrap_or(u64::MAX);
         let mut out = Self {
             status: response.status,
             status_text: response.reason,
@@ -264,6 +283,18 @@ impl From<Execution> for HttpResponse {
             body_stored: response.truncated,
             duration_ms: u64::try_from(execution.duration.as_millis()).unwrap_or(u64::MAX),
             redirects: response.redirects,
+            performance: Some(crate::domain::response::Performance {
+                request_id: transfer.request_id,
+                started_unix_ms: transfer.started_unix_ms,
+                protocol: transfer.protocol,
+                prepare_us: transfer.prepare_us,
+                response_us: transfer.response_us,
+                download_us: transfer.download_us,
+                total_us,
+                request_headers_bytes: transfer.request_headers_bytes,
+                request_body_bytes: transfer.request_body_bytes,
+                response_headers_bytes: transfer.response_headers_bytes,
+            }),
             ..Self::default()
         };
         match decode_text(response.body, response.truncated) {
@@ -383,6 +414,7 @@ mod tests {
                 decoded: body.len(),
             },
             redirects: Vec::new(),
+            transfer: ResponseTransfer::default(),
         }
     }
 

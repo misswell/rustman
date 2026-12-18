@@ -12,6 +12,7 @@ pub mod kv_table;
 pub mod menu;
 pub mod progress;
 pub mod scroll;
+pub mod selectable_text;
 pub mod status_dot;
 pub mod tab_bar;
 pub mod tooltip;

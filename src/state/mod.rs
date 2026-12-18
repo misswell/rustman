@@ -3,6 +3,7 @@ pub mod cookies;
 pub mod git;
 pub(crate) mod oauth;
 pub(crate) mod postman;
+pub mod response_text;
 pub mod response_view;
 pub mod runner;
 pub mod session;

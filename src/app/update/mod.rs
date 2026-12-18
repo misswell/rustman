@@ -29,8 +29,12 @@ mod ws;
 pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
     let message = shift_click_extends_selection(state.keyboard_modifiers, message);
     let dirty = marks_session_dirty(&message);
+    let sync_text = needs_response_text_sync(&message);
     let before = (state.tabs.active, state.tabs.tabs.len());
     let task = dispatch(state, message);
+    if sync_text || before != (state.tabs.active, state.tabs.tabs.len()) {
+        crate::ui::response::report::sync_active(state);
+    }
     crate::ui::layout::sync_strip_labels(&mut state.tabs);
     let task = if before == (state.tabs.active, state.tabs.tabs.len()) {
         task
@@ -198,6 +202,8 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::ResponseMsg::SseView(_)
                 | crate::message::ResponseMsg::CopySse
                 | crate::message::ResponseMsg::ConsoleEdited(_)
+                | crate::message::ResponseMsg::PageEdited(..)
+                | crate::message::ResponseMsg::CopyPage
         )
         // Sockets and their feeds are not part of the session. The palette
         // only changes something once a pick is confirmed.
@@ -210,6 +216,57 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::PaletteMsg::MoveUp
                 | crate::message::PaletteMsg::Scrolled(_)
         )
+    )
+}
+
+/// Whether a message can change the active tab's read-only response reports.
+/// Selection, scrolling, typing in other editors, window resize and timers
+/// cannot; skipping them keeps dragging a selection from regenerating every
+/// report on each mouse move.
+fn needs_response_text_sync(message: &Message) -> bool {
+    use crate::message::{AppMsg, ResponseMsg};
+    !matches!(
+        message,
+        Message::Response(
+            ResponseMsg::PageEdited(..)
+                | ResponseMsg::CopyPage
+                | ResponseMsg::CopyBody
+                | ResponseMsg::CopySse
+                | ResponseMsg::CopyConsole
+                | ResponseMsg::ConsoleEdited(_)
+                | ResponseMsg::ViewerEdited(_)
+                | ResponseMsg::ViewerPagePrev
+                | ResponseMsg::ViewerPageNext
+                | ResponseMsg::SearchOpen
+                | ResponseMsg::SearchClose
+                | ResponseMsg::SearchQueryChanged(_)
+                | ResponseMsg::SearchSettled { .. }
+                | ResponseMsg::SearchToggleCase
+                | ResponseMsg::SearchNext
+                | ResponseMsg::SearchPrev
+                | ResponseMsg::Inspect(_)
+                | ResponseMsg::SseView(_)
+                | ResponseMsg::SaveBody
+                | ResponseMsg::BodySaved(_)
+                | ResponseMsg::OpenBodyInBrowser
+                | ResponseMsg::BodyOpened(_)
+                | ResponseMsg::FailureDetailsToggled
+        ) | Message::Window(_)
+            | Message::ModifiersChanged(_)
+            | Message::App(
+                AppMsg::SpinnerTick
+                    | AppMsg::AutoSaveSession
+                    | AppMsg::DownloadProgress { .. }
+                    | AppMsg::UploadProgress { .. }
+                    | AppMsg::DownloadSaved { .. }
+                    | AppMsg::DownloadDestination { .. }
+                    | AppMsg::SseUpdate { .. }
+                    | AppMsg::Noop
+                    | AppMsg::MenuToggled(_)
+                    | AppMsg::MenuDismissed
+                    | AppMsg::TabStripScrolled { .. }
+                    | AppMsg::McpHttpPoll
+            )
     )
 }
 
@@ -292,6 +349,9 @@ fn shift_click_extends_selection(
         }
         Message::Response(ResponseMsg::ConsoleEdited(a)) => {
             Message::Response(ResponseMsg::ConsoleEdited(extend(a)))
+        }
+        Message::Response(ResponseMsg::PageEdited(page, a)) => {
+            Message::Response(ResponseMsg::PageEdited(page, extend(a)))
         }
         Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a)) => {
             Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(extend(a)))

@@ -25,30 +25,24 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             state.tabs.active_tab_mut().active_response_tab = t;
         }
         ResponseMsg::CopyBody => {
-            let tab = state.tabs.active_tab();
             // Prefer the real response body over the editor's content: for a
             // large response the editor only holds a clamped prefix (see
             // `set_viewer_content`), and copying that would silently hand back
             // truncated data. The editor is the fallback, since it is what holds
             // the pretty-printed form the user is actually looking at.
-            let body = match tab.response.as_ref() {
-                Some(resp) if !resp.body.is_empty() && tab.response_truncated_bytes.is_some() => {
-                    resp.body.clone()
-                }
-                _ => {
-                    let editor_text = tab.response_editor.content();
-                    if editor_text.is_empty() {
-                        tab.response
-                            .as_ref()
-                            .map(|r| r.body.clone())
-                            .unwrap_or_default()
-                    } else {
-                        editor_text
-                    }
-                }
-            };
+            let body = state.tabs.active_tab().response_body_for_copy();
             state.status_message = Some("Copied!".to_owned());
             return clipboard::write::<Message>(body);
+        }
+        ResponseMsg::CopyPage => {
+            let text = crate::ui::response::report::copy_text(state.tabs.active_tab());
+            state.status_message = Some("Copied!".to_owned());
+            return clipboard::write::<Message>(text);
+        }
+        ResponseMsg::PageEdited(page, action) => {
+            if let Some(text) = state.tabs.active_tab_mut().response_texts.page_mut(page) {
+                text.perform(action);
+            }
         }
         ResponseMsg::SaveBody => {
             let tab = state.tabs.active_tab();
@@ -1130,5 +1124,118 @@ mod sse_copy_tests {
             assert_eq!(copied(task).as_deref(), Some(expected), "{view:?}");
             assert_eq!(state.status_message.as_deref(), Some("Copied!"));
         }
+    }
+}
+
+#[cfg(test)]
+mod response_text_tests {
+    use iced::widget::text_editor::{Action, Edit};
+
+    use super::*;
+    use crate::domain::response::{HttpResponse, Performance};
+    use crate::message::ResponsePage;
+    use crate::test_support::TempDir;
+
+    fn copied(task: Task<Message>) -> Option<String> {
+        use futures_util::StreamExt;
+        use iced_runtime::{Action, clipboard::Action as Clipboard};
+        let stream = iced_runtime::task::into_stream(task)?;
+        let written: Vec<String> = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(
+                stream
+                    .filter_map(|action| async move {
+                        match action {
+                            Action::Clipboard(Clipboard::Write { contents, .. }) => Some(contents),
+                            _ => None,
+                        }
+                    })
+                    .collect(),
+            );
+        written.into_iter().next()
+    }
+
+    #[test]
+    fn response_pages_select_but_never_edit_and_copy_their_report() {
+        let dir = TempDir::new("response-text");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.set_response(
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                headers: [("X-Test".to_owned(), "1".to_owned())]
+                    .into_iter()
+                    .collect(),
+                body_size: 2,
+                duration_ms: 12,
+                performance: Some(Performance {
+                    request_id: "rustman-id-test".into(),
+                    started_unix_ms: 1_700_000_000_000,
+                    protocol: "HTTP/1.1".into(),
+                    prepare_us: 10,
+                    response_us: 11_000,
+                    download_us: 900,
+                    total_us: 12_000,
+                    request_headers_bytes: 40,
+                    request_body_bytes: Some(0),
+                    response_headers_bytes: 30,
+                }),
+                ..Default::default()
+            },
+            1_000,
+        );
+        crate::ui::response::report::sync_active(&mut state);
+
+        for page in [ResponsePage::Headers, ResponsePage::Performance] {
+            let before = match page {
+                ResponsePage::Headers => state
+                    .tabs
+                    .active_tab()
+                    .response_texts
+                    .headers
+                    .source()
+                    .to_owned(),
+                ResponsePage::Performance => state
+                    .tabs
+                    .active_tab()
+                    .response_texts
+                    .performance
+                    .source()
+                    .to_owned(),
+                _ => unreachable!(),
+            };
+            let _ = handle(
+                &mut state,
+                ResponseMsg::PageEdited(page, Action::Edit(Edit::Insert('x'))),
+            );
+            let _ = handle(&mut state, ResponseMsg::PageEdited(page, Action::SelectAll));
+            let tab = state.tabs.active_tab();
+            let text = match page {
+                ResponsePage::Headers => &tab.response_texts.headers,
+                ResponsePage::Performance => &tab.response_texts.performance,
+                _ => unreachable!(),
+            };
+            assert_eq!(text.source(), before, "{page:?}");
+            assert_eq!(
+                text.content().text(),
+                before,
+                "edits must not change the report"
+            );
+            assert_eq!(text.content().selection().as_deref(), Some(before.as_str()));
+        }
+
+        state.tabs.active_tab_mut().active_response_tab = ResponseTab::Headers;
+        let task = handle(&mut state, ResponseMsg::CopyPage);
+        assert_eq!(copied(task).as_deref(), Some("X-Test: 1\n"));
+        assert_eq!(state.status_message.as_deref(), Some("Copied!"));
+
+        state.tabs.active_tab_mut().active_response_tab = ResponseTab::Performance;
+        let task = handle(&mut state, ResponseMsg::CopyPage);
+        let copied = copied(task).expect("performance report copied");
+        assert!(copied.contains("rustman-id-test"));
+        assert!(copied.contains("HTTP/1.1"));
     }
 }

@@ -5,11 +5,12 @@ use iced::{
 
 use crate::ui::widgets::shortcut_guard::guard_input;
 use crate::{
-    message::{Message, ResponseMsg},
+    message::{AppMsg, Message, ResponseMsg},
     state::{
         cookies::{CookieEditor, CookieMsg},
         tabs::RequestTabState,
     },
+    ui::components::selectable_text,
     ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens},
 };
 
@@ -62,11 +63,14 @@ pub fn view<'a>(
             container(
                 column![
                     row![
-                        text(&cookie.name)
-                            .size(TEXT_SM)
-                            .font(MONO)
-                            .color(t.accent_text),
-                        Space::new().width(Length::Fill),
+                        selectable_text::line(
+                            &cookie.name,
+                            MONO,
+                            TEXT_SM,
+                            t.accent_text,
+                            t,
+                            Message::App(AppMsg::Noop),
+                        ),
                         button(text(t.tr("Edit", "编辑")).size(TEXT_CAPTION))
                             .style(crate::ui::styles::ghost_button)
                             .on_press(Message::Response(ResponseMsg::Cookies(edit))),
@@ -76,24 +80,22 @@ pub fn view<'a>(
                     ]
                     .spacing(SPACE_XS)
                     .align_y(iced::Alignment::Center),
-                    text(&cookie.value)
-                        .size(TEXT_CAPTION)
-                        .font(MONO)
-                        .color(t.text),
-                    text(format!(
-                        "{}{}  ·  {}{}{}",
-                        cookie.domain,
-                        cookie.path,
-                        if cookie.secure { " Secure" } else { "" },
-                        if cookie.http_only { " HttpOnly" } else { "" },
-                        match &cookie.expires {
-                            Some(expires) if cookie.session => format!("  ·  expires {expires}"),
-                            Some(expires) => format!("  ·  expires {expires}"),
-                            None => "  ·  session".to_owned(),
-                        },
-                    ))
-                    .size(TEXT_CAPTION)
-                    .color(t.text_muted),
+                    selectable_text::line(
+                        &cookie.value,
+                        MONO,
+                        TEXT_CAPTION,
+                        t.text,
+                        t,
+                        Message::App(AppMsg::Noop),
+                    ),
+                    selectable_text::line(
+                        &crate::ui::response::report::cookie_meta(cookie),
+                        crate::ui::theme::UI_FONT,
+                        TEXT_CAPTION,
+                        t.text_muted,
+                        t,
+                        Message::App(AppMsg::Noop),
+                    ),
                 ]
                 .spacing(4),
             )
@@ -103,24 +105,27 @@ pub fn view<'a>(
     }
 
     if let Some(response) = &tab.response {
-        let set_cookies = set_cookies(&response.headers);
-        if !set_cookies.is_empty() {
-            content = content.push(
-                column![
-                    text(t.tr("Set by this response", "本响应设置")).size(TEXT_SM),
-                    text(
-                        set_cookies
-                            .iter()
-                            .map(|(name, value)| format!("{name}={value}"))
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    )
-                    .size(TEXT_CAPTION)
-                    .font(MONO)
-                    .color(t.text_muted),
-                ]
-                .spacing(SPACE_XS),
-            );
+        let mut lines = column![text(t.tr("Set by this response", "本响应设置")).size(TEXT_SM)]
+            .spacing(SPACE_XS);
+        let mut has_set_cookies = false;
+        for (key, value) in &response.headers {
+            if !key.eq_ignore_ascii_case("set-cookie") {
+                continue;
+            }
+            for line in value.lines() {
+                has_set_cookies = true;
+                lines = lines.push(selectable_text::line(
+                    line,
+                    MONO,
+                    TEXT_CAPTION,
+                    t.text_muted,
+                    t,
+                    Message::App(AppMsg::Noop),
+                ));
+            }
+        }
+        if has_set_cookies {
+            content = content.push(lines);
         }
     }
 
@@ -169,36 +174,4 @@ fn editor_panel<'a>(editor: &'a CookieEditor, t: &'a Tokens) -> Element<'a, Mess
         .align_y(iced::Alignment::Center),
     );
     container(panel).padding([8, 12]).width(Length::Fill).into()
-}
-
-/// Name and value of every cookie a response sets. Repeated `Set-Cookie`
-/// headers arrive joined by newlines in one header entry.
-fn set_cookies(headers: &std::collections::HashMap<String, String>) -> Vec<(&str, &str)> {
-    headers
-        .iter()
-        .filter(|(key, _)| key.eq_ignore_ascii_case("set-cookie"))
-        .flat_map(|(_, value)| value.lines())
-        .filter_map(|line| {
-            let pair = line.split(';').next()?.trim();
-            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (!name.trim().is_empty()).then(|| (name.trim(), value.trim()))
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_set_cookie_header_is_listed() {
-        let headers = std::collections::HashMap::from([(
-            "set-cookie".to_owned(),
-            "sid=abc; Path=/; HttpOnly\ntheme=dark\nempty=".to_owned(),
-        )]);
-        assert_eq!(
-            set_cookies(&headers),
-            [("sid", "abc"), ("theme", "dark"), ("empty", "")]
-        );
-    }
 }

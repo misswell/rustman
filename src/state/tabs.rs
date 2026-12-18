@@ -409,6 +409,8 @@ pub struct RequestTabState {
     /// version, and there's no read-only mode, so only non-edit actions are
     /// performed on it.
     pub console_editor: text_editor::Content,
+    /// Read-only selectable text for the data pages and rich previews.
+    pub response_texts: super::response_text::ResponseTexts,
     pub ws: WsState,
     pub saved_as: Option<(String, String)>,
     pub jobs: JobManager,
@@ -865,6 +867,24 @@ impl RequestTabState {
             && self.response.is_none()
     }
 
+    /// The full response body text to copy: the real stored body when only a
+    /// prefix is in the viewer, otherwise what the editor currently shows
+    /// (pretty-printed), falling back to the raw body.
+    pub fn response_body_for_copy(&self) -> String {
+        let Some(resp) = self.response.as_ref() else {
+            return String::new();
+        };
+        if !resp.body.is_empty() && self.response_truncated_bytes.is_some() {
+            return resp.body.clone();
+        }
+        let editor_text = self.response_editor.content();
+        if editor_text.is_empty() {
+            resp.body.clone()
+        } else {
+            editor_text
+        }
+    }
+
     /// Show `resp` and derive what the header and failure card say.
     pub fn set_response(&mut self, resp: HttpResponse, timeout_ms: u64) {
         self.clear_inspection();
@@ -1008,6 +1028,7 @@ impl RequestTabState {
             script_error: None,
             script_logs: Vec::new(),
             console_editor: text_editor::Content::new(),
+            response_texts: Default::default(),
             saved_as: None,
             jobs: JobManager::default(),
             undo: Vec::new(),
@@ -1520,6 +1541,7 @@ impl RequestTabState {
         self.script_error = old.script_error;
         self.script_logs = old.script_logs;
         self.console_editor = old.console_editor;
+        self.response_texts = old.response_texts;
         self.ws = old.ws;
         self.jobs = old.jobs;
         self.jobs.cancel(JobKind::Format);

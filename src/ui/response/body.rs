@@ -8,10 +8,10 @@ use iced::{
 use crate::ui::widgets::shortcut_guard::{guard_code_editor, guard_input};
 use crate::{
     domain::response::HttpResponse,
-    message::{Message, ResponseMsg},
-    services::spreadsheet::ParsedSheet,
+    message::{Message, ResponseMsg, ResponsePage},
     state::tabs::{RequestTabState, ResponsePreview},
     ui::{
+        components::selectable_text,
         icons,
         theme::{MONO, Palette, SPACE_LG, SPACE_XS, TEXT_CAPTION, TEXT_LG, TEXT_SM},
     },
@@ -36,7 +36,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             );
         }
         return match &tab.response_preview {
-            ResponsePreview::Spreadsheet(Ok(sheet)) => spreadsheet_view(sheet),
+            ResponsePreview::Spreadsheet(Ok(_)) => spreadsheet_view(tab),
             ResponsePreview::Spreadsheet(Err(err)) => binary_view_with_note(resp, err),
             ResponsePreview::None => binary_view(resp),
         };
@@ -44,10 +44,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     // HTML has no rendered preview: show the readable-text conversion, with
     // the raw source still available via Save or Copy.
-    if resp.is_html()
-        && let Some(rendered) = tab.html_fallback_text.as_deref()
-    {
-        return simple_html_view(rendered, !resp.body_stored);
+    if resp.is_html() && tab.html_fallback_text.is_some() {
+        return simple_html_view(tab, !resp.body_stored);
     }
 
     text_body(tab, resp)
@@ -584,7 +582,7 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for FindKeys<'
 /// Readable-text HTML rendering. Borrows the pre-rendered fallback (computed
 /// once per response, not per frame). The raw source stays one Open or Save
 /// away, both of which need the complete body.
-fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Message> {
+fn simple_html_view<'a>(tab: &'a RequestTabState, full_body: bool) -> Element<'a, Message> {
     let (open_action, save_action): (Element<Message>, Element<Message>) = if full_body {
         (open_in_browser_button(), save_text_button())
     } else {
@@ -605,11 +603,12 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
                 save_action,
             ]
             .align_y(Alignment::Center),
-            crate::ui::components::scroll::vertical(
-                crate::ui::theme::Palette::tokens(),
-                text(rendered).size(TEXT_SM).color(Palette::text())
-            )
-            .height(Length::Fill),
+            selectable_text::view(
+                &tab.response_texts.html,
+                selectable_text::ReportKind::Plain,
+                |action| { Message::Response(ResponseMsg::PageEdited(ResponsePage::Html, action)) },
+                Palette::tokens(),
+            ),
         ]
         .spacing(4)
         .height(Length::Fill),
@@ -765,32 +764,11 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
 /// The first sheet as plain text in fixed-width columns: two paragraphs
 /// laid out once, where a widget per cell cost a rebuild of every cell on
 /// every frame.
-fn spreadsheet_view(sheet: &ParsedSheet) -> Element<'_, Message> {
-    fn cells(lines: &str, color: iced::Color) -> iced::widget::Text<'_> {
-        text(lines)
-            .font(MONO)
-            .size(TEXT_SM)
-            .color(color)
-            .wrapping(iced_core::text::Wrapping::None)
-    }
-    let t = Palette::tokens();
-    let toolbar = container(
-        text(sheet.summary.as_str())
-            .size(TEXT_CAPTION)
-            .color(t.text_subtle),
+fn spreadsheet_view(tab: &RequestTabState) -> Element<'_, Message> {
+    selectable_text::view(
+        &tab.response_texts.spreadsheet,
+        selectable_text::ReportKind::Plain,
+        |action| Message::Response(ResponseMsg::PageEdited(ResponsePage::Spreadsheet, action)),
+        Palette::tokens(),
     )
-    .padding([SPACE_XS, SPACE_LG]);
-    let table = column![
-        cells(&sheet.header, t.text),
-        cells(&sheet.body, t.text_muted)
-    ]
-    .padding([SPACE_XS, SPACE_LG]);
-    column![
-        toolbar,
-        crate::ui::components::scroll::both(t, table)
-            .width(Length::Fill)
-            .height(Length::Fill),
-    ]
-    .height(Length::Fill)
-    .into()
 }

@@ -4,7 +4,7 @@
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
-use crate::message::{Message, RequestMsg, ResponseMsg};
+use crate::message::{Message, RequestMsg, ResponseMsg, ResponsePage};
 use crate::state::response_view::{Failure, FailureKind};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::Surface;
@@ -13,8 +13,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::components::{card, hairline, status_dot};
 use crate::ui::theme::{
-    CONTROL_LG, LINE_MD, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
+    TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
 };
 use crate::ui::{format, icons};
 
@@ -22,8 +22,6 @@ use crate::ui::{format, icons};
 const CARD_WIDTH: f32 = 440.0;
 /// Tallest the script console grows on the failure card.
 const CARD_CONSOLE_HEIGHT: f32 = 200.0;
-/// Width of the label column in the failure details.
-const DETAIL_LABEL_WIDTH: f32 = 96.0;
 /// Extra space under centered content so it sits a little above center.
 const OPTICAL_LIFT: f32 = 64.0;
 
@@ -239,7 +237,7 @@ fn failure_card<'a>(
     if details_open {
         content = content
             .push(Space::new().height(SPACE_XL))
-            .push(failure_details(failure, t));
+            .push(failure_details(tab, t));
     }
     if !tab.script_logs.is_empty() {
         content = content
@@ -298,32 +296,21 @@ fn failure_actions(details_open: bool, t: &Tokens) -> Element<'_, Message> {
     .into()
 }
 
-fn failure_details<'a>(failure: &'a Failure, t: &'a Tokens) -> Element<'a, Message> {
-    let line = |label: &'a str, value: &'a str| {
-        row![
-            text(label)
-                .size(TEXT_SM)
-                .line_height(line(LINE_SM))
-                .color(t.text_muted)
-                .width(DETAIL_LABEL_WIDTH),
-            text(value)
-                .size(TEXT_SM)
-                .line_height(line(LINE_SM))
-                .font(MONO)
-                .color(t.text)
-                .width(Length::Fill),
-        ]
-        .spacing(SPACE_LG)
-    };
-    let mut rows = column![line(t.tr("Error", "错误"), failure.detail.as_str())].spacing(SPACE_XS);
-    if let Some(request) = &failure.request {
-        rows = rows.push(line(t.tr("Request", "请求"), request.as_str()));
-    }
-    rows = rows.push(line(
-        t.tr("Failed after", "失败耗时"),
-        failure.elapsed.as_str(),
-    ));
-    column![hairline(t), rows].spacing(SPACE_LG).into()
+fn failure_details<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let lines = tab.response_texts.failure.content().line_count().max(1);
+    let height = lines as f32 * LINE_SM + 2.0 * crate::ui::theme::SPACE_MD;
+    column![
+        hairline(t),
+        crate::ui::components::selectable_text::view_with_height(
+            &tab.response_texts.failure,
+            crate::ui::components::selectable_text::ReportKind::Plain,
+            |action| Message::Response(ResponseMsg::PageEdited(ResponsePage::Failure, action)),
+            t,
+            Length::Fixed(height),
+        ),
+    ]
+    .spacing(SPACE_LG)
+    .into()
 }
 
 #[cfg(test)]

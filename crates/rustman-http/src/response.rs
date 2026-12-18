@@ -6,7 +6,7 @@ use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder,
 use futures_util::TryStreamExt;
 use reqwest::header::{CONTENT_ENCODING, HeaderMap};
 use rustman_core::domain::headers::Headers;
-use rustman_core::run::{BodySize, Response};
+use rustman_core::run::{BodySize, Response, ResponseTransfer};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::io::StreamReader;
 
@@ -52,6 +52,8 @@ pub(crate) async fn read(
     sse: Option<&SseOptions>,
 ) -> Result<Response, SendError> {
     let status = response.status();
+    let protocol = format!("{:?}", response.version());
+    let response_headers_bytes = header_bytes(&response);
     let headers: Headers = response
         .headers()
         .iter()
@@ -114,7 +116,28 @@ pub(crate) async fn read(
             decoded: capture.decoded,
         },
         redirects: Vec::new(),
+        transfer: ResponseTransfer {
+            protocol,
+            response_headers_bytes,
+            ..Default::default()
+        },
     })
+}
+
+/// Serialized bytes of the status line and response headers, approximated for
+/// the performance page. HTTP/2 compresses headers on the wire, so this
+/// reports the decoded header block HTTP/1.x would carry.
+fn header_bytes(response: &reqwest::Response) -> u64 {
+    let version = format!("{:?}", response.version());
+    let status = response.status();
+    let reason = status.canonical_reason().unwrap_or("");
+    let line = version.len() + 1 + 3 + 1 + reason.len() + 2;
+    let fields: usize = response
+        .headers()
+        .iter()
+        .map(|(name, value)| name.as_str().len() + 2 + value.as_bytes().len() + 2)
+        .sum();
+    u64::try_from(line + fields + 2).unwrap_or(u64::MAX)
 }
 
 struct Capture<'file, 'target> {

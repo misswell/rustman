@@ -455,6 +455,11 @@ pub enum ResponseMsg {
     BodyOpened(Result<(), String>),
     ViewerEdited(iced_code_editor::Message),
     ConsoleEdited(iced::widget::text_editor::Action),
+    /// Selection, navigation or copy on a read-only response page (edits are
+    /// dropped by the state).
+    PageEdited(ResponsePage, iced::widget::text_editor::Action),
+    /// Copy the active response tab's text rather than only the body.
+    CopyPage,
     /// Copy the whole script log, past what the console shows.
     CopyConsole,
     ClearConsole,
@@ -509,8 +514,20 @@ pub enum ResponseTab {
     #[default]
     Body,
     Headers,
+    Performance,
     Cookies,
     Tests,
+}
+
+/// The read-only, selectable response pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponsePage {
+    Headers,
+    Tests,
+    Performance,
+    Failure,
+    Html,
+    Spreadsheet,
 }
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────

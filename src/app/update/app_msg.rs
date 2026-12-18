@@ -398,6 +398,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     .response
                     .as_ref()
                     .and_then(crate::services::format::html_preview_text);
+                tab.response_texts
+                    .html
+                    .set(tab.html_fallback_text.clone().unwrap_or_default());
                 tab.viewer_processing = false;
             }
         }
@@ -409,6 +412,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
                 && tab.jobs.is_current(JobKind::Parse, generation)
             {
+                if let Ok(sheet) = &result {
+                    tab.response_texts.spreadsheet.set(format!(
+                        "{}\n\n{}\n{}",
+                        sheet.summary, sheet.header, sheet.body
+                    ));
+                }
                 tab.response_preview = crate::state::tabs::ResponsePreview::Spreadsheet(result);
             }
         }

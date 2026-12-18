@@ -1,10 +1,10 @@
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH};
 use reqwest::{Client, StatusCode};
 use rustman_core::domain::resolved::ResolvedRequest;
 use rustman_core::domain::response::Redirect;
-use rustman_core::run::{HttpTransport, Response, SendOptions, TransportError};
+use rustman_core::run::{HttpTransport, Response, ResponseTransfer, SendOptions, TransportError};
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{
@@ -167,6 +167,7 @@ impl HttpTransport for ReqwestTransport {
 
 /// Sends `request`, following redirects by hand (see [`redirect::follow`]),
 /// all within one timeout.
+#[allow(clippy::too_many_lines)]
 async fn exchange(
     transport: &ReqwestTransport,
     request: ResolvedRequest<'_>,
@@ -174,6 +175,11 @@ async fn exchange(
     download: Option<&mut DownloadFile<'_>>,
     sse: Option<&SseOptions>,
 ) -> Result<Response, SendError> {
+    let transfer_start = Instant::now();
+    let started_unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let request_id = format!("rustman-id-{}", uuid::Uuid::new_v4());
     if let Some(guard) = &options.guard {
         guard(&request.full_url()).map_err(SendError::Blocked)?;
     }
@@ -191,6 +197,8 @@ async fn exchange(
     )
     .await
     .map_err(|_| SendError::UploadTimeout)??;
+    let mut prepare = transfer_start.elapsed();
+    let mut wait = Duration::ZERO;
     let origin = next.url().origin();
     if let Some(credentials) = ntlm {
         if transport.tls.accept_invalid_certs
@@ -198,7 +206,11 @@ async fn exchange(
         {
             return Err(crate::ntlm::NtlmError::TlsSettings.into());
         }
-        return tokio::time::timeout_at(
+        let mut sent_headers = 0u64;
+        let mut sent_body = Some(0u64);
+        add_sent(&next, &mut sent_headers, &mut sent_body);
+        let wait_at = Instant::now();
+        let mut out = tokio::time::timeout_at(
             deadline.into(),
             crate::ntlm::send(
                 next,
@@ -211,7 +223,14 @@ async fn exchange(
             ),
         )
         .await
-        .map_err(|_| crate::ntlm::NtlmError::Timeout)?;
+        .map_err(|_| crate::ntlm::NtlmError::Timeout)??;
+        out.transfer.request_id = request_id;
+        out.transfer.started_unix_ms = started_unix_ms;
+        out.transfer.prepare_us = micros(prepare);
+        out.transfer.response_us = micros(wait_at.elapsed());
+        out.transfer.request_headers_bytes = sent_headers;
+        out.transfer.request_body_bytes = sent_body;
+        return Ok(out);
     }
     let mut identity = tokio::time::timeout_at(
         deadline.into(),
@@ -225,6 +244,8 @@ async fn exchange(
     .await
     .map_err(|_| SendError::ClientCertificateTimeout)??;
     let mut redirects = Vec::new();
+    let mut sent_headers = 0u64;
+    let mut sent_body = Some(0u64);
     loop {
         // A streamed upload can't be sent twice, so its
         // redirect is returned rather than followed.
@@ -239,7 +260,10 @@ async fn exchange(
         }
         *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
         let client = transport.client_for(identity.as_ref(), next.url());
+        add_sent(&next, &mut sent_headers, &mut sent_body);
+        let wait_start = Instant::now();
         let mut response = client.execute(next).await.map_err(SendError::Transport)?;
+        wait += wait_start.elapsed();
         if response.status() == StatusCode::UNAUTHORIZED
             && let Some((user, pass)) = &digest
             && let Some(base) = &again
@@ -256,14 +280,27 @@ async fn exchange(
             drop(response);
             retry.headers_mut().insert(AUTHORIZATION, header);
             *retry.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
+            add_sent(&retry, &mut sent_headers, &mut sent_body);
+            let retry_start = Instant::now();
             response = client.execute(retry).await.map_err(SendError::Transport)?;
+            wait += retry_start.elapsed();
         }
         let followed = options
             .follow_redirects
             .then(|| again.zip(redirect::target(&response)))
             .flatten();
         let Some((again, to)) = followed else {
-            return read_final_response(response, options, download, sse, redirects).await;
+            let transfer = ResponseTransfer {
+                request_id: request_id.clone(),
+                started_unix_ms,
+                prepare_us: micros(prepare),
+                response_us: micros(wait),
+                request_headers_bytes: sent_headers,
+                request_body_bytes: sent_body,
+                ..Default::default()
+            };
+            return read_final_response(response, options, download, sse, redirects, transfer)
+                .await;
         };
         if redirects.len() == redirect::MAX_REDIRECTS {
             return Err(SendError::TooManyRedirects);
@@ -280,8 +317,46 @@ async fn exchange(
         if again.url().origin() != to.origin() {
             identity = None;
         }
+        let follow_start = Instant::now();
         next = redirect::follow(again, response.status(), to, has_payload)?;
+        prepare += follow_start.elapsed();
     }
+}
+
+fn micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+fn add_sent(request: &reqwest::Request, headers: &mut u64, body: &mut Option<u64>) {
+    *headers = headers.saturating_add(request_header_bytes(request));
+    *body = match (*body, request_body_bytes(request)) {
+        (Some(total), Some(size)) => Some(total.saturating_add(size)),
+        _ => None,
+    };
+}
+
+/// Request line plus header fields as they go on the wire, approximated.
+fn request_header_bytes(request: &reqwest::Request) -> u64 {
+    let line = request.method().as_str().len() + 1 + request.url().to_string().len() + 1 + 8 + 2;
+    let fields: usize = request
+        .headers()
+        .iter()
+        .map(|(name, value)| name.as_str().len() + 2 + value.as_bytes().len() + 2)
+        .sum();
+    u64::try_from(line + fields + 2).unwrap_or(u64::MAX)
+}
+
+fn request_body_bytes(request: &reqwest::Request) -> Option<u64> {
+    let Some(body) = request.body() else {
+        return Some(0);
+    };
+    body.as_bytes().map(|bytes| bytes.len() as u64).or_else(|| {
+        request
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+    })
 }
 
 async fn read_final_response(
@@ -290,8 +365,14 @@ async fn read_final_response(
     download: Option<&mut DownloadFile<'_>>,
     sse: Option<&SseOptions>,
     redirects: Vec<Redirect>,
+    mut transfer: ResponseTransfer,
 ) -> Result<Response, SendError> {
+    let read_start = Instant::now();
     let mut out = response::read(response, options.body_limit, download, sse).await?;
+    transfer.protocol = out.transfer.protocol;
+    transfer.response_headers_bytes = out.transfer.response_headers_bytes;
+    transfer.download_us = micros(read_start.elapsed());
+    out.transfer = transfer;
     out.redirects = redirects;
     Ok(out)
 }
