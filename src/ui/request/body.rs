@@ -11,6 +11,7 @@ use crate::{
         components::kv_table::checkbox_style,
         icons,
         theme::{Palette, Tokens},
+        widgets::shortcut_guard::guard_code_editor,
     },
 };
 
@@ -78,10 +79,11 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
         .padding([24, 8])
         .into(),
 
-        BodyType::Json | BodyType::Text | BodyType::Xml | BodyType::Html => tab
-            .body_editor
-            .view()
-            .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+        BodyType::Json | BodyType::Text | BodyType::Xml | BodyType::Html => guard_code_editor(
+            tab.body_editor
+                .view()
+                .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+        ),
 
         BodyType::Binary => {
             let name = &tab.uploads.binary_name;
@@ -120,14 +122,16 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
             // Postman's layout: query on top, variables underneath. Both panes
             // are code editors, so both keep their own undo history and the
             // shared gutter/theme look.
-            let query: Element<Message> = tab
-                .body_editor
-                .view()
-                .map(|m| Message::Request(RequestMsg::BodyEdited(m)));
-            let variables: Element<Message> = tab
-                .graphql_variables_editor
-                .view()
-                .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
+            let query: Element<Message> = guard_code_editor(
+                tab.body_editor
+                    .view()
+                    .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+            );
+            let variables: Element<Message> = guard_code_editor(
+                tab.graphql_variables_editor
+                    .view()
+                    .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
+            );
 
             let refresh = button(
                 text(if tab.graphql_schema_loading {
@@ -360,9 +364,10 @@ fn form_value_viewer<'a>(
     let page = viewer.page().min(count - 1);
     let (start, end) = viewer.page_span(&field.value);
     let id = field.id.as_str();
-    let editor: Element<'a, Message> = viewer.editor().view().map(move |editor_message| {
-        Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
-    });
+    let editor: Element<'a, Message> =
+        guard_code_editor(viewer.editor().view().map(move |editor_message| {
+            Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
+        }));
 
     let prev = button(icons::arrow_left().size(11).color(Palette::text_muted()))
         .padding([4, 6])

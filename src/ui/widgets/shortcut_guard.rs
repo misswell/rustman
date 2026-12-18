@@ -7,9 +7,11 @@
 //! letter instead of doing nothing (or running the shortcut).
 //!
 //! `guard_input` wraps a plain `text_input` and drops those character chords
-//! before the field sees them; `editor_binding` and `guard_editor_binding`
-//! do the same for `text_editor` key bindings. Copy, cut, paste, select-all
-//! and AltGr/Option text keep working.
+//! before the field sees them; `guard_code_editor` does the same for the
+//! canvas code editor, whose input path only checks Control/Alt and so inserts
+//! `w` for Cmd+W; `editor_binding` and `guard_editor_binding` do the same for
+//! `text_editor` key bindings. Copy, cut, paste, select-all and AltGr/Option
+//! text keep working.
 
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -23,6 +25,10 @@ pub fn command_chord(modifiers: keyboard::Modifiers) -> bool {
     (modifiers.command() || modifiers.control() || modifiers.logo()) && !modifiers.alt()
 }
 
+fn has_printable_text(text: Option<&str>) -> bool {
+    text.is_some_and(|text| text.chars().any(|c| !c.is_control()))
+}
+
 /// True when a key press is a shortcut chord that would otherwise insert the
 /// event's printable text into a plain text input.
 pub fn shortcut_text_chord(
@@ -31,13 +37,7 @@ pub fn shortcut_text_chord(
     modifiers: keyboard::Modifiers,
     text: Option<&str>,
 ) -> bool {
-    if !command_chord(modifiers) {
-        return false;
-    }
-    let Some(text) = text else {
-        return false;
-    };
-    if !text.chars().any(|c| !c.is_control()) {
+    if !command_chord(modifiers) || !has_printable_text(text) {
         return false;
     }
     // Copy/cut/paste/select-all are handled by the input itself before it
@@ -48,6 +48,52 @@ pub fn shortcut_text_chord(
             Some('c' | 'x' | 'v' | 'a')
         );
     !editing_chord
+}
+
+/// True when the bundled code editor handles this chord itself: its editing,
+/// search, go-to-line, multi-cursor, comment and folding shortcuts.
+fn code_editor_owns_chord(
+    key: &keyboard::Key,
+    modified_key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+) -> bool {
+    if !command_chord(modifiers) {
+        return false;
+    }
+    let letter = |key: &keyboard::Key| match key {
+        keyboard::Key::Character(c) if c.len() == 1 && c.is_ascii() => {
+            Some(c.as_bytes()[0].to_ascii_lowercase())
+        }
+        _ => None,
+    };
+    let key_letter = letter(key);
+    // The editor accepts `/` from either key or modified_key, so layouts where
+    // slash needs Shift keep their comment shortcut.
+    if key_letter == Some(b'/') || letter(modified_key) == Some(b'/') {
+        return true;
+    }
+    match key_letter {
+        Some(b'c' | b'x' | b'v' | b'a' | b'z' | b'y' | b'f' | b'h' | b'g' | b'd') => true,
+        Some(b's') => !modifiers.shift(),
+        Some(b'r' | b'k' | b'j' | b'.') => modifiers.control(),
+        _ => false,
+    }
+}
+
+/// True when a key press must be kept from the bundled code editor: it is a
+/// command/control chord that the editor does not bind, so its canvas would
+/// fall through and insert the chord's letter (it checks Control and Alt, but
+/// not Command/Logo). Leaving the event uncaptured lets the app's shortcut
+/// listeners still act on it.
+fn code_editor_blocks_shortcut(
+    key: &keyboard::Key,
+    modified_key: &keyboard::Key,
+    modifiers: keyboard::Modifiers,
+    text: Option<&str>,
+) -> bool {
+    command_chord(modifiers)
+        && (matches!(key, keyboard::Key::Character(_)) || has_printable_text(text))
+        && !code_editor_owns_chord(key, modified_key, modifiers)
 }
 
 /// Default key binding for an iced `text_editor`: keeps its usual bindings,
@@ -72,20 +118,38 @@ pub fn guard_editor_binding<Message>(
     }
 }
 
-pub struct InputGuard<'a, Message, Theme, Renderer> {
+#[derive(Clone, Copy)]
+enum GuardKind {
+    Input,
+    CodeEditor,
+}
+
+pub struct ShortcutGuard<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
+    kind: GuardKind,
 }
 
 /// Wraps a plain text input so shortcut chords never type into it.
 pub fn guard_input<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    InputGuard {
+    ShortcutGuard {
         content: content.into(),
+        kind: GuardKind::Input,
+    }
+    .into()
+}
+
+/// Wraps the canvas code editor so shortcut chords it does not bind never type
+/// their letter into the buffer.
+pub fn guard_code_editor<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    ShortcutGuard {
+        content: content.into(),
+        kind: GuardKind::CodeEditor,
     }
     .into()
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for InputGuard<'_, Message, Theme, Renderer>
+    for ShortcutGuard<'_, Message, Theme, Renderer>
 where
     Renderer: renderer::Renderer,
 {
@@ -137,19 +201,29 @@ where
     ) {
         if let Event::Keyboard(keyboard::Event::KeyPressed {
             key,
+            modified_key,
             physical_key,
             modifiers,
             text,
             ..
         }) = event
-            && !shell.is_event_captured()
-            && shortcut_text_chord(key, *physical_key, *modifiers, text.as_deref())
         {
-            // Leave the shell uncaptured so app-level listeners (KeyGuard's
-            // shortcuts, global keys) can still act on the chord; only the
-            // field's insertion is skipped. TypingScope captures it instead
-            // while a sidebar field is focused.
-            return;
+            let block = match self.kind {
+                GuardKind::Input => {
+                    !shell.is_event_captured()
+                        && shortcut_text_chord(key, *physical_key, *modifiers, text.as_deref())
+                }
+                GuardKind::CodeEditor => {
+                    code_editor_blocks_shortcut(key, modified_key, *modifiers, text.as_deref())
+                }
+            };
+            if block {
+                // Leave the shell uncaptured so app-level listeners (KeyGuard's
+                // shortcuts, global keys) can still act on the chord; only the
+                // field's insertion is skipped. TypingScope captures it instead
+                // while a sidebar field is focused.
+                return;
+            }
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
@@ -219,12 +293,12 @@ where
     }
 }
 
-impl<'a, Message: 'a, Theme: 'a, Renderer: 'a> From<InputGuard<'a, Message, Theme, Renderer>>
+impl<'a, Message: 'a, Theme: 'a, Renderer: 'a> From<ShortcutGuard<'a, Message, Theme, Renderer>>
     for Element<'a, Message, Theme, Renderer>
 where
     Renderer: renderer::Renderer + 'a,
 {
-    fn from(guard: InputGuard<'a, Message, Theme, Renderer>) -> Self {
+    fn from(guard: ShortcutGuard<'a, Message, Theme, Renderer>) -> Self {
         Element::new(guard)
     }
 }
@@ -322,6 +396,79 @@ mod tests {
     }
 
     #[test]
+    fn code_editor_shortcut_chords_never_insert_their_letter() {
+        let character = |letter: &str| Key::Character(letter.into());
+        let cmd = Modifiers::LOGO;
+        for letter in ["w", "p", "t", "e", "i", "l", "=", "-", "0", "1"] {
+            let key = character(letter);
+            assert!(
+                code_editor_blocks_shortcut(&key, &key, cmd, Some(letter)),
+                "cmd+{letter} must be kept from the editor so the app shortcut can run"
+            );
+            assert!(
+                code_editor_blocks_shortcut(&key, &key, Modifiers::CTRL, Some(letter)),
+                "ctrl+{letter} must not type on macOS either"
+            );
+        }
+        // Cmd+K/L open the palette/URL bar; Ctrl+K/L fold/unfold in the editor.
+        for letter in ["k", "l"] {
+            let key = character(letter);
+            assert!(code_editor_blocks_shortcut(&key, &key, cmd, Some(letter)));
+        }
+        let key_l = character("l");
+        assert!(code_editor_blocks_shortcut(
+            &key_l,
+            &key_l,
+            Modifiers::CTRL,
+            Some("l")
+        ));
+        for letter in ["c", "x", "v", "a", "z", "y", "f", "h", "g", "d", "s", "/"] {
+            let key = character(letter);
+            assert!(
+                !code_editor_blocks_shortcut(&key, &key, cmd, Some(letter)),
+                "cmd+{letter} is the editor's own binding"
+            );
+        }
+        let slash = character("/");
+        assert!(!code_editor_blocks_shortcut(
+            &character(":"),
+            &slash,
+            cmd | Modifiers::SHIFT,
+            Some(":")
+        ));
+        for letter in ["k", "j", "."] {
+            let key = character(letter);
+            assert!(
+                !code_editor_blocks_shortcut(&key, &key, Modifiers::CTRL, Some(letter)),
+                "ctrl+{letter} is the editor's folding binding"
+            );
+        }
+        // Plain typing, Option/AltGr characters and non-character keys pass.
+        assert!(!code_editor_blocks_shortcut(
+            &character("w"),
+            &character("w"),
+            Modifiers::empty(),
+            Some("w")
+        ));
+        assert!(!code_editor_blocks_shortcut(
+            &character("v"),
+            &character("v"),
+            cmd | Modifiers::ALT,
+            Some("√")
+        ));
+        let tab = Key::Named(key::Named::Tab);
+        assert!(!code_editor_blocks_shortcut(&tab, &tab, cmd, None));
+        // Shift+Cmd+W is not bound anywhere, so it must not insert a W.
+        let upper_w = character("W");
+        assert!(code_editor_blocks_shortcut(
+            &character("w"),
+            &upper_w,
+            cmd | Modifiers::SHIFT,
+            Some("W")
+        ));
+    }
+
+    #[test]
     fn editor_bindings_never_insert_shortcut_letters() {
         let ctrl_s = press_key("s", key::Code::KeyS, Modifiers::CTRL, Some("s"));
         assert!(editor_binding::<()>(ctrl_s).is_none());
@@ -355,6 +502,15 @@ mod tests {
     }
 
     fn typed_on_shortcut(modifiers: Modifiers, letter: &str, code: key::Code) -> Vec<Msg> {
+        typed_on_guard(false, modifiers, letter, code)
+    }
+
+    fn typed_on_guard(
+        code_editor: bool,
+        modifiers: Modifiers,
+        letter: &str,
+        code: key::Code,
+    ) -> Vec<Msg> {
         use iced::advanced::renderer::Headless;
         use iced::advanced::widget::{operation, operation::focusable};
         use iced::keyboard::Location;
@@ -363,11 +519,14 @@ mod tests {
 
         let id = iced::widget::Id::new("shortcut-guard-input");
         let value = String::new();
-        let input = guard_input(
-            iced::widget::text_input("", &value)
-                .id(id.clone())
-                .on_input(Msg::Typed),
-        );
+        let input = iced::widget::text_input("", &value)
+            .id(id.clone())
+            .on_input(Msg::Typed);
+        let input = if code_editor {
+            guard_code_editor(input)
+        } else {
+            guard_input(input)
+        };
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             iced::Font::DEFAULT,
             Pixels(16.0),
@@ -402,6 +561,95 @@ mod tests {
             &mut messages,
         );
         messages
+    }
+
+    #[test]
+    fn a_code_editor_guard_does_not_type_shortcut_chords() {
+        assert_eq!(
+            typed_on_guard(true, Modifiers::empty(), "w", key::Code::KeyW),
+            vec![Msg::Typed("w".to_owned())]
+        );
+        for (modifiers, letter, code) in [
+            (Modifiers::LOGO, "w", key::Code::KeyW),
+            (Modifiers::LOGO, "p", key::Code::KeyP),
+            (Modifiers::LOGO, "t", key::Code::KeyT),
+            (Modifiers::CTRL, "w", key::Code::KeyW),
+        ] {
+            assert!(
+                typed_on_guard(true, modifiers, letter, code).is_empty(),
+                "{modifiers:?}+{letter} must not type into a code editor"
+            );
+        }
+    }
+
+    #[test]
+    fn a_focused_code_editor_does_not_type_unbound_shortcut_chords() {
+        use iced::advanced::renderer::Headless;
+        use iced::keyboard::Location;
+        use iced::{Pixels, mouse};
+        use iced_code_editor::{CodeEditor, Message as EditorMessage};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let mut editor = CodeEditor::new("{}", "json");
+        editor.request_focus();
+        let _ = editor.update(&EditorMessage::CanvasFocusGained);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            guard_code_editor(editor.view().map(EditorMessage::from)),
+            iced::Size::new(400.0, 200.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let key = |letter: &str, code: key::Code, modifiers: Modifiers| {
+            Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: Key::Character(letter.into()),
+                modified_key: Key::Character(letter.into()),
+                physical_key: key::Physical::Code(code),
+                location: Location::Standard,
+                modifiers,
+                text: Some(letter.into()),
+                repeat: false,
+            })
+        };
+        let mut messages: Vec<EditorMessage> = Vec::new();
+        for event in [
+            key("w", key::Code::KeyW, Modifiers::LOGO),
+            key("w", key::Code::KeyW, Modifiers::CTRL),
+            key("p", key::Code::KeyP, Modifiers::LOGO),
+        ] {
+            let _ = ui.update(
+                &[event],
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+        }
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, EditorMessage::CharacterInput(_))),
+            "a shortcut chord reached the editor: {messages:?}"
+        );
+        // Plain typing still reaches the editor.
+        let _ = ui.update(
+            &[key("w", key::Code::KeyW, Modifiers::empty())],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, EditorMessage::CharacterInput('w'))),
+            "plain typing was swallowed: {messages:?}"
+        );
     }
 
     #[test]

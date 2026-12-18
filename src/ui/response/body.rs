@@ -5,7 +5,7 @@ use iced::{
     widget::{Space, button, column, container, row, text, text_input},
 };
 
-use crate::ui::widgets::shortcut_guard::guard_input;
+use crate::ui::widgets::shortcut_guard::{guard_code_editor, guard_input};
 use crate::{
     domain::response::HttpResponse,
     message::{Message, ResponseMsg},
@@ -65,9 +65,11 @@ fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a
         .height(Length::Fill)
         .into()
     } else {
-        tab.response_editor
-            .view()
-            .map(|m| Message::Response(ResponseMsg::ViewerEdited(m)))
+        guard_code_editor(
+            tab.response_editor
+                .view()
+                .map(|m| Message::Response(ResponseMsg::ViewerEdited(m))),
+        )
     };
     let mut panel = column![].height(Length::Fill);
     if matches!(tab.viewer_full_syntax, "json" | "xml") {

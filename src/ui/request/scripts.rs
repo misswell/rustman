@@ -6,19 +6,21 @@ use iced::{
 use crate::{
     message::{Message, RequestMsg},
     state::tabs::RequestTabState,
-    ui::{styles, theme::Palette},
+    ui::{styles, theme::Palette, widgets::shortcut_guard::guard_code_editor},
 };
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let t = Palette::tokens();
-    let pre_request: Element<Message> = tab
-        .pre_request_editor
-        .view()
-        .map(|m| Message::Request(RequestMsg::PreRequestScriptEdited(m)));
-    let test: Element<Message> = tab
-        .test_editor
-        .view()
-        .map(|m| Message::Request(RequestMsg::TestScriptEdited(m)));
+    let pre_request: Element<Message> = guard_code_editor(
+        tab.pre_request_editor
+            .view()
+            .map(|m| Message::Request(RequestMsg::PreRequestScriptEdited(m))),
+    );
+    let test: Element<Message> = guard_code_editor(
+        tab.test_editor
+            .view()
+            .map(|m| Message::Request(RequestMsg::TestScriptEdited(m))),
+    );
 
     column![
         script_section_header(
