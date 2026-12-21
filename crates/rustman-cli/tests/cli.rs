@@ -103,17 +103,28 @@ fn collection_file(dir: &TempDir) -> String {
 }
 
 fn cli(args: &[&str]) -> Output {
-    command(args).output().unwrap()
+    let home = TempDir::new("cli-home");
+    command(args, home.path()).output().unwrap()
 }
 
-fn command(args: &[&str]) -> Command {
+/// Every test run gets its own user data directory. The test cookie key is
+/// ephemeral, so a CLI invocation that fell back to the default data
+/// directory would leave an undecryptable jar in the developer's real one.
+fn command(args: &[&str], home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rustman-cli"));
-    command.args(args).env(
-        "RUSTMAN_TEST_COOKIE_KEY",
-        (0..32)
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
-    );
+    command
+        .args(args)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("APPDATA", home.join("appdata"))
+        .env("LOCALAPPDATA", home.join("local-appdata"))
+        .env(
+            "RUSTMAN_TEST_COOKIE_KEY",
+            (0..32)
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
+        );
     command
 }
 
