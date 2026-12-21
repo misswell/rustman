@@ -65,7 +65,7 @@ pub(super) fn parse_binary_draft(text: &str) -> Result<Vec<u8>, String> {
         ));
     }
     let mut data = Vec::with_capacity(byte_count);
-    for pair in compact.as_bytes().chunks_exact(2) {
+    for pair in compact.as_bytes().as_chunks::<2>().0 {
         let pair =
             std::str::from_utf8(pair).map_err(|_| "Binary draft is not valid hex".to_owned())?;
         data.push(

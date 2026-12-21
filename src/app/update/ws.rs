@@ -307,20 +307,24 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
             tab_id,
             generation,
             text,
+            truncated,
         } => {
             if let Some(tab) = current_tab(state, &tab_id, generation) {
-                tab.ws
-                    .messages
-                    .push(WsMessage::text(&text, WsFrame::Received));
+                let mut message = WsMessage::text(&text, WsFrame::Received);
+                if truncated {
+                    message.text.push('…');
+                }
+                tab.ws.messages.push(message);
             }
         }
         WsMsg::BinaryFrame {
             tab_id,
             generation,
-            data,
+            len,
+            head,
         } => {
             if let Some(tab) = current_tab(state, &tab_id, generation) {
-                tab.ws.messages.push(WsMessage::binary(&data));
+                tab.ws.messages.push(WsMessage::binary_preview(len, &head));
             }
         }
         WsMsg::PingFrame {
@@ -488,6 +492,7 @@ mod tests {
                 tab_id: background.clone(),
                 generation: background_generation,
                 text: "hi".into(),
+                truncated: false,
             },
         );
         let _ = handle(
@@ -543,6 +548,43 @@ mod tests {
     }
 
     #[test]
+    fn a_truncated_text_frame_is_marked_and_binary_previews_match() {
+        let dir = TempDir::new("ws-truncated");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let tab_id = state.tabs.active_tab().id.clone();
+        let generation = state.tabs.active_tab().ws.generation;
+        let _ = handle(
+            &mut state,
+            WsMsg::TextFrame {
+                tab_id: tab_id.clone(),
+                generation,
+                text: "x".repeat(4 * 1024),
+                truncated: true,
+            },
+        );
+        let _ = handle(
+            &mut state,
+            WsMsg::BinaryFrame {
+                tab_id: tab_id.clone(),
+                generation,
+                len: 100,
+                head: vec![0xab; 16],
+            },
+        );
+        let messages = &state.tabs.active_tab().ws.messages;
+        let text = messages.newest(2).next().unwrap().1;
+        assert!(text.text.ends_with('…'));
+        assert_eq!(text.text.len(), 4 * 1024 + '…'.len_utf8());
+        let binary = messages.newest(1).next().unwrap().1;
+        assert!(
+            binary.text.starts_with("binary · 100 B · ab ab"),
+            "{}",
+            binary.text
+        );
+        assert!(binary.text.ends_with(" …"), "{}", binary.text);
+    }
+
+    #[test]
     fn long_frames_are_cut_and_binary_frames_summarised() {
         let long = WsMessage::text(&"x".repeat(1 << 20), WsFrame::Received);
         assert!(long.text.len() < 8 * 1024 && long.text.ends_with('…'));
@@ -589,6 +631,7 @@ mod tests {
                 tab_id: tab_id.clone(),
                 generation: 1,
                 text: "stale".into(),
+                truncated: false,
             },
         );
         assert!(state.tabs.active_tab().ws.messages.is_empty());
@@ -598,6 +641,7 @@ mod tests {
                 tab_id,
                 generation: 2,
                 text: "current".into(),
+                truncated: false,
             },
         );
         assert_eq!(state.tabs.active_tab().ws.messages.len(), 1);

@@ -403,9 +403,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
 
     let bar = row![
         icons::search().size(11).color(Palette::text_subtle()),
-        Element::new(FindKeys {
-            input: input.into()
-        }),
+        Element::new(FindKeys { input }),
         case_toggle,
         // Fixed width so the step buttons don't shift as the count changes
         // under the pointer.

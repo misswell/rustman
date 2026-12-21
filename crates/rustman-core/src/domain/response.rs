@@ -91,8 +91,7 @@ impl HttpResponse {
         self.headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.as_str())
-            .unwrap_or_default()
+            .map_or("", |(_, value)| value.as_str())
     }
 
     /// Which preview `binary_data` should be rendered with, from Content-Type.

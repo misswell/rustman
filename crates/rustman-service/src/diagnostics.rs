@@ -70,9 +70,10 @@ impl Service {
             url: entry.url,
             status: u16::try_from(entry.status).ok(),
             duration_ms: u64::try_from(entry.duration_ms).unwrap_or(0),
-            headers: snapshot
-                .map(|snapshot| safe_headers(&snapshot.headers))
-                .unwrap_or_default(),
+            headers: match snapshot {
+                Some(snapshot) => safe_headers(&snapshot.headers),
+                None => HashMap::new(),
+            },
             body: body
                 .as_deref()
                 .map_or_else(String::new, |body| cut(body, max_body)),

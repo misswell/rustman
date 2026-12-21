@@ -48,7 +48,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 22] = [
+pub static COMMANDS: [Command; 23] = [
     suggested(command(
         "New Tab",
         "新建标签页",
@@ -111,6 +111,13 @@ pub static COMMANDS: [Command; 22] = [
         None,
         icons::file_input,
         || Message::Import(ImportMsg::ImportCollectionFile),
+    ),
+    command(
+        "Import Bruno Folder",
+        "导入 Bruno 文件夹",
+        None,
+        icons::folder,
+        || Message::Import(ImportMsg::ImportCollectionFolder),
     ),
     command(
         "Export All Collections",

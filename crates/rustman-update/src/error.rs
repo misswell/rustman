@@ -32,12 +32,18 @@ pub(crate) enum UpdateError {
     UnexpectedStatus(reqwest::StatusCode),
     #[error("'{0}' not found in archive")]
     NotInArchive(&'static str),
+    #[error("the binary in the archive is larger than {} MB; refusing it", .0 / (1024 * 1024))]
+    ExtractedTooLarge(u64),
     #[error("extracted binary is too small")]
     TooSmall,
     #[error("extracted binary has unknown header {0:02x?} — refusing to replace")]
     NotABinary([u8; 4]),
     #[error("current exe has no parent dir")]
     NoExeDir,
+    #[error("APPIMAGE is not set; not running from an AppImage")]
+    NotInAppImage,
+    #[error("the AppImage path has no parent dir")]
+    NoAppImageDir,
     #[cfg(target_os = "windows")]
     #[error("{0}")]
     Archive(String),
@@ -47,8 +53,8 @@ pub(crate) enum UpdateError {
     NotNewer { version: String, current: String },
     #[error("refusing an update outside the official GitHub release")]
     Untrusted,
-    #[error("the release has no SHA256SUMS file yet. Check again later.")]
-    MissingChecksums,
+    #[error("release {0} has no SHA256SUMS asset; refusing an update that can't be verified")]
+    MissingChecksums(String),
     #[error("the update download exceeds the limit of {0} bytes")]
     TooLarge(usize),
     #[error("the release's SHA256SUMS is invalid or ambiguous")]

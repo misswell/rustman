@@ -44,6 +44,8 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                     url: t.ws.url.clone(),
                     headers: t.ws.headers.clone(),
                     generation: t.ws.generation,
+                    tls: state.tls_options,
+                    timeout: state.request_timeout(),
                 },
                 ws_stream,
             )
@@ -117,6 +119,8 @@ struct WsConn {
     url: String,
     headers: Vec<(String, String)>,
     generation: u64,
+    tls: crate::services::http::TlsOptions,
+    timeout: std::time::Duration,
 }
 
 fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<> {
@@ -124,11 +128,14 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
     let headers = conn.headers.clone();
     let tab_id = conn.tab_id.clone();
     let generation = conn.generation;
+    let tls = conn.tls;
+    let timeout = conn.timeout;
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
             use crate::services::websocket::{WsCommand, WsEvent};
-            match websocket::connect_with(websocket::WsRequest { url, headers }).await {
+            match websocket::connect_with(websocket::WsRequest { url, headers }, tls, timeout).await
+            {
                 Ok((handle, mut rx)) => {
                     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<WsCommand>(64);
                     let _ = output
@@ -150,18 +157,20 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                             }
                             event = rx.recv() => {
                                 match event {
-                                    Some(WsEvent::Text(t)) => {
+                                    Some(WsEvent::Text { text, truncated }) => {
                                         let _ = output.send(Message::WebSocket(WsMsg::TextFrame {
                                             tab_id: tab_id.clone(),
                                             generation,
-                                            text: t,
+                                            text,
+                                            truncated,
                                         })).await;
                                     }
-                                    Some(WsEvent::Binary(data)) => {
+                                    Some(WsEvent::Binary { len, head }) => {
                                         let _ = output.send(Message::WebSocket(WsMsg::BinaryFrame {
                                             tab_id: tab_id.clone(),
                                             generation,
-                                            data,
+                                            len,
+                                            head,
                                         })).await;
                                     }
                                     Some(WsEvent::Ping(payload)) => {

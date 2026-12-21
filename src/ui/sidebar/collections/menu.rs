@@ -122,6 +122,12 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
         .shortcut(shortcut("I"))
         .into(),
         Item::new(
+            t.tr("Import Bruno folder…", "导入 Bruno 文件夹…"),
+            Message::Import(ImportMsg::ImportCollectionFolder),
+        )
+        .icon(icons::folder())
+        .into(),
+        Item::new(
             t.tr("Export…", "导出…"),
             Message::Import(ImportMsg::ExportAllCollections),
         )

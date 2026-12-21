@@ -6,7 +6,7 @@ use rustman_core::domain::group::ImportedCollection;
 use rustman_core::domain::model::Scripts;
 use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
 use rustman_core::variables::Variables;
-use rustman_formats::import::{FormatRegistry, ImportOutcome};
+use rustman_formats::import::{FormatRegistry, ImportOutcome, import_bruno_dir};
 use rustman_service::{ServiceSettings, load_persisted_cookie_jar};
 use rustman_store::{SqliteStore, open_app_data, open_read_only};
 use serde::Deserialize;
@@ -19,9 +19,9 @@ pub(crate) struct Loaded {
     /// The app's global scripts, for a collection saved in the app.
     pub(crate) global: Scripts,
     /// The selected environment, or an empty one, with the `--var`s set and
-    /// a file's own variables, like a Postman collection's, under both. It
-    /// lives for the whole run, so what one request's scripts set, the next
-    /// one reads.
+    /// a source's own variables, like a Postman or Bruno collection's, under
+    /// both. It lives for the whole run, so what one request's scripts set,
+    /// the next one reads.
     pub(crate) env: AppEnvironment,
     /// `--var` values, above the environment and below request-local values.
     pub(crate) overrides: Variables,
@@ -33,10 +33,10 @@ pub(crate) struct Loaded {
 }
 
 pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
-    let file = Path::new(&options.source);
-    let from_file = file.is_file();
+    let path = Path::new(&options.source);
+    let from_path = path.is_file() || path.is_dir();
     let data_dir = data_dir(options);
-    let (saved, local_settings, cookies_json) = if !from_file || options.env.is_some() {
+    let (saved, local_settings, cookies_json) = if !from_path || options.env.is_some() {
         let (workspace, global, globals, settings, cookies_json) = saved_data(&data_dir)?;
         (Some((workspace, global, globals)), settings, cookies_json)
     } else {
@@ -60,12 +60,12 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     };
     let workspace = saved.as_ref().map(|(ws, _, _)| ws);
     let (outcome, global, globals) = match &saved {
-        Some((ws, global, globals)) if !from_file => (
+        Some((ws, global, globals)) if !from_path => (
             vec![saved_collection(ws, &options.source)?].into(),
             global.clone(),
             globals.clone(),
         ),
-        _ => (imported(file)?, Scripts::default(), Variables::default()),
+        _ => (imported(path)?, Scripts::default(), Variables::default()),
     };
     let mut env = match (&options.env, &options.env_file, workspace) {
         (Some(name), _, Some(ws)) => saved_env(ws, name)?,
@@ -145,7 +145,7 @@ fn saved_data(
     }
     if !data_dir.join("rustman.db").is_file() {
         return Err(format!(
-            "no saved Rustman/RustmanX data in {}; pass --data-dir, or a collection file",
+            "no saved Rustman/RustmanX data in {}; pass --data-dir, a collection file, or a Bruno directory",
             data_dir.display()
         ));
     }
@@ -221,12 +221,19 @@ fn unique<'a, T>(
     }
 }
 
-fn imported(file: &Path) -> Result<ImportOutcome, String> {
-    let (format, outcome) = import_file(file)?;
+fn imported(path: &Path) -> Result<ImportOutcome, String> {
+    if path.is_dir() {
+        let outcome = import_bruno_dir(path)?;
+        for warning in &outcome.warnings {
+            eprintln!("rustman-cli: {}: {warning}", path.display());
+        }
+        return Ok(outcome);
+    }
+    let (format, outcome) = import_file(path)?;
     if format == "Postman environment" {
         return Err(format!(
             "{} is a Postman environment, not a collection; use --env-file",
-            file.display()
+            path.display()
         ));
     }
     Ok(outcome)
@@ -262,4 +269,112 @@ fn import_file(file: &Path) -> Result<(&'static str, ImportOutcome), String> {
         eprintln!("rustman-cli: {}: {warning}", file.display());
     }
     Ok((format, outcome))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use rustman_testkit::TempDir;
+
+    use super::*;
+
+    fn options_for(source: &Path) -> RunOptions {
+        RunOptions {
+            source: source.to_string_lossy().into_owned(),
+            request: None,
+            env: None,
+            env_file: None,
+            vars: Vec::new(),
+            timeout: Duration::from_secs(30),
+            insecure: false,
+            scripts: true,
+            json: false,
+            iterations: 1,
+            data: None,
+            delay: Duration::ZERO,
+            concurrency: 1,
+            stop_on_error: false,
+            report: None,
+            output: None,
+            data_dir: Some(source.join("data")),
+        }
+    }
+
+    #[test]
+    fn load_classic_bruno_directory() {
+        let dir = TempDir::new("cli-source-bruno-classic");
+        std::fs::write(
+            dir.path().join("bruno.json"),
+            r#"{"version":"1","name":"Demo Bruno","type":"collection"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("collection.bru"),
+            "vars:pre-request {\n  base: https://example.test\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: {{base}}/ping\n}\n",
+        )
+        .unwrap();
+
+        let loaded = load(&options_for(dir.path())).unwrap();
+        assert_eq!(loaded.collections.len(), 1);
+        assert_eq!(loaded.collections[0].collection.name, "Demo Bruno");
+        let requests = loaded.collections[0].all_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].name, "Ping");
+        assert_eq!(requests[0].url, "{{base}}/ping");
+        assert_eq!(
+            loaded.env.variables.get("base").map(String::as_str),
+            Some("https://example.test")
+        );
+    }
+
+    #[test]
+    fn load_opencollection_bruno_directory() {
+        let dir = TempDir::new("cli-source-bruno-oc");
+        std::fs::write(
+            dir.path().join("opencollection.yml"),
+            "opencollection: 1.0.0\ninfo:\n  name: OpenCollection Demo\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("health.yml"),
+            "info:\n  name: Health\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: https://example.test/health\n",
+        )
+        .unwrap();
+
+        let loaded = load(&options_for(dir.path())).unwrap();
+        assert_eq!(loaded.collections.len(), 1);
+        assert_eq!(loaded.collections[0].collection.name, "OpenCollection Demo");
+        let requests = loaded.collections[0].all_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].name, "Health");
+        assert_eq!(requests[0].url, "https://example.test/health");
+    }
+
+    #[test]
+    fn load_empty_or_non_bruno_directory_returns_clear_error() {
+        let empty = TempDir::new("cli-source-empty-dir");
+        let err = load(&options_for(empty.path()))
+            .err()
+            .expect("empty dir should fail");
+        assert!(
+            err.contains("Bruno"),
+            "expected error mentioning Bruno, got: {err}"
+        );
+
+        let non_bruno = TempDir::new("cli-source-non-bruno-dir");
+        std::fs::write(non_bruno.path().join("notes.json"), r#"{"hello":"world"}"#).unwrap();
+        let err = load(&options_for(non_bruno.path()))
+            .err()
+            .expect("non-Bruno dir should fail");
+        assert!(
+            err.contains("Not a Bruno project"),
+            "expected clear non-Bruno error, got: {err}"
+        );
+    }
 }

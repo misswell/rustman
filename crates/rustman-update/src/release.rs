@@ -13,27 +13,31 @@ use crate::{Asset, Progress, UPDATE_REPO, UpdateInfo};
 
 /// The archive type the updater installs. The macOS release also uploads a
 /// DMG whose name holds the same platform token, so the name alone can't
-/// pick the right asset.
-#[cfg(not(target_os = "windows"))]
-const ASSET_EXTENSION: &str = ".tar.gz";
-#[cfg(target_os = "windows")]
-const ASSET_EXTENSION: &str = ".zip";
-
-/// Inside a signed macOS `.app` bundle the updater installs the whole app
-/// from the release DMG; a bare executable and other platforms use the
-/// binary archive.
+/// pick the right asset. A Linux build running from an `AppImage` replaces
+/// the `AppImage` file instead (`APPIMAGE` is set by the `AppImage` runtime).
 #[cfg(target_os = "macos")]
 fn asset_extension() -> &'static str {
     if crate::running_app_bundle().is_some() {
         ".dmg"
     } else {
-        ASSET_EXTENSION
+        ".tar.gz"
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 fn asset_extension() -> &'static str {
-    ASSET_EXTENSION
+    if cfg!(target_os = "windows") {
+        ".zip"
+    } else if cfg!(target_os = "linux") && running_as_appimage() {
+        ".AppImage"
+    } else {
+        ".tar.gz"
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn running_as_appimage() -> bool {
+    std::env::var_os("APPIMAGE").is_some_and(|path| !path.is_empty())
 }
 
 #[derive(Deserialize)]
@@ -116,7 +120,7 @@ fn release_asset(
         .assets
         .iter()
         .find(|a| a.name == CHECKSUMS_ASSET)
-        .ok_or(UpdateError::MissingChecksums)?;
+        .ok_or_else(|| UpdateError::MissingChecksums(version.to_owned()))?;
     // Both file names have already been matched exactly against local names.
     let canonical = |asset: &GhAsset| {
         let url = format!(
@@ -167,7 +171,15 @@ pub(crate) async fn install(
     )
     .await?;
     verify(&archive, &asset.name, expected)?;
-    tokio::task::spawn_blocking(move || archive::install(&archive)).await??;
+    let appimage = asset.name.ends_with(".AppImage");
+    tokio::task::spawn_blocking(move || {
+        if appimage {
+            archive::replace_appimage(&archive)
+        } else {
+            archive::install(&archive)
+        }
+    })
+    .await??;
     Ok(update.version.clone())
 }
 
@@ -562,6 +574,8 @@ mod tests {
             "rustman-cli-aarch64-windows.zip",
             "RustmanX-linux-x86_64.tar.gz",
             "RustmanX-linux-aarch64.tar.gz",
+            "RustmanX-linux-x86_64.AppImage",
+            "RustmanX-linux-aarch64.AppImage",
             "RustmanX-macos-universal.tar.gz",
             "RustmanX-windows-x86_64.zip",
             "RustmanX-windows-aarch64.zip",
@@ -570,6 +584,16 @@ mod tests {
         for (target, extension, app) in [
             ("linux-x86_64", ".tar.gz", "RustmanX-linux-x86_64.tar.gz"),
             ("linux-aarch64", ".tar.gz", "RustmanX-linux-aarch64.tar.gz"),
+            (
+                "linux-x86_64",
+                ".AppImage",
+                "RustmanX-linux-x86_64.AppImage",
+            ),
+            (
+                "linux-aarch64",
+                ".AppImage",
+                "RustmanX-linux-aarch64.AppImage",
+            ),
             (
                 "macos-universal",
                 ".tar.gz",
@@ -656,7 +680,10 @@ mod tests {
         let mut release = release("v1.2.3", false);
         let pick = |r: &GhRelease| release_asset(r, "windows-x86_64", ".zip");
         release.assets.push(asset("RustmanX-windows-x86_64.zip"));
-        assert!(matches!(pick(&release), Err(UpdateError::MissingChecksums)));
+        assert!(matches!(
+            pick(&release),
+            Err(UpdateError::MissingChecksums(release)) if release == "1.2.3"
+        ));
         release.assets.push(asset(CHECKSUMS_ASSET));
         let canonical = pick(&release).unwrap();
         assert_eq!(canonical.name, "RustmanX-windows-x86_64.zip");

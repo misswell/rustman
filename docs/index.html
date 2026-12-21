@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rustman, a native API client built in Rust</title>
-  <meta name="description" content="A free, open source, native API client built in Rust with iced. No webview, no cloud, no accounts, no telemetry." />
+  <meta name="description" content="A free, open source, native API client built in Rust with iced. No webview, no cloud, no accounts, and no telemetry in the app." />
   <meta property="og:title" content="Rustman, a native API client built in Rust" />
   <meta property="og:description" content="Free and open source API client built in Rust with iced. Native, offline first, no sign up." />
   <meta property="og:type" content="website" />
@@ -1009,7 +1009,7 @@
   <a href="#" class="logo">
     <div class="logo-mark"><img src="rustman-logo.svg" alt="Rustman" /></div>
     RUSTMAN
-    <span class="logo-ver" id="logoVer">v0.4.0</span>
+    <span class="logo-ver" id="logoVer">v0.4.1</span>
   </a>
   <div class="nav-sp"></div>
   <div class="nav-links">
@@ -1030,7 +1030,7 @@
 <section class="hero">
   <div class="hero-kicker">Built in Rust with iced &nbsp;·&nbsp; <span>MIT License</span></div>
   <h1>Stop paying for your API client. <em>Seriously.</em></h1>
-  <p>I wanted an API client that keeps my data on my machine and doesn't ask me to log in, so I wrote Rustman in Rust. It is free and open source. Version 0.4.0 is the UI overhaul.</p>
+  <p>I wanted an API client that keeps my data on my machine and doesn't ask me to log in, so I wrote Rustman in Rust. It is free and open source. Version 0.4.1 adds import from a URL and Bruno, better OpenAPI import, Linux AppImages and a Windows setup installer.</p>
   <div class="hero-cta">
     <a href="#download" class="btn-dl">
       Download Free
@@ -1053,7 +1053,7 @@
 <!-- APP FRAME -->
 <div class="frame-section">
   <div class="frame-halo" aria-hidden="true"></div>
-  <div class="app-frame" role="img" aria-label="Rustman 0.4.0 in the Violet theme, with a request and its JSON response side by side">
+  <div class="app-frame" role="img" aria-label="Rustman in the Violet theme, with a request and its JSON response side by side">
     <div class="af-title">
       <div class="af-brand">
         <span class="af-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></span>
@@ -1154,44 +1154,57 @@
 <!-- WHAT'S NEW -->
 <section class="roadmap-section" id="whats-new">
   <div class="sec-label">What's new</div>
-  <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">What's new in 0.4.0</h2>
-  <p style="font-size:.95rem;color:var(--dim);max-width:520px;line-height:1.75;margin-bottom:2rem">0.4.0 is the UI overhaul: a new design, about 115 bugs fixed, faster requests and history, saving in the background, and safer Git.</p>
+  <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">What's new in 0.4.1</h2>
+  <p style="font-size:.95rem;color:var(--dim);max-width:520px;line-height:1.75;margin-bottom:2rem">0.4.1 brings import from a URL and Bruno, better OpenAPI/Swagger import, Linux AppImage builds, a Windows setup installer, a reworked undo and fixes for the last data-loss bugs.</p>
 
   <div class="rm-grid">
 
-    <!-- Redesign -->
+    <!-- Import -->
     <div class="rm-group rm-lead">
-      <div class="rm-head"><div class="rm-dot rd-flow"></div><span>The redesign</span></div>
+      <div class="rm-head"><div class="rm-dot rd-flow"></div><span>Import</span></div>
       <div class="rm-lead-items">
         <div class="rm-item">
           <div class="rm-item-top">
-            <div class="rm-item-t">One calm surface</div>
+            <div class="rm-item-t">Import from a URL</div>
           </div>
-          <div class="rm-item-d">Underline tabs, one URL field with the method inside it, and the response status, time and size in the tab bar. Loading and error states have a Retry button.</div>
+          <div class="rm-item-d">Import OpenAPI, Postman, single-file Bruno or Rustman collections from a URL, with a header and environment variables. Refresh shows what would change before updating the collection in place.</div>
         </div>
         <div class="rm-item">
           <div class="rm-item-top">
-            <div class="rm-item-t">Settings as a page</div>
+            <div class="rm-item-t">Bruno import</div>
           </div>
-          <div class="rm-item-d">Eight themes as preview cards, plus General, Network &amp; TLS, Git, Shortcuts and About. The command palette groups open tabs, saved requests, history and commands.</div>
+          <div class="rm-item-d">Classic <code>.bru</code> folders, OpenCollection YAML projects, single-file JSON exports and standalone requests come across with folders, auth, headers, environments and bodies.</div>
         </div>
       </div>
     </div>
 
-    <!-- Speed -->
+    <!-- Platforms -->
     <div class="rm-group">
-      <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Speed</span></div>
+      <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Platforms</span></div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t">Opening requests and history</div>
+          <div class="rm-item-t">Linux AppImage</div>
         </div>
-        <div class="rm-item-d">Opening a request or a history entry took 1–3 s. It now takes a few milliseconds.</div>
+        <div class="rm-item-d">x86_64 and arm64 AppImages bundle the app, icon and desktop entry, include update metadata and <code>.zsync</code> files for AppImage managers, and the in-app updater replaces the AppImage in place.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t">Saving in the background</div>
+          <div class="rm-item-t">Windows setup installer</div>
         </div>
-        <div class="rm-item-d">With a 5 MB request open, autosave froze the window for about 0.1 s. It now takes about 1 ms, and quitting writes the latest changes first.</div>
+        <div class="rm-item-d">Release downloads for x86_64 and arm64 include an installer with Start Menu and uninstall entries, next to the zip the updater uses.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top">
+          <div class="rm-item-t">Better OpenAPI import</div>
+        </div>
+        <div class="rm-item-d">Bodies, params, tag folders, servers as environments and security schemes mapped to auth for OpenAPI 3 and Swagger 2.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top">
+          <div class="rm-item-t"><code>rustman-cli run</code></div>
+          <span class="rm-chip ch-ship">Ships in releases</span>
+        </div>
+        <div class="rm-item-d">Command line runner archives ship with every release, and now run Bruno project directories too.</div>
       </div>
     </div>
 
@@ -1200,22 +1213,21 @@
       <div class="rm-head"><div class="rm-dot rd-script"></div><span>Fixes and safety</span></div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t">About 115 bugs fixed</div>
+          <div class="rm-item-t">Reworked undo</div>
         </div>
-        <div class="rm-item-d">From cURL paste, Windows cmd and PowerShell copies included, and compressed responses to Postman import, drag and drop, and settings that reset on restart.</div>
+        <div class="rm-item-d">Body types and form-data edits undo one step at a time, redo works on Windows and Linux, and Ctrl+Z on non-Latin layouts does too.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t">Safer Git</div>
+          <div class="rm-item-t">No more lost edits</div>
         </div>
-        <div class="rm-item-d">Tokens and passwords stay out of commits and are kept locally. Switching branches with uncommitted changes asks first, and a pull, branch switch or restore no longer throws away your edits.</div>
+        <div class="rm-item-d">Pull, branch switch and restore no longer overwrite local saves, and a workspace that fails to load opens read-only instead of empty.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t"><code>rustman-cli run</code></div>
-          <span class="rm-chip ch-ship">New</span>
+          <div class="rm-item-t">Log file and script console</div>
         </div>
-        <div class="rm-item-d">Sends a collection's requests from a terminal or CI, and exits with status 1 when one fails.</div>
+        <div class="rm-item-d">Warnings and errors go to <code>rustman.log</code>, and script output is tagged with which script printed it.</div>
       </div>
     </div>
 
@@ -1248,11 +1260,11 @@
     <div class="bcard b-b">
       <div class="bcard-label">Privacy</div>
       <div class="bcard-title">Zero telemetry</div>
-      <div class="bcard-desc">Collections, history and environments stay on your machine. No analytics, no crash reports, and no network call you didn't start.</div>
+      <div class="bcard-desc">The app keeps collections, history and environments on your machine. No analytics, no crash reports, and no network call you didn't start.</div>
       <div class="privacy-icon">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
       </div>
-      <div class="privacy-stat">0 bytes sent to us. ever.</div>
+      <div class="privacy-stat">0 bytes sent by the app. ever.</div>
     </div>
 
     <!-- C: Install size -->
@@ -1369,7 +1381,7 @@
     </div>
     <div class="mob-feat">
       <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></div>
-      <div><div class="mob-feat-t">Zero telemetry</div><div class="mob-feat-d">Your data stays on your machine. No analytics, and no network call you didn't start.</div></div>
+      <div><div class="mob-feat-t">Zero telemetry</div><div class="mob-feat-d">The app keeps your data on your machine. No analytics, and no network call you didn't start.</div></div>
     </div>
     <div class="mob-feat">
       <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
@@ -1440,7 +1452,7 @@
   <div class="mob-compare">
     <div class="mob-stat"><div class="mob-stat-v">Free</div><div class="mob-stat-l">vs $14/mo Postman</div></div>
     <div class="mob-stat"><div class="mob-stat-v">~30 MB</div><div class="mob-stat-l">vs 350 MB Postman</div></div>
-    <div class="mob-stat"><div class="mob-stat-v">0 bytes</div><div class="mob-stat-l">sent to any server</div></div>
+    <div class="mob-stat"><div class="mob-stat-v">0 bytes</div><div class="mob-stat-l">sent by the app</div></div>
     <div class="mob-stat"><div class="mob-stat-v">No login</div><div class="mob-stat-l">account never required</div></div>
     <div class="mob-why">
       <div class="mob-why-title">Rustman also has</div>
@@ -1605,12 +1617,12 @@
   <div class="sec-label" style="justify-content:center">Download</div>
   <div class="dl-top">
     <h2>Get Rustman</h2>
-    <p>Free, open source, around 30 MB. No sign up and no telemetry.</p>
+    <p>Free, open source, around 30 MB. No sign up, and no telemetry in the app.</p>
     <a class="dl-btn" href="https://github.com/rust-man-org/rustman/releases/latest" target="_blank" rel="noopener">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
       Download Latest Release
     </a><br>
-    <span class="dl-ver"><span id="dlVer">v0.4.0</span> · macOS · Windows · Linux · MIT License</span>
+    <span class="dl-ver"><span id="dlVer">v0.4.1</span> · macOS · Windows · Linux · MIT License</span>
     <div class="dl-plats">
       <a class="dl-plat" href="https://github.com/rust-man-org/rustman/releases/latest" target="_blank" rel="noopener">
         <div class="dl-plat-name">macOS</div>
@@ -1619,12 +1631,12 @@
       </a>
       <a class="dl-plat" href="https://github.com/rust-man-org/rustman/releases/latest" target="_blank" rel="noopener">
         <div class="dl-plat-name">Windows</div>
-        <div class="dl-plat-fmt">x86_64 and arm64 .zip</div>
+        <div class="dl-plat-fmt">x86_64 and arm64 setup or .zip</div>
         <div class="dl-plat-cta">Download →</div>
       </a>
       <a class="dl-plat" href="https://github.com/rust-man-org/rustman/releases/latest" target="_blank" rel="noopener">
         <div class="dl-plat-name">Linux</div>
-        <div class="dl-plat-fmt">x86_64 and arm64 .tar.gz</div>
+        <div class="dl-plat-fmt">x86_64 and arm64 .AppImage<br>or .tar.gz</div>
         <div class="dl-plat-cta">Download →</div>
       </a>
     </div>

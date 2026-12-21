@@ -240,7 +240,10 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     container(
         column![
             text(t.tr("No collections yet", "还没有集合")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text(t.tr("Collections group related requests. Save a request into one, or import from Postman or OpenAPI.", "集合用于组织相关请求。将请求保存到集合，或从 Postman 或 OpenAPI 导入。"))
+            text(t.tr(
+                "Collections group related requests. Save a request into one, or import from Postman, Bruno or OpenAPI.",
+                "集合用于组织相关请求。将请求保存到集合，或从 Postman、Bruno 或 OpenAPI 导入。"
+            ))
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -378,19 +378,20 @@ fn worker_path() -> WorkerPath {
         };
     }
     let current = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("rustman"));
-    if current.components().any(|part| part.as_os_str() == "deps") {
-        let sibling = current.parent().and_then(Path::parent).map(|target| {
-            target.join(format!(
-                "rustman-postman-worker{}",
-                std::env::consts::EXE_SUFFIX
-            ))
-        });
-        if let Some(sibling) = sibling.filter(|path| path.is_file()) {
-            return WorkerPath {
-                path: sibling,
-                pass_argument: false,
-            };
-        }
+    let worker_name = format!("rustman-postman-worker{}", std::env::consts::EXE_SUFFIX);
+    // Test binaries run from target/<profile>/deps in older Cargo layouts and
+    // from target/<profile>/build/<crate>/<hash>/out in newer ones.
+    if let Some(worker) = current
+        .ancestors()
+        .skip(1)
+        .take(6)
+        .map(|dir| dir.join(&worker_name))
+        .find(|path| path.is_file())
+    {
+        return WorkerPath {
+            path: worker,
+            pass_argument: false,
+        };
     }
     WorkerPath {
         path: current,

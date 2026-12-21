@@ -545,11 +545,13 @@ pub enum WsMsg {
         tab_id: String,
         generation: u64,
         text: String,
+        truncated: bool,
     },
     BinaryFrame {
         tab_id: String,
         generation: u64,
-        data: Vec<u8>,
+        len: usize,
+        head: Vec<u8>,
     },
     PingFrame {
         tab_id: String,
@@ -748,8 +750,10 @@ pub enum ClashChoice {
 
 #[derive(Debug, Clone)]
 pub enum ImportMsg {
-    /// Pick a collection file (Postman, OpenAPI, HTTPie or Rustman) to import.
+    /// Pick a collection file (Postman, Bruno, OpenAPI, HTTPie or Rustman) to import.
     ImportCollectionFile,
+    /// Pick a Bruno project folder to import.
+    ImportCollectionFolder,
     OpenExportDialog(String),
     CloseExportDialog,
     /// The Export dialog's "Include secrets" switch.

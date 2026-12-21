@@ -112,21 +112,29 @@ impl WsMessage {
     }
 
     /// A binary frame: its size and its first bytes in hex.
+    #[cfg(test)]
     pub fn binary(data: &[u8]) -> Self {
-        Self::binary_with_frame(data, WsFrame::Binary)
+        Self::binary_preview_with_frame(data.len(), data, WsFrame::Binary)
     }
 
     pub fn binary_sent(data: &[u8]) -> Self {
-        Self::binary_with_frame(data, WsFrame::BinarySent)
+        Self::binary_preview_with_frame(data.len(), data, WsFrame::BinarySent)
     }
 
-    fn binary_with_frame(data: &[u8], frame: WsFrame) -> Self {
+    /// A binary frame from its length and the leading bytes kept for the
+    /// preview, so the whole frame never crosses the channel.
+    pub fn binary_preview(len: usize, head: &[u8]) -> Self {
+        Self::binary_preview_with_frame(len, head, WsFrame::Binary)
+    }
+
+    fn binary_preview_with_frame(len: usize, head: &[u8], frame: WsFrame) -> Self {
         use std::fmt::Write as _;
-        let mut text = format!("binary · {}", rustman_core::text::human_size(data.len()));
-        for (i, byte) in data.iter().take(HEX_PREVIEW_BYTES).enumerate() {
+        let mut text = format!("binary · {}", rustman_core::text::human_size(len));
+        let shown = head.len().min(HEX_PREVIEW_BYTES);
+        for (i, byte) in head.iter().take(shown).enumerate() {
             let _ = write!(text, "{}{byte:02x}", if i == 0 { " · " } else { " " });
         }
-        if data.len() > HEX_PREVIEW_BYTES {
+        if len > shown {
             text.push_str(" …");
         }
         WsMessage { text, frame }

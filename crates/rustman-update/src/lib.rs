@@ -52,6 +52,7 @@ pub struct UpdateInfo {
 struct Asset {
     name: String,
     url: String,
+    /// The release's `SHA256SUMS`, which every install verifies against.
     checksums: String,
 }
 

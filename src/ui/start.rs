@@ -78,12 +78,23 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             detail(
                 t,
                 t.tr(
-                    "Postman, OpenAPI or a Rustman export",
-                    "Postman、OpenAPI 或 Rustman 导出文件"
+                    "Postman, Bruno, OpenAPI or a Rustman export",
+                    "Postman、Bruno、OpenAPI 或 Rustman 导出文件"
                 )
             ),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
+        ),
+        action(
+            t,
+            icons::folder(),
+            t.tr("Import Bruno folder", "导入 Bruno 文件夹"),
+            detail(
+                t,
+                t.tr("Open a Bruno project directory", "打开 Bruno 项目目录")
+            ),
+            None,
+            Message::Import(ImportMsg::ImportCollectionFolder),
         ),
         action(
             t,

@@ -575,15 +575,14 @@ fn variable_scopes(
             .collect::<BTreeMap<_, _>>()
     };
     VariableScopes {
-        environment: environment
-            .map(|environment| {
-                environment
-                    .variables
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone()))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        environment: match environment {
+            Some(environment) => environment
+                .variables
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            None => BTreeMap::new(),
+        },
         collection: scope_map(Scope::Collection),
         globals: scope_map(Scope::Global),
         variables: context
@@ -593,9 +592,10 @@ fn variable_scopes(
             .map(|(name, value, _)| (name.to_owned(), value.to_owned()))
             .collect(),
         iteration_data: scope_map(Scope::Iteration),
-        secret_keys: environment
-            .map(|environment| environment.secret_keys.iter().cloned().collect())
-            .unwrap_or_default(),
+        secret_keys: match environment {
+            Some(environment) => environment.secret_keys.iter().cloned().collect(),
+            None => Vec::new(),
+        },
     }
 }
 

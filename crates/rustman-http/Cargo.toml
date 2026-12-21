@@ -46,11 +46,12 @@ x509-parser = "0.18"
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+http = "1"
 http-body-util = "0.1"
 hyper = { version = "1.9", features = ["server", "http2"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustman-testkit.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 
 [lints]
 workspace = true

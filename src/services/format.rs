@@ -133,8 +133,8 @@ fn byte_commonness(b: u8) -> u8 {
 fn find_either_byte(hay: &[u8], a: u8, b: u8) -> Option<usize> {
     const CHUNK: usize = 32;
     let mut base = 0;
-    let mut chunks = hay.chunks_exact(CHUNK);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = hay.as_chunks::<CHUNK>();
+    for chunk in chunks {
         let hit = chunk
             .iter()
             .fold(false, |acc, &x| acc | (x == a) | (x == b));
@@ -146,8 +146,7 @@ fn find_either_byte(hay: &[u8], a: u8, b: u8) -> Option<usize> {
         }
         base += CHUNK;
     }
-    chunks
-        .remainder()
+    remainder
         .iter()
         .position(|&x| x == a || x == b)
         .map(|p| base + p)

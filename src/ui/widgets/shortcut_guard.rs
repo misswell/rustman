@@ -539,7 +539,7 @@ mod tests {
             Cache::default(),
             &mut renderer,
         );
-        ui.operate(&renderer, &mut focusable::focus(id.into()));
+        ui.operate(&renderer, &mut focusable::focus(id));
         let mut probe = focusable::is_focused(iced::widget::Id::new("shortcut-guard-input"));
         ui.operate(&renderer, &mut operation::black_box(&mut probe));
         assert!(matches!(probe.finish(), operation::Outcome::Some(true)));

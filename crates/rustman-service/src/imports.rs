@@ -538,6 +538,18 @@ fn url_path(url: &str) -> String {
             .unwrap_or("/")
             .to_owned();
     }
+    if let Some((_, rest)) = url
+        .strip_prefix("{{")
+        .and_then(|rest| rest.split_once("}}"))
+        && rest.starts_with('/')
+    {
+        return rest
+            .split(['?', '#'])
+            .next()
+            .filter(|path| !path.is_empty())
+            .unwrap_or("/")
+            .to_owned();
+    }
     if let Some(rest) = url.split("://").nth(1) {
         let rest = rest.split(['?', '#']).next().unwrap_or(rest);
         if let Some((_, path)) = rest.split_once('/') {

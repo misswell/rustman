@@ -616,11 +616,22 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 icons::file_input(),
                 t.tr("Import a collection…", "导入集合…"),
                 t.tr(
-                    "Postman, OpenAPI, HTTPie or a Rustman export",
-                    "Postman、OpenAPI、HTTPie 或 Rustman 导出文件"
+                    "Postman, Bruno, OpenAPI, HTTPie or a Rustman export",
+                    "Postman、Bruno、OpenAPI、HTTPie 或 Rustman 导出文件"
                 ),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
+            ),
+            option(
+                t,
+                icons::folder(),
+                t.tr("Import Bruno folder…", "导入 Bruno 文件夹…"),
+                t.tr(
+                    "A Bruno project directory (.bru or OpenCollection YAML)",
+                    "Bruno 项目目录（.bru 或 OpenCollection YAML）"
+                ),
+                None,
+                Message::Import(ImportMsg::ImportCollectionFolder),
             ),
             Space::new().height(SPACE_XL),
             source::url_form(state, t),
@@ -630,7 +641,13 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     Dialog {
         width: MEDIUM,
         title: title(t, t.tr("Import", "导入")),
-        subtitle: Some(paragraph(t, t.tr("Bring in a request from the command line, or a whole collection from a file or a URL.", "从命令行导入请求，或从文件或 URL 导入整个集合。"))),
+        subtitle: Some(paragraph(
+            t,
+            t.tr(
+                "Bring in a request from the command line, or a whole collection from a file, folder or URL.",
+                "从命令行导入请求，或从文件、文件夹或 URL 导入整个集合。"
+            )
+        )),
         body,
         footer,
         dismiss: close,

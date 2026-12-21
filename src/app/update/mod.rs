@@ -516,6 +516,7 @@ mod dirty_tests {
             tab_id: "t".into(),
             generation: 0,
             text: "hi".into(),
+            truncated: false,
         };
         assert!(!marks_session_dirty(&Message::WebSocket(frame)));
 
