@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::sync::LazyLock;
 
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, container, hover, row, stack, text, text_editor};
@@ -15,8 +14,8 @@ use crate::ui::components::menu::{self, Align};
 use crate::ui::components::{Surface, button, field, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_LG, ICON_SM, LINE_MD, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS,
-    TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, Tokens, line,
+    CONTROL_SM, ICON_LG, ICON_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS, TAB_INDICATOR,
+    Tokens, line, line_md, text_caption, text_md,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
@@ -34,7 +33,9 @@ const INDENT: f32 = DISCLOSURE + SPACE_XS;
 /// Room kept free at the right for the "…" button.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
 const RENAME_PADDING: f32 = SPACE_XS + 2.0;
-const RENAME_LONG_HEIGHT: f32 = 3.0 * LINE_MD + 8.0;
+fn rename_long_height() -> f32 {
+    3.0 * line_md() + 8.0
+}
 
 /// Gap between the method column and the name after it.
 pub const METHOD_GAP: f32 = SPACE_MD;
@@ -42,27 +43,29 @@ pub const METHOD_GAP: f32 = SPACE_MD;
 /// Width of the method column alone: the widest short method label, on the
 /// spacing grid. The tree uses this width to align request names while
 /// keeping method labels at the start of their nesting level.
-pub static METHOD_LABEL: LazyLock<f32> = LazyLock::new(|| {
+pub fn method_label_width() -> f32 {
     let widest = HttpMethod::all()
         .iter()
-        .map(|m| Measured::new(short_method(m.as_str()), TEXT_CAPTION, Face::Mono).width())
+        .map(|m| Measured::new(short_method(m.as_str()), text_caption(), Face::Mono).width())
         .fold(0.0, f32::max);
     (widest / SPACE_XS).ceil() * SPACE_XS
-});
+}
 
-/// [`METHOD_LABEL`] plus [`METHOD_GAP`]: the row width the method takes
+/// [`method_label_width`] plus [`METHOD_GAP`]: the row width the method takes
 /// before the name starts.
-pub static METHOD_COLUMN: LazyLock<f32> = LazyLock::new(|| *METHOD_LABEL + METHOD_GAP);
+pub fn method_column() -> f32 {
+    method_label_width() + METHOD_GAP
+}
 
-/// The method of a row: right-aligned in [`METHOD_LABEL`], for the history
-/// list and the open-tabs menu. Callers put [`METHOD_GAP`]
+/// The method of a row: right-aligned in [`method_label_width`], for the
+/// history list and the open-tabs menu. Callers put [`METHOD_GAP`]
 /// between this and the name.
 pub fn method_label<'a, M: 'a>(method: &str, size: f32, color: Color) -> Element<'a, M> {
     text(short_method(method))
         .size(size)
         .font(MONO)
         .color(color)
-        .width(*METHOD_LABEL)
+        .width(method_label_width())
         .align_x(Alignment::End)
         .wrapping(Wrapping::None)
         .into()
@@ -271,7 +274,7 @@ fn actions_width(row: &Row) -> f32 {
 
 fn lead_width(row: &Row) -> f32 {
     match row.kind {
-        RowKind::Request { .. } => *METHOD_COLUMN,
+        RowKind::Request { .. } => method_column(),
         _ => INDENT,
     }
 }
@@ -281,12 +284,12 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         RowKind::Request { method, .. } => (
             on_baseline(
                 text(short_method(method.as_str()))
-                    .size(TEXT_CAPTION)
+                    .size(text_caption())
                     .font(MONO)
                     .color(t.method_color(method.as_str()))
-                    .width(*METHOD_LABEL)
+                    .width(method_label_width())
                     .wrapping(Wrapping::None),
-                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+                baseline_shift(text_md(), Face::Regular, text_caption(), Face::Mono),
             ),
             METHOD_GAP,
         ),
@@ -349,7 +352,7 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
 pub fn rename_height(line: &Line, width: f32) -> f32 {
     let inner_width = width - rename_indent(&line.row) - SPACE_MD - 2.0 * RENAME_PADDING;
     if line.label.width() + 2.0 > inner_width || line.row.name.contains(['\r', '\n']) {
-        RENAME_LONG_HEIGHT
+        rename_long_height()
     } else {
         ROW_HEIGHT
     }
@@ -374,8 +377,8 @@ fn rename_row<'a>(
             .on_action(|action| Message::Sidebar(SidebarMsg::RenameEditorAction(action)))
             .key_binding(rename_key_binding)
             .font(face(row).font())
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .height(height - 4.0)
             .padding([2.0, RENAME_PADDING])
             .wrapping(Wrapping::WordOrGlyph)
@@ -441,7 +444,7 @@ fn empty_row(
 ) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_SM),
-        text(t.tr("Add a request", "添加请求")).size(TEXT_MD),
+        text(t.tr("Add a request", "添加请求")).size(text_md()),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -487,29 +490,29 @@ mod tests {
     fn the_method_column_fits_the_widest_method_and_is_one_gap_wide() {
         let widest = HttpMethod::all()
             .iter()
-            .map(|m| Measured::new(short_method(m.as_str()), TEXT_CAPTION, Face::Mono).width())
+            .map(|m| Measured::new(short_method(m.as_str()), text_caption(), Face::Mono).width())
             .fold(0.0, f32::max);
         for method in HttpMethod::all() {
             let label =
-                Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
+                Measured::new(short_method(method.as_str()), text_caption(), Face::Mono).width();
             assert!(
-                *METHOD_LABEL >= label,
+                method_label_width() >= label,
                 "{} needs {:.1}px in {:.1}px",
                 method.as_str(),
                 label,
-                *METHOD_LABEL
+                method_label_width()
             );
         }
         assert!(
-            *METHOD_LABEL - widest <= SPACE_XS,
+            method_label_width() - widest <= SPACE_XS,
             "no dead space around the widest method"
         );
         assert_eq!(
-            *METHOD_COLUMN,
-            *METHOD_LABEL + METHOD_GAP,
+            method_column(),
+            method_label_width() + METHOD_GAP,
             "lead width is column plus one gap"
         );
-        assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
+        assert_eq!(method_column() % SPACE_XS, 0.0, "on the spacing grid");
     }
 
     fn rename_press(modifiers: Modifiers) -> text_editor::KeyPress {
@@ -556,7 +559,7 @@ mod tests {
                     method: HttpMethod::Options,
                 },
             },
-            label: Measured::new("New Request", TEXT_MD, Face::Regular),
+            label: Measured::new("New Request", text_md(), Face::Regular),
             fitted: None,
         };
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(

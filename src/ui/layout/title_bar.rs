@@ -15,8 +15,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{hairline, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_MD, ICON_LG, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TAB_STRIP_HEIGHT, TEXT_MD,
-    TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    CONTROL_MD, ICON_LG, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TAB_STRIP_HEIGHT, Tokens,
+    UI_FONT_MEDIUM, text_md, text_sm,
 };
 
 /// The row's height without its bottom hairline.
@@ -61,7 +61,7 @@ fn brand(t: &Tokens) -> Element<'_, Message> {
         lead,
         Space::new().width(SPACE_LG),
         text(crate::brand::NAME)
-            .size(TEXT_MD)
+            .size(text_md())
             .font(UI_FONT_MEDIUM)
             .color(t.text),
     ]
@@ -72,8 +72,8 @@ fn brand(t: &Tokens) -> Element<'_, Message> {
 fn search(t: &Tokens) -> Element<'_, Message> {
     let field = button(
         row![
-            container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text(t.tr("Search or run command", "搜索或运行命令")).size(TEXT_SM),
+            container(icons::search().size(text_md() + 1.0)).center(ICON_LG),
+            text(t.tr("Search or run command", "搜索或运行命令")).size(text_sm()),
             Space::new().width(Length::Fill),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]

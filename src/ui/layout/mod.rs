@@ -222,9 +222,12 @@ fn collapse_toggle_btn(
     };
 
     let btn = button(
-        container(icon.size(13).color(Palette::text_subtle()))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
+        container(
+            icon.size(crate::ui::theme::scaled_px(13.0))
+                .color(Palette::text_subtle()),
+        )
+        .center_x(Length::Fill)
+        .center_y(Length::Fill),
     )
     .on_press(Message::Sidebar(SidebarMsg::ToggleCollapsed))
     .style(|_t, s| iced::widget::button::Style {

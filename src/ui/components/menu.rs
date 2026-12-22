@@ -12,7 +12,7 @@ use iced::{
 };
 
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_SM, RADIUS_LG, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
+    CONTROL_LG, CONTROL_SM, RADIUS_LG, RADIUS_SM, SPACE_MD, SPACE_XS, Tokens, text_md, text_sm,
 };
 
 /// Gap between the trigger and the panel.
@@ -123,13 +123,13 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
     let r = t.on_raised;
     let mut content = row![].spacing(SPACE_MD).align_y(Alignment::Center);
     if let Some(icon) = item.icon {
-        let icon: Text<'a> = icon.size(TEXT_MD + 1.0).color(r.text_muted);
+        let icon: Text<'a> = icon.size(text_md() + 1.0).color(r.text_muted);
         content = content.push(icon);
     }
     if let Some(lead) = item.lead {
         content = content.push(lead);
     }
-    let mut label = text(item.label).size(TEXT_SM + 1.0);
+    let mut label = text(item.label).size(text_sm() + 1.0);
     if let Some(color) = item.color {
         label = label.color(color);
     }
@@ -138,13 +138,15 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
     }
     content = content.push(label).push(Space::new().width(Length::Fill));
     if let Some(keys) = item.shortcut {
-        content = content.push(text(keys).size(TEXT_SM).color(r.text_muted));
+        content = content.push(text(keys).size(text_sm()).color(r.text_muted));
     }
     if let Some(color) = item.dot {
         content = content.push(crate::ui::components::status_dot::dot(color));
     }
     if item.checked {
-        let check: Text<'a> = crate::ui::icons::check().size(TEXT_SM).color(t.accent_text);
+        let check: Text<'a> = crate::ui::icons::check()
+            .size(text_sm())
+            .color(t.accent_text);
         content = content.push(check);
     }
     button(container(content).center_y(Length::Fill))
@@ -209,7 +211,7 @@ pub fn trigger<'a, M: 'a>(
     open: bool,
 ) -> iced::widget::Button<'a, M> {
     let chevron: Text<'a> = crate::ui::icons::chevron_down()
-        .size(TEXT_SM)
+        .size(text_sm())
         .color(t.text_muted);
     button(
         row![label.into(), chevron]

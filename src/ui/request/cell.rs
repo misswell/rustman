@@ -67,7 +67,7 @@ pub fn text_cell<'a>(
             )
             .width(Length::Fill),
             text(rustman_core::text::human_size(value.len()))
-                .size(10)
+                .size(crate::ui::theme::scaled_px(10.0))
                 .color(Palette::text_subtle()),
         ]
         .spacing(6)
@@ -87,12 +87,12 @@ pub fn preview<'a, M: 'a>(value: &str, t: &'a crate::ui::theme::Tokens) -> Eleme
     head.push('…');
     row![
         text(head)
-            .size(crate::ui::theme::TEXT_SM)
+            .size(crate::ui::theme::text_sm())
             .font(crate::ui::theme::MONO)
             .color(t.text)
             .width(Length::Fill),
         text(rustman_core::text::human_size(value.len()))
-            .size(crate::ui::theme::TEXT_CAPTION)
+            .size(crate::ui::theme::text_caption())
             .color(t.text_subtle),
     ]
     .spacing(crate::ui::theme::SPACE_MD)

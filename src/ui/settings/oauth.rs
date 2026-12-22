@@ -14,7 +14,7 @@ use crate::state::oauth::{
 use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::{Surface, field};
 use crate::ui::styles;
-use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, Tokens, text_sm};
 use crate::ui::widgets::shortcut_guard::guard_input;
 
 #[derive(Clone)]
@@ -85,7 +85,7 @@ pub(super) fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
             message(OAuthMsg::Select(choice.id))
         })
         .placeholder(t.tr("Local OAuth profiles", "本地 OAuth 配置"))
-        .text_size(TEXT_SM)
+        .text_size(text_sm())
         .padding([5, 10])
         .style(styles::pick_list)
         .width(Length::Fill)
@@ -95,7 +95,7 @@ pub(super) fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
             || t.tr("New profile", "新配置").to_owned(),
             |choice| choice.label,
         ))
-        .size(TEXT_SM)
+        .size(text_sm())
         .color(t.text)
         .width(Length::Fill)
         .into()
@@ -121,7 +121,7 @@ pub(super) fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
                 "OAuth profiles are read-only in this window.",
                 "此窗口中的 OAuth 配置为只读。",
             ))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(t.on_raised.text_muted),
         );
     }
@@ -319,7 +319,7 @@ fn parameters<'a>(
     enabled: bool,
 ) -> Element<'a, Message> {
     let title = text(t.tr("Custom authorization parameters", "自定义授权参数"))
-        .size(TEXT_SM)
+        .size(text_sm())
         .color(t.on_raised.text_muted);
     let add = action(
         t,
@@ -381,7 +381,7 @@ fn account<'a>(
             Operation::CheckStatus => t.tr("Checking status…", "正在检查状态…"),
             Operation::SaveSecret => t.tr("Saving secret…", "正在保存密钥…"),
         };
-        let mut progress = row![text(label).size(TEXT_SM).color(t.on_raised.text_muted)]
+        let mut progress = row![text(label).size(text_sm()).color(t.on_raised.text_muted)]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center);
         if let Some(cancel) = &job.cancel {
@@ -429,10 +429,10 @@ fn account<'a>(
                 t.on_raised.status.error,
             ),
         };
-        content = content.push(text(label).size(TEXT_SM).color(color));
+        content = content.push(text(label).size(text_sm()).color(color));
         if let Feedback::Error(error) = feedback {
             // OAuth service errors describe the failure without endpoint or token data.
-            content = content.push(text(error.to_string()).size(TEXT_SM).color(muted));
+            content = content.push(text(error.to_string()).size(text_sm()).color(muted));
         }
     }
     content.into()
@@ -456,8 +456,8 @@ fn status_line(t: &Tokens, status: OAuthStatus) -> Element<'static, Message> {
         t.tr("No saved refresh token", "无已保存的刷新令牌")
     };
     row![
-        text(access).size(TEXT_SM).color(t.on_raised.text_muted),
-        text(refresh).size(TEXT_SM).color(t.on_raised.text_muted),
+        text(access).size(text_sm()).color(t.on_raised.text_muted),
+        text(refresh).size(text_sm()).color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XL)
     .into()
@@ -480,7 +480,7 @@ fn action(
 
 fn input<'a>(t: &'static Tokens, placeholder: &str, value: &str) -> TextInput<'a, Message> {
     text_input(placeholder, value)
-        .size(TEXT_SM)
+        .size(text_sm())
         .padding([SPACE_XS + 1.0, SPACE_MD])
         .width(Length::Fill)
         .style(move |_, status| field::field_on(t, status, Surface::Raised))
@@ -507,7 +507,7 @@ fn labeled<'a>(
     field: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     column![
-        text(label).size(TEXT_SM).color(t.on_raised.text_muted),
+        text(label).size(text_sm()).color(t.on_raised.text_muted),
         field.into()
     ]
     .width(Length::Fill)
@@ -526,14 +526,14 @@ fn select<T: Clone + PartialEq + 'static>(
         pick_list(options.to_vec(), selected, move |choice| {
             message(OAuthMsg::Edit(edit(choice.0)))
         })
-        .text_size(TEXT_SM)
+        .text_size(text_sm())
         .padding([5, 10])
         .style(styles::pick_list)
         .width(Length::Fill)
         .into()
     } else {
         text(selected.map_or("", |choice| choice.1))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(crate::ui::theme::Palette::text_muted())
             .into()
     }

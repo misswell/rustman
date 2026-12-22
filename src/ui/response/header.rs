@@ -1,8 +1,6 @@
 //! The response header at the end of the response tab bar: colored status,
 //! muted timing and size, then the body actions.
 
-use std::sync::LazyLock;
-
 use iced::widget::{Text, row, text};
 use iced::{Alignment, Element};
 
@@ -14,13 +12,15 @@ use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{icon_button, status_dot, tooltip, vsep};
 use crate::ui::icons;
-use crate::ui::theme::{INLINE_SEPARATOR, SPACE_MD, TEXT_SM, Tokens};
+use crate::ui::theme::{INLINE_SEPARATOR, SPACE_MD, Tokens, text_sm};
 use crate::ui::tree_label::Face;
 
 /// The gap between the header's muted items: one space of its text, so
 /// "2 ms · 1.4 KB" reads as the one line it was before it was split up for
 /// the tooltips.
-static GAP: LazyLock<f32> = LazyLock::new(|| Face::Regular.advance(' ', TEXT_SM));
+fn gap() -> f32 {
+    Face::Regular.advance(' ', text_sm())
+}
 const DOT: &str = "·";
 
 /// `None` until there is a response to describe.
@@ -44,7 +44,7 @@ pub fn trailing<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Option<Element<'
 /// have more to say on hover.
 fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
     fn muted<'a>(s: &'a str, t: &Tokens) -> Text<'a> {
-        text(s).size(TEXT_SM).color(t.text_muted)
+        text(s).size(text_sm()).color(t.text_muted)
     }
     let with_tip = |item: Text<'a>, tip: Option<&'a str>| -> Element<'a, Message> {
         match tip {
@@ -53,7 +53,7 @@ fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
         }
     };
     let mut line = row![muted(&view.elapsed, t)]
-        .spacing(*GAP)
+        .spacing(gap())
         .align_y(Alignment::Center);
     if let Some(size) = &view.size {
         line = line

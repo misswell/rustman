@@ -5,8 +5,8 @@ use chrono::{Datelike, Local, NaiveDate};
 
 use crate::app::AppState;
 use crate::domain::history::HistorySummary;
-use crate::ui::sidebar::collections::METHOD_COLUMN;
-use crate::ui::theme::{SPACE_MD, TEXT_SM};
+use crate::ui::sidebar::collections::method_column;
+use crate::ui::theme::{SPACE_MD, text_sm};
 use crate::ui::tree_label::{Face, Measured};
 
 /// A host cut shorter than this says nothing; it is left out instead.
@@ -29,6 +29,7 @@ struct Key {
     oldest: String,
     today: NaiveDate,
     width_bits: u32,
+    scale_bits: u32,
 }
 
 impl Key {
@@ -38,6 +39,7 @@ impl Key {
             && history.last().is_some_and(|e| e.id == self.oldest)
             && self.today == today
             && self.width_bits == width.to_bits()
+            && self.scale_bits == crate::ui::theme::font_scale().to_bits()
     }
 }
 
@@ -84,6 +86,7 @@ impl HistoryCache {
                     .unwrap_or_default(),
                 today,
                 width_bits: width.to_bits(),
+                scale_bits: crate::ui::theme::font_scale().to_bits(),
             });
         }
         &self.lines
@@ -109,8 +112,8 @@ fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
     };
     let shown_url = rustman_core::secrets::redact_url(&entry.url);
     let (host, path) = split_url(&shown_url);
-    let status_width = Measured::new(status.as_str(), TEXT_SM, Face::Medium).width();
-    let budget = width - 3.0 * SPACE_MD - *METHOD_COLUMN - status_width;
+    let status_width = Measured::new(status.as_str(), text_sm(), Face::Medium).width();
+    let budget = width - 3.0 * SPACE_MD - method_column() - status_width;
     let (host, path) = fit_url(host, path, budget);
     let time = chrono::DateTime::from_timestamp_millis(entry.timestamp)
         .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
@@ -131,15 +134,15 @@ fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
     }
 }
 
-/// Path and host at mono [`TEXT_SM`] in `budget` px. The path leads and is
+/// Path and host at mono `text_sm()` in `budget` px. The path leads and is
 /// cut only when it alone overflows; the host fills what room is left.
 fn fit_url(host: &str, path: &str, budget: f32) -> (Option<String>, String) {
-    let path = Measured::new(path, TEXT_SM, Face::Mono);
+    let path = Measured::new(path, text_sm(), Face::Mono);
     if let Some(cut) = path.fitted(budget) {
         return (None, cut);
     }
     let room = budget - path.width() - SPACE_MD;
-    let host = Measured::new(host, TEXT_SM, Face::Mono);
+    let host = Measured::new(host, text_sm(), Face::Mono);
     let host = match host.fitted(room) {
         None => Some(host.into_text()),
         Some(cut) if cut.chars().count() > MIN_HOST_CHARS => Some(cut),
@@ -250,7 +253,7 @@ mod tests {
 
     #[test]
     fn the_path_leads_and_the_host_takes_what_room_is_left() {
-        let char_px = Measured::new("x", TEXT_SM, Face::Mono).width();
+        let char_px = Measured::new("x", text_sm(), Face::Mono).width();
         let both = fit_url(
             "api.acme.com",
             "/users",

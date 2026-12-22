@@ -15,7 +15,7 @@ use crate::ui::components::menu::panel_style;
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    SPACE_XS, Tokens, UI_FONT_MEDIUM, text_caption, text_lg, text_md, text_sm,
 };
 
 use search::{End, Group, Hit};
@@ -36,18 +36,18 @@ pub fn fit_rows(hits: &mut [Hit]) {
         let room = text_room(&hit.end);
         if let Some(host) = hit.host.take() {
             // History keeps the start of the URL: the host, then the path.
-            let host = Measured::new(host, TEXT_SM, Face::Mono);
+            let host = Measured::new(host, text_sm(), Face::Mono);
             if let Some(cut) = host.fitted(room) {
                 hit.host = Some(cut);
                 hit.label.clear();
             } else {
                 let left = room - host.width();
                 hit.host = Some(host.into_text());
-                fit(&mut hit.label, TEXT_SM, Face::Mono, left);
+                fit(&mut hit.label, text_sm(), Face::Mono, left);
             }
             continue;
         }
-        let label = Measured::new(std::mem::take(&mut hit.label), TEXT_MD, Face::Regular);
+        let label = Measured::new(std::mem::take(&mut hit.label), text_md(), Face::Regular);
         if let Some(cut) = label.fitted(room) {
             hit.label = cut;
             hit.sub.clear();
@@ -55,7 +55,7 @@ pub fn fit_rows(hits: &mut [Hit]) {
         }
         let left = room - label.width() - SPACE_MD;
         hit.label = label.into_text();
-        fit(&mut hit.sub, TEXT_SM, Face::Regular, left);
+        fit(&mut hit.sub, text_sm(), Face::Regular, left);
     }
 }
 
@@ -73,8 +73,9 @@ fn fit(text: &mut String, size: f32, face: Face, room: f32) {
 /// lead column and the trailing items, with room for the Enter key cap a
 /// selected row shows in place of a shortcut.
 fn text_room(end: &End) -> f32 {
-    let cap = |label: &str| Measured::new(label, TEXT_CAPTION, Face::Regular).width() + KBD_CHROME;
-    let enter = TEXT_CAPTION + KBD_CHROME;
+    let cap =
+        |label: &str| Measured::new(label, text_caption(), Face::Regular).width() + KBD_CHROME;
+    let enter = text_caption() + KBD_CHROME;
     let trailing = match end {
         End::None => enter,
         End::Shortcut(keys) => cap(keys).max(enter),
@@ -84,8 +85,8 @@ fn text_room(end: &End) -> f32 {
             } else {
                 code.to_string()
             };
-            let texts = Measured::new(status, TEXT_SM, Face::Regular).width()
-                + Measured::new(ago.as_str(), TEXT_SM, Face::Regular).width();
+            let texts = Measured::new(status, text_sm(), Face::Regular).width()
+                + Measured::new(ago.as_str(), text_sm(), Face::Regular).width();
             texts + 2.0 * SPACE_LG + enter
         }
     };
@@ -187,7 +188,7 @@ fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         .id(SEARCH_ID)
         .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
         .on_submit(Message::Palette(PaletteMsg::Confirm))
-        .size(TEXT_LG)
+        .size(text_lg())
         .padding(0)
         .style(move |_, _| text_input::Style {
             background: Background::Color(Color::TRANSPARENT),
@@ -234,7 +235,7 @@ fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a,
     if hits.is_empty() {
         return container(
             text(t.tr("No matches", "没有匹配结果"))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .color(t.on_raised.text_muted),
         )
         .padding([SPACE_XL, SPACE_XL])
@@ -261,7 +262,7 @@ fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a,
 fn header<'a>(t: &'static Tokens, group: Group) -> Element<'a, Message> {
     container(
         text(group.title(t))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .font(UI_FONT_MEDIUM)
             .color(t.on_raised.text_muted),
     )
@@ -285,16 +286,16 @@ fn hit_row<'a>(
     let lead: Element<'a, Message> = match (&hit.method, &hit.target) {
         (Some(method), _) => {
             let (base_size, base_face) = if hit.host.is_some() {
-                (TEXT_SM, Face::Mono)
+                (text_sm(), Face::Mono)
             } else {
-                (TEXT_MD, Face::Regular)
+                (text_md(), Face::Regular)
             };
             on_baseline(
                 text(method.as_str())
-                    .size(TEXT_CAPTION)
+                    .size(text_caption())
                     .font(MONO)
                     .color(r.methods.for_method(method)),
-                baseline_shift(base_size, base_face, TEXT_CAPTION, Face::Mono),
+                baseline_shift(base_size, base_face, text_caption(), Face::Mono),
             )
         }
         (None, search::Target::Command(i)) => (commands::COMMANDS[*i].icon)()
@@ -309,13 +310,13 @@ fn hit_row<'a>(
             row![
                 one_line(
                     text(host.as_str())
-                        .size(TEXT_SM)
+                        .size(text_sm())
                         .font(MONO)
                         .color(r.text_muted)
                 ),
                 one_line(
                     text(hit.label.as_str())
-                        .size(TEXT_SM)
+                        .size(text_sm())
                         .font(MONO)
                         .color(t.text)
                 ),
@@ -324,13 +325,13 @@ fn hit_row<'a>(
         );
     } else {
         content = content.push(one_line(
-            text(hit.label.as_str()).size(TEXT_MD).color(t.text),
+            text(hit.label.as_str()).size(text_md()).color(t.text),
         ));
     }
     if !hit.sub.is_empty() {
         content = content.push(Space::new().width(SPACE_MD)).push(
             text(hit.sub.as_str())
-                .size(TEXT_SM)
+                .size(text_sm())
                 .color(r.text_muted)
                 .wrapping(iced_core::text::Wrapping::None),
         );
@@ -379,8 +380,8 @@ fn end<'a>(t: &'static Tokens, end: &'a End, selected: bool) -> Element<'a, Mess
             code.to_string()
         };
         items = items
-            .push(text(status).size(TEXT_SM).color(raised_status(t, *code)))
-            .push(text(ago.as_str()).size(TEXT_SM).color(r.text_muted));
+            .push(text(status).size(text_sm()).color(raised_status(t, *code)))
+            .push(text(ago.as_str()).size(text_sm()).color(r.text_muted));
     }
     if selected {
         items = items.push(kbd(t, KeyCap::Icon(icons::ENTER_KEY), Surface::Raised));
@@ -459,7 +460,7 @@ mod tests {
             "{}",
             row.label
         );
-        let used = width(host, TEXT_SM, Face::Mono) + width(&row.label, TEXT_SM, Face::Mono);
+        let used = width(host, text_sm(), Face::Mono) + width(&row.label, text_sm(), Face::Mono);
         assert!(
             used <= text_room(&end),
             "{used} px in {} px",
@@ -487,9 +488,9 @@ mod tests {
         assert_eq!(hits[1].label, "Login");
         assert!(hits[1].sub.ends_with('…'));
         for row in &hits {
-            let used = width(&row.label, TEXT_MD, Face::Regular)
+            let used = width(&row.label, text_md(), Face::Regular)
                 + SPACE_MD
-                + width(&row.sub, TEXT_SM, Face::Regular);
+                + width(&row.sub, text_sm(), Face::Regular);
             assert!(used <= text_room(&row.end) + SPACE_MD);
         }
     }

@@ -8,7 +8,7 @@ pub mod model;
 mod row;
 
 pub use cache::TreeCache;
-pub use row::{METHOD_COLUMN, METHOD_GAP, method_label};
+pub use row::{METHOD_GAP, method_column, method_label};
 
 /// The method as the narrow column shows it: methods longer than four
 /// characters keep only their first three (`OPTIONS` → `OPT`), so the column
@@ -36,8 +36,8 @@ use crate::ui::components::{
 };
 use crate::ui::icons;
 use crate::ui::theme::{
-    HAIRLINE, ICON_SM, LINE_MD, LINE_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
+    HAIRLINE, ICON_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT,
+    Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, text_lg, text_md, text_sm,
 };
 
 use row::{Context, Drag};
@@ -60,7 +60,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let open = state.chrome.open_menu == Some(MenuId::SidebarNew);
     let label = hrow![
-        text(t.tr("New", "新建")).size(TEXT_SM).font(UI_FONT_MEDIUM),
+        text(t.tr("New", "新建"))
+            .size(text_sm())
+            .font(UI_FONT_MEDIUM),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
     ]
     .spacing(SPACE_XS)
@@ -91,7 +93,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     container(
         hrow![
             text(t.tr("Collections", "集合"))
-                .size(TEXT_LG)
+                .size(text_lg())
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
@@ -239,13 +241,13 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     .on_press(Message::Import(ImportMsg::ImportCollectionFile));
     container(
         column![
-            text(t.tr("No collections yet", "还没有集合")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("No collections yet", "还没有集合")).size(text_md()).line_height(line(line_md())).font(UI_FONT_MEDIUM).color(t.text),
             text(t.tr(
                 "Collections group related requests. Save a request into one, or import from Postman, Bruno or OpenAPI.",
                 "集合用于组织相关请求。将请求保存到集合，或从 Postman、Bruno 或 OpenAPI 导入。"
             ))
-                .size(TEXT_SM)
-                .line_height(line(LINE_SM))
+                .size(text_sm())
+                .line_height(line(line_sm()))
                 .color(t.text_muted),
             Space::new().height(SPACE_XS),
             hrow![create, import].spacing(SPACE_MD),

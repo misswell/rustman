@@ -13,9 +13,9 @@ use crate::ui::components::{hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::{METHOD_GAP, method_label};
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, LINE_MD, LINE_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
-    line,
+    CONTROL_SM, HAIRLINE, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
+    TAB_STRIP_HEIGHT, Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, text_caption, text_lg,
+    text_md, text_sm,
 };
 
 pub use model::{HistoryCache, split_url};
@@ -39,7 +39,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     container(
         row![
             text(t.tr("History", "历史记录"))
-                .size(TEXT_LG)
+                .size(text_lg())
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
@@ -77,7 +77,7 @@ fn list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
 fn day_header(t: &'static Tokens, label: &str) -> Element<'static, Message> {
     container(
         text(label.to_owned())
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .font(UI_FONT_MEDIUM)
             .color(t.text_muted),
     )
@@ -94,7 +94,7 @@ fn day_header(t: &'static Tokens, label: &str) -> Element<'static, Message> {
 fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, Message> {
     let part = |s: &str, color| {
         text(s.to_owned())
-            .size(TEXT_SM)
+            .size(text_sm())
             .font(MONO)
             .color(color)
             .wrapping(Wrapping::None)
@@ -106,12 +106,12 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
         url = url.push(part(host, t.text_muted));
     }
     let content = row![
-        method_label(&entry.method, TEXT_CAPTION, t.method_color(&entry.method)),
+        method_label(&entry.method, text_caption(), t.method_color(&entry.method)),
         Space::new().width(METHOD_GAP),
         container(url).width(Length::Fill).clip(true),
         Space::new().width(SPACE_MD),
         text(entry.status.clone())
-            .size(TEXT_SM)
+            .size(text_sm())
             .font(UI_FONT_MEDIUM)
             .color(t.status_color(entry.code)),
     ]
@@ -152,16 +152,16 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     container(
         column![
             text(t.tr("No history yet", "还没有历史记录"))
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
+                .size(text_md())
+                .line_height(line(line_md()))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             text(t.tr(
                 "Every request you send is listed here, newest first.",
                 "发送过的请求会按时间倒序显示在这里。"
             ))
-            .size(TEXT_SM)
-            .line_height(line(LINE_SM))
+            .size(text_sm())
+            .line_height(line(line_sm()))
             .color(t.text_muted),
             Space::new().height(SPACE_XS),
             new,

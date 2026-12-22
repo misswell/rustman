@@ -85,17 +85,22 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .run
         .as_ref()
         .is_some_and(|run| run.status == "running" && run.paused);
-    let start = button(text(if running { "Running…" } else { "Start run" }).size(12))
-        .padding([6, 10])
-        .style(button::primary);
+    let start = button(
+        text(if running { "Running…" } else { "Start run" })
+            .size(crate::ui::theme::scaled_px(12.0)),
+    )
+    .padding([6, 10])
+    .style(button::primary);
     let start = if running || collections.is_empty() {
         start
     } else {
         start.on_press(Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Start)))
     };
-    let pause = button(text(if paused { "Resume" } else { "Pause" }).size(12))
-        .padding([6, 10])
-        .style(button::secondary);
+    let pause = button(
+        text(if paused { "Resume" } else { "Pause" }).size(crate::ui::theme::scaled_px(12.0)),
+    )
+    .padding([6, 10])
+    .style(button::secondary);
     let pause = if running {
         pause.on_press(Message::Sidebar(SidebarMsg::Runner(if paused {
             RunnerMsg::Resume
@@ -105,7 +110,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         pause
     };
-    let cancel = button(text("Cancel").size(12))
+    let cancel = button(text("Cancel").size(crate::ui::theme::scaled_px(12.0)))
         .padding([6, 10])
         .style(button::secondary);
     let cancel = if running {
@@ -113,19 +118,19 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         cancel
     };
-    let choose_data = button(text("Choose data").size(12))
+    let choose_data = button(text("Choose data").size(crate::ui::theme::scaled_px(12.0)))
         .padding([5, 8])
         .style(button::secondary)
         .on_press(Message::Sidebar(SidebarMsg::Runner(
             RunnerMsg::ChooseDataFile,
         )));
-    let clear_data = button(text("Clear").size(12))
+    let clear_data = button(text("Clear").size(crate::ui::theme::scaled_px(12.0)))
         .padding([5, 8])
         .style(button::secondary)
         .on_press(Message::Sidebar(SidebarMsg::Runner(
             RunnerMsg::ClearDataFile,
         )));
-    let clear_history = button(text("Clear run history").size(12))
+    let clear_history = button(text("Clear run history").size(crate::ui::theme::scaled_px(12.0)))
         .padding([5, 8])
         .style(button::secondary)
         .on_press(Message::Sidebar(SidebarMsg::Runner(
@@ -133,7 +138,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         )));
     let data_controls: Element<'_, Message> = if let Some(name) = &state.runner.data_file_name {
         column![
-            text(name).size(10).color(Palette::text_muted()),
+            text(name)
+                .size(crate::ui::theme::scaled_px(10.0))
+                .color(Palette::text_muted()),
             text(format!(
                 "{} iteration row{}",
                 state.runner.iteration_data.len(),
@@ -143,7 +150,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                     "s"
                 }
             ))
-            .size(10)
+            .size(crate::ui::theme::scaled_px(10.0))
             .color(Palette::text_subtle()),
             row![choose_data, clear_data].spacing(6),
         ]
@@ -165,7 +172,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 "{} · {}/{} · {}",
                 label, run.completed, run.total, run.id
             ))
-            .size(11)
+            .size(crate::ui::theme::scaled_px(11.0))
             .color(Palette::text_muted()),
         );
         for result in &run.results {
@@ -184,7 +191,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                         summary.tests_failed,
                         summary.duration_ms
                     ))
-                    .size(11)
+                    .size(crate::ui::theme::scaled_px(11.0))
                     .color(if summary.failed == 0 {
                         Palette::success()
                     } else {
@@ -197,14 +204,19 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     }
 
     let error: Element<'_, Message> = if let Some(error) = &state.runner.error {
-        text(error).size(11).color(Palette::error()).into()
+        text(error)
+            .size(crate::ui::theme::scaled_px(11.0))
+            .color(Palette::error())
+            .into()
     } else {
         iced::widget::Space::new().height(0).into()
     };
 
     let mut history = column![
         row![
-            text("Past runs").size(13).color(Palette::text()),
+            text("Past runs")
+                .size(crate::ui::theme::scaled_px(13.0))
+                .color(Palette::text()),
             iced::widget::Space::new().width(Length::Fill),
             clear_history,
         ]
@@ -214,7 +226,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     if state.runner.history.is_empty() {
         history = history.push(
             text("No completed runs saved yet.")
-                .size(10)
+                .size(crate::ui::theme::scaled_px(10.0))
                 .color(Palette::text_subtle()),
         );
     }
@@ -233,7 +245,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 run.total,
                 run.id
             ))
-            .size(10),
+            .size(crate::ui::theme::scaled_px(10.0)),
         )
         .padding([4, 6])
         .width(Length::Fill)
@@ -252,10 +264,10 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                         "{} · {} · {} ms",
                         run.id, run.status, summary.duration_ms
                     ))
-                    .size(11)
+                    .size(crate::ui::theme::scaled_px(11.0))
                     .color(Palette::text_muted()),
                     row![
-                        button(text("JSON").size(10))
+                        button(text("JSON").size(crate::ui::theme::scaled_px(10.0)))
                             .padding([4, 7])
                             .style(button::secondary)
                             .on_press(Message::Sidebar(SidebarMsg::Runner(
@@ -263,7 +275,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                                     rustman_service::report::ReportFormat::Json
                                 )
                             ))),
-                        button(text("HTML").size(10))
+                        button(text("HTML").size(crate::ui::theme::scaled_px(10.0)))
                             .padding([4, 7])
                             .style(button::secondary)
                             .on_press(Message::Sidebar(SidebarMsg::Runner(
@@ -271,7 +283,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                                     rustman_service::report::ReportFormat::Html
                                 )
                             ))),
-                        button(text("JUnit").size(10))
+                        button(text("JUnit").size(crate::ui::theme::scaled_px(10.0)))
                             .padding([4, 7])
                             .style(button::secondary)
                             .on_press(Message::Sidebar(SidebarMsg::Runner(
@@ -279,7 +291,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                                     rustman_service::report::ReportFormat::Junit
                                 )
                             ))),
-                        button(text("Rerun failed").size(10))
+                        button(text("Rerun failed").size(crate::ui::theme::scaled_px(10.0)))
                             .padding([4, 7])
                             .style(button::secondary)
                             .on_press_maybe((summary.failed > 0).then_some(Message::Sidebar(
@@ -307,9 +319,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                         "Response for {} · {} {}",
                         entry.id, entry.status, response.body_size
                     ))
-                    .size(11)
+                    .size(crate::ui::theme::scaled_px(11.0))
                     .color(Palette::text_muted()),
-                    text(body).size(10).color(Palette::text()),
+                    text(body)
+                        .size(crate::ui::theme::scaled_px(10.0))
+                        .color(Palette::text()),
                 ]
                 .spacing(4),
             )
@@ -319,7 +333,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
     container(scrollable(
         column![
-            text("Collection Runner").size(16).color(Palette::text()),
+            text("Collection Runner")
+                .size(crate::ui::theme::scaled_px(16.0))
+                .color(Palette::text()),
             pick_list(collections, selected_collection, |choice| {
                 Message::Sidebar(SidebarMsg::Runner(RunnerMsg::CollectionSelected(choice.id)))
             })
@@ -456,7 +472,7 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
     let mut details = column![
         row![
             text(if passed { "PASS" } else { "FAIL" })
-                .size(10)
+                .size(crate::ui::theme::scaled_px(10.0))
                 .color(if passed {
                     Palette::success()
                 } else {
@@ -466,18 +482,18 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
                 "{status} · iteration {} · {} ms",
                 result.iteration, result.duration_ms
             ))
-            .size(10)
+            .size(crate::ui::theme::scaled_px(10.0))
             .color(Palette::text_subtle()),
         ]
         .spacing(6),
         text(format!("{} {}", result.method, result.name))
-            .size(12)
+            .size(crate::ui::theme::scaled_px(12.0))
             .color(Palette::text()),
         text(format!(
             "{} tests passed · {} failed",
             result.tests_passed, result.tests_failed
         ))
-        .size(10)
+        .size(crate::ui::theme::scaled_px(10.0))
         .color(Palette::text_muted()),
     ]
     .spacing(3);
@@ -488,7 +504,7 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
                 if test.passed { "✓" } else { "✗" },
                 test.name
             ))
-            .size(10)
+            .size(crate::ui::theme::scaled_px(10.0))
             .color(if test.passed {
                 Palette::success()
             } else {
@@ -497,28 +513,36 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
         );
     }
     if let Some(error) = &result.script_error {
-        details = details.push(text(error).size(10).color(Palette::error()));
+        details = details.push(
+            text(error)
+                .size(crate::ui::theme::scaled_px(10.0))
+                .color(Palette::error()),
+        );
     }
     if let Some(error) = &result.error {
-        details = details.push(text(error).size(10).color(Palette::error()));
+        details = details.push(
+            text(error)
+                .size(crate::ui::theme::scaled_px(10.0))
+                .color(Palette::error()),
+        );
     }
     for issue in &result.variable_issues {
         details = details.push(
             text(format!("Variable: {issue}"))
-                .size(10)
+                .size(crate::ui::theme::scaled_px(10.0))
                 .color(Palette::warning()),
         );
     }
     for log in &result.logs {
         details = details.push(
             text(format!("{}: {}", log.source.label(), log.text))
-                .size(10)
+                .size(crate::ui::theme::scaled_px(10.0))
                 .color(Palette::text_muted()),
         );
     }
     if let Some(history_id) = &result.history_id {
         details = details.push(
-            button(text("View response").size(10))
+            button(text("View response").size(crate::ui::theme::scaled_px(10.0)))
                 .padding([3, 6])
                 .style(button::secondary)
                 .on_press(Message::Sidebar(SidebarMsg::Runner(

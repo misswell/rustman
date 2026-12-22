@@ -15,8 +15,8 @@ use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
-    SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, Tokens, UI_FONT_MEDIUM, line, line_lg, line_md, line_sm, text_md, text_sm, text_xl,
 };
 use crate::ui::widgets::shortcut_guard::guard_input;
 
@@ -102,8 +102,8 @@ impl<'a> Dialog<'a> {
 
 fn title<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(s)
-        .size(TEXT_XL)
-        .line_height(line(LINE_LG))
+        .size(text_xl())
+        .line_height(line(line_lg()))
         .font(UI_FONT_MEDIUM)
         .color(t.text)
         .into()
@@ -111,8 +111,8 @@ fn title<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Messa
 
 fn paragraph<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(s)
-        .size(TEXT_MD)
-        .line_height(line(LINE_MD))
+        .size(text_md())
+        .line_height(line(line_md()))
         .color(t.on_raised.text_muted)
         .into()
 }
@@ -120,7 +120,7 @@ fn paragraph<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, M
 fn label<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
     container(
         text(s)
-            .size(TEXT_SM)
+            .size(text_sm())
             .font(UI_FONT_MEDIUM)
             .color(t.on_raised.text_muted),
     )
@@ -135,8 +135,8 @@ fn label<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
 fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
     container(
         text(s)
-            .size(TEXT_SM)
-            .line_height(line(LINE_SM))
+            .size(text_sm())
+            .line_height(line(line_sm()))
             .color(color),
     )
     .padding(Padding {
@@ -335,8 +335,11 @@ fn option<'a>(
     let mut content = row![
         tile,
         column![
-            text(title).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
-            text(detail).size(TEXT_SM).color(t.on_raised.text_muted),
+            text(title)
+                .size(text_md())
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            text(detail).size(text_sm()).color(t.on_raised.text_muted),
         ]
         .width(Length::Fill),
     ]
@@ -486,7 +489,7 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let short: String = id.chars().take(7).collect();
     let heading = row![
         title(t, t.tr("Restore commit ", "恢复提交 ")),
-        text(short).size(TEXT_XL).font(MONO).color(t.accent_text),
+        text(short).size(text_xl()).font(MONO).color(t.accent_text),
         title(t, "?"),
     ]
     .align_y(Alignment::Center);
@@ -522,14 +525,14 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
                 rustman_core::text::human_size(head.len()),
                 rustman_core::text::human_size(command.len()),
             ))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(t.on_raised.status.warning),
         );
         body = body.push(Space::new().height(SPACE_MD));
     }
     let shown = scroll::both(
         t,
-        container(text(head).font(MONO).size(TEXT_SM).color(t.text))
+        container(text(head).font(MONO).size(text_sm()).color(t.text))
             .padding([SPACE_MD + 2.0, SPACE_LG]),
     )
     .width(Length::Fill)

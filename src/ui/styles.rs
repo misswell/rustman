@@ -134,7 +134,7 @@ pub fn tip_at<'a, Message: 'a>(
     iced::widget::tooltip(
         content,
         iced::widget::text(label)
-            .size(crate::ui::theme::TEXT_SM)
+            .size(crate::ui::theme::text_sm())
             .color(Palette::text()),
         position,
     )

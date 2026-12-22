@@ -22,7 +22,7 @@ use crate::ui::icons;
 use crate::ui::sidebar::collections::method_label;
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
+    TAB_STRIP_HEIGHT, Tokens, text_caption, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 
@@ -117,8 +117,8 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
         if tab.strip_label.key == key && key != 0 {
             continue;
         }
-        let method = Measured::new(method_text(tab), TEXT_CAPTION, Face::Mono).width();
-        let title = Measured::new(tab_label(tab), TEXT_SM, Face::Regular);
+        let method = Measured::new(method_text(tab), text_caption(), Face::Mono).width();
+        let title = Measured::new(tab_label(tab), text_sm(), Face::Regular);
         let (width, budget) = tab_geometry(method, title.width());
         let fitted = title.fitted(budget);
         tab.strip_label = StripLabel {
@@ -336,12 +336,12 @@ fn tab_view<'a>(
             on_baseline(
                 text(method_text(tab))
                     .font(MONO)
-                    .size(TEXT_CAPTION)
+                    .size(text_caption())
                     .color(method_color),
-                baseline_shift(TEXT_SM, Face::Regular, TEXT_CAPTION, Face::Mono),
+                baseline_shift(text_sm(), Face::Regular, text_caption(), Face::Mono),
             ),
             text(label.text.as_str())
-                .size(TEXT_SM)
+                .size(text_sm())
                 .wrapping(iced_core::text::Wrapping::None)
                 .width(Length::Fill),
             end,
@@ -434,7 +434,7 @@ fn close_button<'a>(
     active: bool,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
-    let x = button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
+    let x = button(container(icons::close().size(text_sm())).center(Length::Fill))
         .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
         .width(END_SLOT)
         .height(END_SLOT)
@@ -520,10 +520,10 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
                 let method = on_baseline(
                     method_label(
                         &method_text(tab),
-                        TEXT_CAPTION,
+                        text_caption(),
                         t.on_raised.methods.for_method(method_name(tab)),
                     ),
-                    baseline_shift(TEXT_SM + 1.0, Face::Regular, TEXT_CAPTION, Face::Mono),
+                    baseline_shift(text_sm() + 1.0, Face::Regular, text_caption(), Face::Mono),
                 );
                 Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
                     .lead(method)
@@ -559,8 +559,8 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     }
     let field = button(
         row![
-            container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text(t.tr("Search or run command", "搜索或运行命令")).size(TEXT_SM),
+            container(icons::search().size(text_md() + 1.0)).center(ICON_LG),
+            text(t.tr("Search or run command", "搜索或运行命令")).size(text_sm()),
             Space::new().width(Length::Fill),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]
@@ -593,7 +593,7 @@ const PALETTE_KEYS: &str = "Ctrl K";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::sidebar::collections::{METHOD_COLUMN, short_method};
+    use crate::ui::sidebar::collections::{method_column, short_method};
 
     fn tab_with_url(url: &str) -> RequestTabState {
         let mut tab = RequestTabState::new();
@@ -734,12 +734,12 @@ mod tests {
     fn the_open_tabs_menu_fits_every_method_with_a_gap() {
         for method in crate::domain::request::HttpMethod::all() {
             let label =
-                Measured::new(short_method(method.as_str()), TEXT_CAPTION, Face::Mono).width();
+                Measured::new(short_method(method.as_str()), text_caption(), Face::Mono).width();
             assert!(
-                *METHOD_COLUMN >= label + SPACE_MD,
+                method_column() >= label + SPACE_MD,
                 "{} leaves {:.1}px",
                 method.as_str(),
-                *METHOD_COLUMN - label
+                method_column() - label
             );
         }
     }

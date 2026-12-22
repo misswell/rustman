@@ -13,7 +13,7 @@ use crate::{
     ui::{
         components::selectable_text,
         icons,
-        theme::{MONO, Palette, SPACE_LG, SPACE_XS, TEXT_CAPTION, TEXT_LG, TEXT_SM},
+        theme::{MONO, Palette, SPACE_LG, SPACE_XS, text_caption, text_lg, text_sm},
     },
 };
 
@@ -55,7 +55,7 @@ fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a
     let body: Element<Message> = if tab.viewer_processing {
         container(
             text(Palette::tokens().tr("Parsing…", "正在解析…"))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .color(Palette::text_subtle()),
         )
         .padding([8, 12])
@@ -102,7 +102,7 @@ fn inspect_bar(tab: &RequestTabState) -> Element<'_, Message> {
         } else {
             t.tr("Raw", "原文")
         })
-        .size(TEXT_CAPTION),
+        .size(text_caption()),
     )
     .style(crate::ui::styles::ghost_button)
     .on_press(Message::Response(ResponseMsg::Inspect(Action::Raw(!raw))));
@@ -110,19 +110,19 @@ fn inspect_bar(tab: &RequestTabState) -> Element<'_, Message> {
     if json {
         bar = bar
             .push(
-                button(text(t.tr("Tree", "树形")).size(TEXT_CAPTION))
+                button(text(t.tr("Tree", "树形")).size(text_caption()))
                     .style(crate::ui::styles::ghost_button)
                     .on_press(Message::Response(ResponseMsg::Inspect(Action::Tree))),
             )
             .push(
-                button(text(t.tr("Diff", "对比")).size(TEXT_CAPTION))
+                button(text(t.tr("Diff", "对比")).size(text_caption()))
                     .style(crate::ui::styles::ghost_button)
                     .on_press(Message::Response(ResponseMsg::Inspect(Action::Diff))),
             );
     }
     if tab.inspector.panel.is_some() {
         bar = bar.push(
-            button(text(t.tr("Close inspector", "关闭检查器")).size(TEXT_CAPTION))
+            button(text(t.tr("Close inspector", "关闭检查器")).size(text_caption()))
                 .style(crate::ui::styles::ghost_button)
                 .on_press(Message::Response(ResponseMsg::Inspect(Action::Raw(false)))),
         );
@@ -149,7 +149,7 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
                 "No earlier response is available to compare.",
                 "没有可用于对比的旧响应。",
             ))
-            .size(TEXT_CAPTION),
+            .size(text_caption()),
         );
     }
     if let Some(choices) = &panel.choices
@@ -157,7 +157,7 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
     {
         for choice in choices {
             content = content.push(
-                button(text(choice.to_string()).size(TEXT_CAPTION))
+                button(text(choice.to_string()).size(text_caption()))
                     .style(crate::ui::styles::ghost_button)
                     .on_press(Message::Response(ResponseMsg::Inspect(Action::Compare(
                         choice.id.clone(),
@@ -180,7 +180,7 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
                         content = content.push(
                             button(
                                 text(format!("{}{}", "  ".repeat(line.depth), line.label))
-                                    .size(TEXT_CAPTION),
+                                    .size(text_caption()),
                             )
                             .style(crate::ui::styles::ghost_button)
                             .on_press(Message::Response(
@@ -196,7 +196,7 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
                         };
                         content = content.push(
                             text(format!("{}{}", "  ".repeat(line.depth), line.label))
-                                .size(TEXT_CAPTION)
+                                .size(text_caption())
                                 .color(color),
                         );
                     }
@@ -207,7 +207,7 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
                             "Output is truncated at the safety limit.",
                             "输出已达到安全上限并截断。",
                         ))
-                        .size(TEXT_CAPTION)
+                        .size(text_caption())
                         .color(t.on_raised.status.warning),
                     );
                 }
@@ -217,10 +217,10 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
                     let next = Action::Page((page + 1).min(pages.saturating_sub(1)));
                     content = content.push(
                         row![
-                            button(text(t.tr("Previous", "上一页")).size(TEXT_CAPTION))
+                            button(text(t.tr("Previous", "上一页")).size(text_caption()))
                                 .on_press(Message::Response(ResponseMsg::Inspect(prev))),
-                            text(format!("{} / {pages}", page + 1)).size(TEXT_CAPTION),
-                            button(text(t.tr("Next", "下一页")).size(TEXT_CAPTION))
+                            text(format!("{} / {pages}", page + 1)).size(text_caption()),
+                            button(text(t.tr("Next", "下一页")).size(text_caption()))
                                 .on_press(Message::Response(ResponseMsg::Inspect(next))),
                         ]
                         .spacing(SPACE_XS),
@@ -256,7 +256,7 @@ fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
                 };
                 content = content.push(
                     text(message)
-                        .size(TEXT_CAPTION)
+                        .size(text_caption())
                         .color(t.on_raised.status.error),
                 );
             }
@@ -303,15 +303,18 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
     }
     let page = tab.viewer_page;
     let step = |icon: text::Text<'a>, enabled: bool, msg: ResponseMsg| {
-        button(icon.size(11).color(Palette::text_muted()))
-            .padding([4, 6])
-            .style(crate::ui::styles::ghost_button)
-            .on_press_maybe(enabled.then_some(Message::Response(msg)))
+        button(
+            icon.size(crate::ui::theme::scaled_px(11.0))
+                .color(Palette::text_muted()),
+        )
+        .padding([4, 6])
+        .style(crate::ui::styles::ghost_button)
+        .on_press_maybe(enabled.then_some(Message::Response(msg)))
     };
     Some(
         container(
             row![
-                text(note).size(TEXT_CAPTION).color(Palette::warning()),
+                text(note).size(text_caption()).color(Palette::warning()),
                 Space::new().width(Length::Fill),
                 step(icons::arrow_left(), page > 0, ResponseMsg::ViewerPagePrev),
                 step(
@@ -351,7 +354,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
         // Fallback only: `FindKeys` handles Enter itself so it can tell
         // Shift+Enter apart.
         .on_submit(Message::Response(ResponseMsg::SearchNext))
-        .size(TEXT_SM)
+        .size(text_sm())
         .padding([3, 8])
         .width(Length::Fixed(240.0))
         .style(crate::ui::styles::field_input),
@@ -359,7 +362,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
 
     let counter: Element<Message> = match search.counter() {
         Some(label) => text(label)
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(if search.no_results() {
                 Palette::error()
             } else {
@@ -371,7 +374,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
 
     let case_on = search.case_sensitive;
     let case_toggle = crate::ui::styles::tip(
-        button(text("Aa").size(TEXT_SM).font(MONO))
+        button(text("Aa").size(text_sm()).font(MONO))
             .on_press(Message::Response(ResponseMsg::SearchToggleCase))
             .padding([2, 6])
             .style(move |theme, status| {
@@ -390,7 +393,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
     );
 
     let step_button = |icon: text::Text<'static>, msg: ResponseMsg, label: &str| {
-        let btn = button(icon.size(11))
+        let btn = button(icon.size(crate::ui::theme::scaled_px(11.0)))
             .padding([4, 6])
             .style(crate::ui::styles::ghost_button);
         let btn = if has_matches {
@@ -402,7 +405,9 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
     };
 
     let bar = row![
-        icons::search().size(11).color(Palette::text_subtle()),
+        icons::search()
+            .size(crate::ui::theme::scaled_px(11.0))
+            .color(Palette::text_subtle()),
         Element::new(FindKeys { input }),
         case_toggle,
         // Fixed width so the step buttons don't shift as the count changes
@@ -419,7 +424,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
             Palette::tokens().tr("Next match (Enter)", "下一个匹配项 (Enter)")
         ),
         crate::ui::styles::tip(
-            button(icons::close().size(11))
+            button(icons::close().size(crate::ui::theme::scaled_px(11.0)))
                 .on_press(Message::Response(ResponseMsg::SearchClose))
                 .padding([4, 6])
                 .style(crate::ui::styles::ghost_button),
@@ -594,7 +599,7 @@ fn simple_html_view<'a>(tab: &'a RequestTabState, full_body: bool) -> Element<'a
                     "HTML shown as readable text. Open or save the response for the full source.",
                     "HTML 以可读文本显示。打开或保存响应以查看完整源代码。"
                 ))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(Palette::text_subtle()),
                 Space::new().width(Length::Fill),
                 open_action,
@@ -638,7 +643,7 @@ fn open_in_browser_button() -> Element<'static, Message> {
 
 /// Compact text action matching the toolbar's Copy button style.
 fn text_action_button(label: &'static str, msg: Message) -> Element<'static, Message> {
-    button(text(label).size(TEXT_SM).color(Palette::text_muted()))
+    button(text(label).size(text_sm()).color(Palette::text_muted()))
         .on_press(msg)
         .style(|_t, status| {
             let hovered = matches!(status, iced::widget::button::Status::Hovered);
@@ -703,16 +708,16 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
 
     let mut content = column![
         text(Palette::tokens().tr("Binary response", "二进制响应"))
-            .size(TEXT_LG)
+            .size(text_lg())
             .color(Palette::text())
             .font(crate::ui::theme::UI_FONT_MEDIUM),
         Space::new().height(4),
         text(format!("{content_type} · {size_str}"))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(Palette::text_muted()),
         Space::new().height(2),
         text(note.to_owned())
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(Palette::text_subtle()),
     ]
     .align_x(Alignment::Center);
@@ -725,7 +730,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
         content = content.push(Space::new().height(14)).push(
             button(
                 text(Palette::tokens().tr("Save response…", "保存响应…"))
-                    .size(TEXT_SM)
+                    .size(text_sm())
                     .color(Palette::text()),
             )
             .on_press(Message::Response(ResponseMsg::SaveBody))

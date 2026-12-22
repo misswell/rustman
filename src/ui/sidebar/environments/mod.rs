@@ -15,9 +15,9 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{Surface, field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, ICON_LG, ICON_SM, LINE_MD, LINE_SM, MONO, RADIUS_SM, ROW_HEIGHT,
-    SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG,
-    TEXT_MD, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM, line,
+    CONTROL_SM, HAIRLINE, ICON_LG, ICON_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD,
+    SPACE_XL, SPACE_XS, TAB_INDICATOR, TAB_STRIP_HEIGHT, Tokens, UI_FONT, UI_FONT_MEDIUM, line,
+    line_md, line_sm, text_caption, text_lg, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding, guard_input};
@@ -33,8 +33,12 @@ const KEY_PORTION: u16 = 2;
 const VALUE_PORTION: u16 = 3;
 const MENU_WIDTH: f32 = 200.0;
 /// Two lines at rest, six before the editor scrolls its own contents.
-const VALUE_EDITOR_MIN_HEIGHT: f32 = 2.0 * LINE_SM + 2.0 * SPACE_XS;
-const VALUE_EDITOR_MAX_HEIGHT: f32 = 6.0 * LINE_SM + 2.0 * SPACE_XS;
+fn value_editor_min_height() -> f32 {
+    2.0 * line_sm() + 2.0 * SPACE_XS
+}
+fn value_editor_max_height() -> f32 {
+    6.0 * line_sm() + 2.0 * SPACE_XS
+}
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
@@ -70,7 +74,7 @@ fn header<'a>(t: &'static Tokens) -> Element<'a, Message> {
     container(
         row![
             text(t.tr("Environments", "环境"))
-                .size(TEXT_LG)
+                .size(text_lg())
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
@@ -114,7 +118,7 @@ fn environment_row<'a>(
             .center_y(DISCLOSURE),
         Space::new().width(SPACE_XS),
         text(env.name.as_str())
-            .size(TEXT_MD)
+            .size(text_md())
             .font(if env.is_active {
                 UI_FONT_MEDIUM
             } else {
@@ -128,10 +132,10 @@ fn environment_row<'a>(
     if env.is_active {
         content = content.push(on_baseline(
             text(t.tr("Active", "当前使用"))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .font(UI_FONT_MEDIUM)
                 .color(t.accent_text),
-            baseline_shift(TEXT_MD, Face::Medium, TEXT_CAPTION, Face::Medium),
+            baseline_shift(text_md(), Face::Medium, text_caption(), Face::Medium),
         ));
     }
     let active = env.is_active;
@@ -252,8 +256,8 @@ fn rename_row<'a>(t: &'static Tokens, editor: &'a text_editor::Content) -> Eleme
             .on_action(|action| Message::Sidebar(SidebarMsg::RenameEditorAction(action)))
             .key_binding(rename_key_binding)
             .font(UI_FONT)
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .padding([2.0, SPACE_XS + 2.0])
             .wrapping(iced_core::text::Wrapping::WordOrGlyph)
             .style(move |_, status| text_editor::Style {
@@ -317,12 +321,12 @@ fn variables<'a>(
 ) -> Element<'a, Message> {
     let columns = row![
         text(t.tr("Variable", "变量"))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .font(UI_FONT_MEDIUM)
             .color(t.text_muted)
             .width(Length::FillPortion(KEY_PORTION)),
         text(t.tr("Value", "值"))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .font(UI_FONT_MEDIUM)
             .color(t.text_muted)
             .width(Length::FillPortion(VALUE_PORTION)),
@@ -345,7 +349,7 @@ fn variables<'a>(
     let add = iced::widget::button(
         row![
             icons::plus().size(ICON_SM),
-            text(t.tr("Add variable", "添加变量")).size(TEXT_SM)
+            text(t.tr("Add variable", "添加变量")).size(text_sm())
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
@@ -381,7 +385,7 @@ fn variable_row<'a>(
     let id = variable.id.as_str();
     let cell = |placeholder: &'static str, value: &'a str| {
         text_input(placeholder, value)
-            .size(TEXT_SM)
+            .size(text_sm())
             .font(MONO)
             .padding([SPACE_XS, SPACE_XS + 2.0])
             .style(move |_, status| field::cell(t, status))
@@ -404,12 +408,12 @@ fn variable_row<'a>(
     let value_cell = container(
         text_editor(variable.editor())
             .placeholder(t.tr("value", "值"))
-            .size(TEXT_SM)
+            .size(text_sm())
             .font(MONO)
-            .line_height(line(LINE_SM))
+            .line_height(line(line_sm()))
             .padding([SPACE_XS, SPACE_XS + 2.0])
-            .min_height(VALUE_EDITOR_MIN_HEIGHT)
-            .max_height(VALUE_EDITOR_MAX_HEIGHT)
+            .min_height(value_editor_min_height())
+            .max_height(value_editor_max_height())
             .style(move |_, status| value_editor_style(t, status))
             .key_binding({
                 let env_id = env_id.to_owned();
@@ -506,10 +510,10 @@ fn empty_state<'a>(t: &'static Tokens) -> Element<'a, Message> {
     .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         column![
-            text(t.tr("No environments yet", "还没有环境")).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t.tr("No environments yet", "还没有环境")).size(text_md()).line_height(line(line_md())).font(UI_FONT_MEDIUM).color(t.text),
             text(t.tr("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies.", "环境用于保存变量，例如 base_url。可在 URL、参数、请求头和请求体中使用 {{base_url}}。"))
-                .size(TEXT_SM)
-                .line_height(line(LINE_SM))
+                .size(text_sm())
+                .line_height(line(line_sm()))
                 .color(t.text_muted),
             Space::new().height(SPACE_XS),
             create,

@@ -77,7 +77,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
 mod tests {
     use super::*;
     use crate::domain::request::KeyValue;
-    use crate::ui::theme::{TABLE_ROW_HEIGHT, TEXT_MD, UI_FONT};
+    use crate::ui::theme::{TABLE_ROW_HEIGHT, UI_FONT, text_md};
     use iced::advanced::renderer::Headless;
     use iced::advanced::widget::operation::{self, Operation, Outcome};
     use iced::{Pixels, Rectangle, Size};
@@ -125,7 +125,7 @@ mod tests {
         let t = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");

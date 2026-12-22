@@ -13,7 +13,7 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
-use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::theme::{SPACE_XS, Tokens, text_sm};
 
 const TABS: [(RequestTab, &str, &str); 6] = [
     (RequestTab::Params, "Params", "参数"),
@@ -131,7 +131,7 @@ fn body_controls<'a>(
 fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> Element<'a, Message> {
     let trigger = menu::trigger(
         t,
-        text(body_type_label(&tab.body_type, t)).size(TEXT_SM),
+        text(body_type_label(&tab.body_type, t)).size(text_sm()),
         open,
     )
     .on_press(Message::App(AppMsg::MenuToggled(MenuId::BodyType)));

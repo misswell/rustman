@@ -3,7 +3,7 @@
 use crate::app::AppState;
 use crate::message::{Message, SidebarMsg};
 use crate::state::postman::{Editor, Field, PostmanMsg as Msg, Template};
-use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, Tokens, text_sm};
 use crate::ui::widgets::shortcut_guard::editor_binding;
 use iced::widget::{Space, button, column, container, row, text, text_editor};
 use iced::{Element, Length};
@@ -27,7 +27,7 @@ pub(in crate::ui::layout) fn view<'a>(
         .iter()
         .fold(row![].spacing(SPACE_XS), |row, &(field, label)| {
             row.push(
-                button(text(label).size(TEXT_SM))
+                button(text(label).size(text_sm()))
                     .style(crate::ui::styles::ghost_button)
                     .on_press(message(Msg::Select(field))),
             )
@@ -59,7 +59,7 @@ pub(in crate::ui::layout) fn view<'a>(
     let mut controls = row![tab_bar].spacing(SPACE_MD);
     if field_tabs && draft.content.is_none() {
         controls = controls.push(
-            button(text(t.tr("Reveal", "显示")).size(TEXT_SM)).on_press(message(Msg::Reveal)),
+            button(text(t.tr("Reveal", "显示")).size(text_sm())).on_press(message(Msg::Reveal)),
         );
     }
 
@@ -67,24 +67,24 @@ pub(in crate::ui::layout) fn view<'a>(
         Some(content) if editor.visible => text_editor(content)
             .key_binding(editor_binding)
             .font(MONO)
-            .size(TEXT_SM)
+            .size(text_sm())
             .height(Length::Fixed(340.0))
             .on_action(|action| message(Msg::Edit(action)))
             .into(),
         Some(content) => text_editor(content)
             .key_binding(editor_binding)
             .font(MONO)
-            .size(TEXT_SM)
+            .size(text_sm())
             .height(Length::Fixed(340.0))
             .into(),
         None => container(
             column![
-                text(t.tr("This section is hidden.", "此部分已隐藏。")).size(TEXT_SM),
+                text(t.tr("This section is hidden.", "此部分已隐藏。")).size(text_sm()),
                 text(t.tr(
                     "Reveal it only when nobody is looking over your shoulder.",
                     "仅在无人旁观时显示。"
                 ))
-                .size(TEXT_SM),
+                .size(text_sm()),
             ]
             .spacing(SPACE_XS),
         )
@@ -96,7 +96,7 @@ pub(in crate::ui::layout) fn view<'a>(
     if draft.content.is_some() {
         for (label, template) in templates_for(editor.selected, t) {
             templates = templates
-                .push(button(text(label).size(TEXT_SM)).on_press(message(Msg::Insert(template))));
+                .push(button(text(label).size(text_sm())).on_press(message(Msg::Insert(template))));
         }
     }
     let error = editor

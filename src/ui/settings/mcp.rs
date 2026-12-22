@@ -5,7 +5,7 @@ use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::{Surface, field};
 use crate::ui::theme::{
-    CONTROL_MD, MONO, RADIUS_SM, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_SM, Tokens,
+    CONTROL_MD, MONO, RADIUS_SM, SPACE_MD, SPACE_XL, SPACE_XS, Tokens, text_sm,
 };
 use crate::ui::widgets::shortcut_guard::guard_input;
 
@@ -18,7 +18,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         text_input("7799", &state.mcp_http_port_text)
             .on_input(|value| Message::Settings(SettingsMsg::McpHttpPortChanged(value)))
             .on_submit(Message::Settings(SettingsMsg::McpHttpPortApplied))
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS + 1.0, SPACE_MD])
             .width(PORT_FIELD)
             .style(move |_, status| field::field_on(t, status, Surface::Raised)),
@@ -26,7 +26,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let denied = guard_input(
         text_input("internal.corp, 10.0.0.8", &state.mcp_denied_hosts_text)
             .on_input(|value| Message::Settings(SettingsMsg::McpDeniedHostsChanged(value)))
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS + 1.0, SPACE_MD])
             .width(Length::Fill)
             .style(move |_, status| field::field_on(t, status, Surface::Raised)),
@@ -133,9 +133,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     column![
                         row![
                             switch(t, state.mcp_allow_private, Message::Settings(SettingsMsg::McpAllowPrivateToggled(!state.mcp_allow_private))),
-                            text(t.tr("Allow private", "允许私有网络")).size(TEXT_SM),
+                            text(t.tr("Allow private", "允许私有网络")).size(text_sm()),
                             switch(t, state.mcp_allow_public, Message::Settings(SettingsMsg::McpAllowPublicToggled(!state.mcp_allow_public))),
-                            text(t.tr("Allow public", "允许公共网络")).size(TEXT_SM),
+                            text(t.tr("Allow public", "允许公共网络")).size(text_sm()),
                         ]
                         .spacing(SPACE_MD)
                         .align_y(iced::Alignment::Center),
@@ -149,7 +149,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t,
             t.tr("Client configuration", "客户端配置"),
             t.tr("For clients that accept mcpServers JSON. This command starts rustman-mcp and connects to the open RustmanX window.", "适用于接受 mcpServers JSON 的客户端。该命令会启动 rustman-mcp 并连接到已打开的 RustmanX 窗口。"),
-            button(text(t.tr("Copy JSON configuration", "复制 JSON 配置")).size(TEXT_SM))
+            button(text(t.tr("Copy JSON configuration", "复制 JSON 配置")).size(text_sm()))
                 .on_press(Message::Settings(SettingsMsg::McpCopyConfig))
                 .padding([SPACE_XS + 2.0, SPACE_MD])
                 .style(move |_, _| button::Style {
@@ -164,15 +164,15 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t.tr("Status and calls", "状态与调用"),
             t.tr("Recent calls served by this window.", "此窗口最近处理的 MCP 调用。"),
             column![
-                text(socket_status).size(TEXT_SM).color(t.on_raised.text_muted),
-                text(http_status).size(TEXT_SM).color(t.on_raised.text_muted),
+                text(socket_status).size(text_sm()).color(t.on_raised.text_muted),
+                text(http_status).size(text_sm()).color(t.on_raised.text_muted),
                 text(clients_text)
-                    .size(TEXT_SM)
+                    .size(text_sm())
                     .font(MONO)
                     .color(t.on_raised.text_muted),
                 container(
                     text(log_text)
-                        .size(TEXT_SM)
+                        .size(text_sm())
                         .font(MONO)
                         .color(t.text)
                 )
@@ -202,7 +202,7 @@ fn permission_button<'a>(
 ) -> Element<'a, Message> {
     let selected = state.mcp_permission_mode == mode;
     let t = state.tokens();
-    button(text(label).size(TEXT_SM))
+    button(text(label).size(text_sm()))
         .on_press(Message::Settings(SettingsMsg::McpPermissionChanged(
             mode.to_owned(),
         )))

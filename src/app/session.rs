@@ -65,6 +65,8 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         request_width: state.window_prefs.request_width,
         request_height: state.window_prefs.request_height,
         ui_scale: state.ui_scale,
+        font_scale: state.font_scale,
+        ui_font: state.ui_font,
         default_timeout_ms: state.default_timeout_ms,
         preview_limit_mb: state.preview_limit_mb,
         global_pre_request_script: state.global_pre_request_editor.text(),
@@ -124,6 +126,10 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     } else {
         crate::state::session::default_ui_scale()
     };
+    state.font_scale = crate::ui::theme::clamp_font_scale(sess.font_scale);
+    state.ui_font = sess.ui_font;
+    crate::ui::theme::set_font_scale(state.font_scale);
+    crate::ui::theme::set_ui_font(state.ui_font);
     state.preview_limit_mb = sess.preview_limit_mb.clamp(1, 10);
     state.default_timeout_ms = sess.default_timeout_ms;
     state.default_timeout_text = sess.default_timeout_ms.to_string();
@@ -247,6 +253,16 @@ mod round_trip_tests {
         send(&mut state, language_change);
         send(
             &mut state,
+            Message::Settings(SettingsMsg::FontFamilyChanged(
+                crate::ui::theme::UiFont::Serif,
+            )),
+        );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::FontSizeChanged(1.2)),
+        );
+        send(
+            &mut state,
             Message::Settings(SettingsMsg::LayoutDirectionToggled),
         );
         send(
@@ -360,6 +376,8 @@ mod round_trip_tests {
             crate::ui::i18n::Language::SimplifiedChinese
         );
         assert_eq!(restored.tokens().tr("Settings", "设置"), "设置");
+        assert_eq!(restored.ui_font, crate::ui::theme::UiFont::Serif);
+        assert!((restored.font_scale - 1.2).abs() < 1e-6);
         let fresh_layout =
             crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH;
         assert_eq!(
@@ -438,6 +456,8 @@ mod round_trip_tests {
             v
         };
         assert_eq!(settings(&again), settings(&expected));
+        crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
+        crate::ui::theme::set_font_scale(1.0);
     }
 
     fn restored(sess: &AppSession) -> crate::app::WindowPrefs {
@@ -540,12 +560,21 @@ mod round_trip_tests {
             sidebar_width: 5000.0,
             panel_split: 0,
             ui_scale: f64::NAN,
+            font_scale: f32::NAN,
             ..session_from_state(&state)
         };
         restore_settings(&mut state, &sess);
         assert_eq!(state.sidebar_width, 600.0);
         assert_eq!(state.panel_split, 50);
         assert_eq!(state.ui_scale, 1.0);
+        assert_eq!(state.font_scale, 1.0);
+        let sess = AppSession {
+            font_scale: 9.0,
+            ..session_from_state(&state)
+        };
+        restore_settings(&mut state, &sess);
+        assert_eq!(state.font_scale, crate::ui::theme::MAX_FONT_SCALE);
+        crate::ui::theme::set_font_scale(1.0);
     }
 
     #[test]

@@ -11,8 +11,8 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
-    TEXT_SM, Tokens,
+    CONTROL_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, text_caption,
+    text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -76,7 +76,7 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             &state.collections,
             &state.sidebar.git_removed_names,
         );
-        let label = Measured::new(label, TEXT_MD, Face::Regular);
+        let label = Measured::new(label, text_md(), Face::Regular);
         let fitted = label.fitted(budget);
         list = list.push(
             container(
@@ -107,18 +107,24 @@ fn badge(t: &'static Tokens, change: &str) -> Element<'static, Message> {
     };
     on_baseline(
         text(letter)
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .font(MONO)
             .color(color)
             .width(CONTROL_SM),
-        baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+        baseline_shift(text_md(), Face::Regular, text_caption(), Face::Mono),
     )
 }
 
 fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
     let body = scroll::both(
         t,
-        container(text(diff).size(TEXT_CAPTION).font(MONO).color(t.text_muted)).padding(SPACE_MD),
+        container(
+            text(diff)
+                .size(text_caption())
+                .font(MONO)
+                .color(t.text_muted),
+        )
+        .padding(SPACE_MD),
     )
     .height(DIFF_HEIGHT);
     container(container(body).style(move |_| container::Style {
@@ -141,7 +147,7 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             &state.git_history_search,
         )
         .on_input(|v| Message::Git(GitMsg::HistorySearchChanged(v)))
-        .size(TEXT_SM)
+        .size(text_sm())
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s)),
     );
@@ -187,22 +193,25 @@ fn commit_row<'a>(
 ) -> Element<'a, Message> {
     let hash: String = commit.id.chars().take(SHORT_HASH).collect();
     let ago = time_ago(commit.timestamp, now);
-    let meta_width = Measured::new(hash.as_str(), TEXT_CAPTION, Face::Mono).width()
-        + Measured::new(ago.as_str(), TEXT_CAPTION, Face::Regular).width();
+    let meta_width = Measured::new(hash.as_str(), text_caption(), Face::Mono).width()
+        + Measured::new(ago.as_str(), text_caption(), Face::Regular).width();
     let budget = state.sidebar_width - SPACE_LG - SPACE_MD - 2.0 * SPACE_MD - meta_width;
     let summary = commit.message.trim().lines().next().unwrap_or_default();
-    let label = Measured::new(summary, TEXT_MD, Face::Regular);
+    let label = Measured::new(summary, text_md(), Face::Regular);
     let fitted = label.fitted(budget);
     let base = container(
         row![
             label.view(fitted.as_deref(), t.text, t),
             on_baseline(
-                text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
-                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+                text(hash)
+                    .size(text_caption())
+                    .font(MONO)
+                    .color(t.text_muted),
+                baseline_shift(text_md(), Face::Regular, text_caption(), Face::Mono),
             ),
             on_baseline(
-                text(ago).size(TEXT_CAPTION).color(t.text_subtle),
-                baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+                text(ago).size(text_caption()).color(t.text_subtle),
+                baseline_shift(text_md(), Face::Regular, text_caption(), Face::Regular),
             ),
         ]
         .spacing(SPACE_MD)
@@ -240,7 +249,7 @@ fn commit_row<'a>(
 }
 
 fn note<'a>(t: &'static Tokens, message: &'static str) -> Element<'a, Message> {
-    container(text(message).size(TEXT_SM).color(t.text_muted))
+    container(text(message).size(text_sm()).color(t.text_muted))
         .height(ROW_HEIGHT)
         .padding([0.0, SPACE_LG])
         .align_y(Alignment::Center)

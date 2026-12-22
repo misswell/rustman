@@ -33,6 +33,22 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::LanguageChanged(language) => state.language = language,
         SettingsMsg::LayoutDirectionToggled => state.horizontal_layout = !state.horizontal_layout,
         SettingsMsg::ZoomSelected(scale) => state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM),
+        SettingsMsg::FontFamilyChanged(font) => {
+            if state.ui_font != font {
+                state.ui_font = font;
+                crate::ui::theme::set_ui_font(font);
+            }
+        }
+        SettingsMsg::FontSizeChanged(scale) => {
+            let scale = crate::ui::theme::clamp_font_scale(scale);
+            if (state.font_scale - scale).abs() > f32::EPSILON {
+                state.font_scale = scale;
+                crate::ui::theme::set_font_scale(scale);
+                for tab in &mut state.tabs.tabs {
+                    tab.sync_editor_fonts();
+                }
+            }
+        }
         SettingsMsg::DefaultTimeoutChanged(v) => {
             state.default_timeout_ms = v.trim().parse().unwrap_or(0);
             state.default_timeout_text = v;
@@ -250,6 +266,26 @@ mod tests {
         assert!((state.ui_scale - 1.25).abs() < f64::EPSILON);
         let _ = send(&mut state, SettingsMsg::ZoomSelected(9.0));
         assert!((state.ui_scale - MAX_ZOOM).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn font_choices_apply_and_clamp() {
+        let (mut state, _dir) = app();
+        let _ = send(
+            &mut state,
+            SettingsMsg::FontFamilyChanged(crate::ui::theme::UiFont::Mono),
+        );
+        assert_eq!(state.ui_font, crate::ui::theme::UiFont::Mono);
+        let _ = send(&mut state, SettingsMsg::FontSizeChanged(9.0));
+        assert_eq!(state.font_scale, crate::ui::theme::MAX_FONT_SCALE);
+        assert_eq!(
+            crate::ui::theme::font_scale(),
+            crate::ui::theme::MAX_FONT_SCALE
+        );
+        let _ = send(&mut state, SettingsMsg::FontSizeChanged(0.1));
+        assert_eq!(state.font_scale, crate::ui::theme::MIN_FONT_SCALE);
+        crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
+        crate::ui::theme::set_font_scale(1.0);
     }
 
     #[test]

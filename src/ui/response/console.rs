@@ -11,10 +11,9 @@ use crate::message::{Message, ResponseMsg};
 use crate::state::console::tag_len;
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
-use crate::ui::theme::{MONO, Palette, Tokens, UI_FONT_MEDIUM};
+use crate::ui::theme::{MONO, Palette, Tokens, UI_FONT_MEDIUM, line_sm};
 use crate::ui::widgets::shortcut_guard::editor_binding;
 
-const LINE_HEIGHT: f32 = 20.0;
 const MIN_HEIGHT: f32 = 140.0;
 
 /// Widget id of the console's lines.
@@ -24,7 +23,7 @@ pub const CONSOLE_ID: &str = "script-console";
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, max_height: f32) -> Element<'a, Message> {
     let header = row![
         text(t.tr("Console", "控制台"))
-            .size(11)
+            .size(crate::ui::theme::scaled_px(11.0))
             .color(t.text_muted)
             .font(UI_FONT_MEDIUM),
         Space::new().width(Length::Fill),
@@ -35,13 +34,13 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, max_height: f32) -> Ele
     ]
     .align_y(Alignment::Center);
     let lines = tab.console_editor.line_count().max(1);
-    let height = (lines as f32 * LINE_HEIGHT + 24.0).clamp(MIN_HEIGHT.min(max_height), max_height);
+    let height = (lines as f32 * line_sm() + 24.0).clamp(MIN_HEIGHT.min(max_height), max_height);
     let editor = text_editor(&tab.console_editor)
         .id(CONSOLE_ID)
         .key_binding(editor_binding)
         .on_action(|a| Message::Response(ResponseMsg::ConsoleEdited(a)))
         .font(MONO)
-        .size(12)
+        .size(crate::ui::theme::scaled_px(12.0))
         .height(height)
         .style(|_theme, _status| text_editor::Style {
             background: Background::Color(Palette::surface()),

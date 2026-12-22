@@ -9,7 +9,7 @@ use crate::message::{GitMsg, Message};
 use crate::state::git::GitPrompt;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::theme::{
-    MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, UI_FONT_MEDIUM, text_caption, text_sm,
 };
 
 use super::changes::change_label;
@@ -28,10 +28,12 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         }) => {
             let mut body = column![
                 text(path.display().to_string())
-                    .size(TEXT_CAPTION)
+                    .size(text_caption())
                     .font(MONO)
                     .color(t.text_muted),
-                text(init_note(*entries)).size(TEXT_SM).color(t.text_muted),
+                text(init_note(*entries))
+                    .size(text_sm())
+                    .color(t.text_muted),
             ]
             .spacing(SPACE_XS);
             let mut actions = row![
@@ -52,7 +54,7 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                         "It is inside the repository at {}.",
                         root.display()
                     ))
-                    .size(TEXT_SM)
+                    .size(text_sm())
                     .color(t.text_muted),
                 );
                 actions = actions.push(
@@ -87,7 +89,7 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                 .collect();
             let body = column![
                 text(switch_note(branch, changes.len(), &names))
-                    .size(TEXT_SM)
+                    .size(text_sm())
                     .color(t.text_muted)
             ];
             let actions = row![
@@ -157,7 +159,7 @@ pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
                     "Remove this repository from RustmanX?",
                     "从 RustmanX 移除此仓库？",
                 ),
-                text(note).size(TEXT_SM).color(t.text_muted),
+                text(note).size(text_sm()).color(t.text_muted),
                 actions,
             )
         }
@@ -202,7 +204,7 @@ pub fn changed_upstream<'a>(state: &'a AppState, t: &'static Tokens) -> Element<
         );
         list = list.push(
             column![
-                text(note).size(TEXT_SM).color(t.text_muted),
+                text(note).size(text_sm()).color(t.text_muted),
                 row![
                     button(
                         t,
@@ -244,7 +246,7 @@ pub fn warnings<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         .warnings
         .iter()
         .fold(column![].spacing(SPACE_XS), |list, line| {
-            list.push(text(line.as_str()).size(TEXT_SM).color(t.status.warning))
+            list.push(text(line.as_str()).size(text_sm()).color(t.status.warning))
         });
     container(lines)
         .padding([SPACE_XS, SPACE_LG])
@@ -259,7 +261,10 @@ fn card<'a>(
     actions: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let inner = column![
-        text(title).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
+        text(title)
+            .size(text_sm())
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
         body.into(),
         actions.into()
     ]

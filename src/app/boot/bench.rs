@@ -27,7 +27,7 @@ use crate::services::storage;
 use crate::state::session::AppSession;
 use crate::state::tabs::{RequestTabState, TabManager, TabSnapshot};
 use crate::test_support::bench_data;
-use crate::ui::theme::{MONO, TEXT_MD, UI_FONT};
+use crate::ui::theme::{MONO, UI_FONT, text_md};
 
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../../../assets/fonts/lucide.ttf"),
@@ -125,17 +125,20 @@ fn is_child() -> bool {
 }
 
 fn load_fonts() {
-    let mut fonts = font_system().write().unwrap();
-    for bytes in FONTS {
-        fonts.load_font(std::borrow::Cow::Borrowed(bytes));
+    {
+        let mut fonts = font_system().write().unwrap();
+        for bytes in FONTS {
+            fonts.load_font(std::borrow::Cow::Borrowed(bytes));
+        }
     }
+    crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
 }
 
 fn glyph_width(content: &str) -> f32 {
     let text = text::Text {
         content,
         bounds: Size::INFINITE,
-        size: Pixels(TEXT_MD),
+        size: Pixels(text_md()),
         line_height: text::LineHeight::default(),
         font: MONO,
         align_x: text::Alignment::Left,

@@ -14,7 +14,7 @@ use crate::ui::components::kv_table::{Actions, Row, expanded_value_editor, kv_ta
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
-use crate::ui::theme::{SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
+use crate::ui::theme::{SPACE_XS, Tokens, text_caption, text_sm};
 use crate::ui::widgets::kv_table as bulk;
 
 const CONTENT_TYPE_SUGGESTIONS: &[&str] = &[
@@ -142,11 +142,11 @@ fn auth_suffix<'a>(tab: &RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     if tab.auth_type == AuthType::ApiKey && tab.api_key_location == ApiKeyLocation::Query {
         content = content.push(
             text(t.tr("Query", "查询参数"))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(t.text_muted),
         );
     }
-    let link = icon_button(t, icons::lock().size(TEXT_SM), IconSize::Small)
+    let link = icon_button(t, icons::lock().size(text_sm()), IconSize::Small)
         .on_press(Message::Request(RequestMsg::TabSelected(RequestTab::Auth)));
     content
         .push(tooltip(
@@ -164,7 +164,7 @@ fn auth_suffix<'a>(tab: &RequestTabState, t: &'a Tokens) -> Element<'a, Message>
 fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'a, Message> {
     let trigger = icon_button_toggled(
         t,
-        icons::chevron_down().size(TEXT_SM),
+        icons::chevron_down().size(text_sm()),
         IconSize::Small,
         open,
     )
@@ -199,7 +199,7 @@ fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'
 mod tests {
     use super::*;
     use crate::domain::request::KeyValue;
-    use crate::ui::theme::{TABLE_ROW_HEIGHT, TEXT_MD, UI_FONT};
+    use crate::ui::theme::{TABLE_ROW_HEIGHT, UI_FONT, text_md};
     use iced::advanced::renderer::Headless;
     use iced::advanced::widget::operation::{self, Operation, Outcome};
     use iced::{Pixels, Rectangle, Size};
@@ -239,7 +239,7 @@ mod tests {
         let t = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");
@@ -276,7 +276,7 @@ mod tests {
         let t = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");

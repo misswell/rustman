@@ -19,8 +19,8 @@ use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL,
-    SPACE_LG, SPACE_MD, SPACE_XL, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
+    Tokens, UI_FONT_MEDIUM, line, line_lg, line_md, line_sm, text_lg, text_md, text_sm, text_xl,
 };
 
 const WIDTH: f32 = 880.0;
@@ -110,8 +110,8 @@ fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
     let mut items = column![
         container(
             text(t.tr("Settings", "设置"))
-                .size(TEXT_XL)
-                .line_height(line(LINE_LG))
+                .size(text_xl())
+                .line_height(line(line_lg()))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text)
         )
@@ -142,8 +142,8 @@ fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message
         )
         .center_x(ICON_LG),
         text(page.title(t))
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .color(if on { t.text } else { r.text_muted }),
     ]
     .spacing(SPACE_MD)
@@ -178,8 +178,8 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         .on_press(Message::Settings(SettingsMsg::Closed));
     let head = row![
         text(page.title(t))
-            .size(TEXT_LG)
-            .line_height(line(LINE_LG))
+            .size(text_lg())
+            .line_height(line(line_lg()))
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         Space::new().width(Length::Fill),
@@ -245,8 +245,8 @@ fn section<'a>(
 /// 13/20 body text.
 fn body_text<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
     text(s)
-        .size(TEXT_MD)
-        .line_height(line(LINE_MD))
+        .size(text_md())
+        .line_height(line(line_md()))
         .color(t.text)
 }
 
@@ -256,8 +256,8 @@ pub(crate) fn hint<'a>(
     s: impl iced::widget::text::IntoFragment<'a>,
 ) -> iced::widget::Text<'a> {
     text(s)
-        .size(TEXT_SM)
-        .line_height(line(LINE_SM))
+        .size(text_sm())
+        .line_height(line(line_sm()))
         .color(t.on_raised.text_muted)
 }
 

@@ -8,7 +8,7 @@ use crate::message::{AppMsg, Message};
 use crate::ui::components::tooltip::tooltip_at;
 use crate::ui::icons;
 use crate::ui::theme::{
-    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, TEXT_SM, Tokens,
+    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, Tokens, text_sm,
 };
 use crate::ui::widgets::toast_timer::toast_timer;
 
@@ -93,16 +93,16 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
     let first_line = msg.lines().next().unwrap_or("").trim_end();
     let multi_line = msg.lines().nth(1).is_some();
     let mut line = row![
-        glyph.size(TEXT_SM).color(color),
+        glyph.size(text_sm()).color(color),
         text(first_line)
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(color)
             .wrapping(iced_core::text::Wrapping::None),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
     if multi_line {
-        line = line.push(text("…").size(TEXT_SM).color(color));
+        line = line.push(text("…").size(text_sm()).color(color));
     }
     if multi_line || msg.len() > LONG_MESSAGE {
         tooltip_at(
@@ -124,8 +124,8 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
     if let Some(branch) = &state.git_branch {
         left = left.push(
             row![
-                icons::git_branch().size(TEXT_SM),
-                text(branch.as_str()).size(TEXT_SM),
+                icons::git_branch().size(text_sm()),
+                text(branch.as_str()).size(text_sm()),
             ]
             .spacing(SPACE_XS + 2.0)
             .align_y(Alignment::Center),

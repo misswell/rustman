@@ -11,8 +11,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{Surface, card, tooltip::shortcut};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
-    SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, Tokens, UI_FONT_MEDIUM, line, line_lg, line_md, text_md, text_sm, text_xl,
 };
 
 const LOGO: &[u8] = include_bytes!("../../public/rustman-logo.svg");
@@ -33,16 +33,16 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             .height(CONTROL_LG),
         column![
             text(t.tr("Get started", "开始使用"))
-                .size(TEXT_XL)
-                .line_height(line(LINE_LG))
+                .size(text_xl())
+                .line_height(line(line_lg()))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             text(t.tr(
                 "Everything stays on this machine. No account, no telemetry.",
                 "所有数据都保存在本机。无需账号，也不会收集遥测数据。"
             ))
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .color(t.text_muted),
         ],
     ]
@@ -101,7 +101,7 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             icons::play(),
             t.tr("Try a sample request", "试用示例请求"),
             text(format!("GET {SAMPLE_URL}"))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .font(MONO)
                 .color(t.text_muted)
                 .into(),
@@ -122,7 +122,7 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
                 "searches requests and runs any command",
                 "搜索请求并运行命令"
             ))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
@@ -160,7 +160,7 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
 }
 
 fn detail<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
-    text(s).size(TEXT_SM).color(t.text_muted).into()
+    text(s).size(text_sm()).color(t.text_muted).into()
 }
 
 fn action<'a>(
@@ -187,8 +187,8 @@ fn action<'a>(
         tile,
         column![
             text(title)
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
+                .size(text_md())
+                .line_height(line(line_md()))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             detail

@@ -48,9 +48,13 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 fn script_section_header<'a>(title: &'a str, hint: &'a str) -> Element<'a, Message> {
     container(
         row![
-            text(title).size(11).color(Palette::text_muted()),
+            text(title)
+                .size(crate::ui::theme::scaled_px(11.0))
+                .color(Palette::text_muted()),
             Space::new().width(Length::Fill),
-            text(hint).size(10).color(Palette::text_subtle()),
+            text(hint)
+                .size(crate::ui::theme::scaled_px(10.0))
+                .color(Palette::text_subtle()),
         ]
         .align_y(iced::Alignment::Center)
         .padding([4, 10]),

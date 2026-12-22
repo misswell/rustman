@@ -9,7 +9,7 @@ use crate::message::{Message, SidebarMsg};
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::menu::panel_style;
-use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::theme::{SPACE_LG, SPACE_MD, SPACE_XS, Tokens, text_sm};
 
 /// `panel` with the toast over its bottom edge while an undo is offered.
 /// The layer is always there so the panel's widget state survives it.
@@ -32,7 +32,7 @@ fn card<'a>(t: &'a Tokens, name: &'a str) -> Element<'a, Message> {
         t.tr("Deleted '{name}'", "已删除“{name}”")
             .replace("{name}", name),
     )
-    .size(TEXT_SM)
+    .size(text_sm())
     .color(t.text)
     .width(Length::Fill)
     .wrapping(iced_core::text::Wrapping::None);

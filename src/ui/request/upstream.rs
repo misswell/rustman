@@ -6,7 +6,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 use crate::message::{GitMsg, Message};
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::hairline;
-use crate::ui::theme::{HAIRLINE, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, TEXT_SM, Tokens};
+use crate::ui::theme::{HAIRLINE, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, Tokens, text_sm};
 
 /// One table row high, the notice offers to take Git's version or keep the
 /// edits in the tab.
@@ -30,7 +30,7 @@ pub fn view<'a>(tab_id: &'a str, t: &'a Tokens) -> Element<'a, Message> {
             "Git brought in a newer version of this request.",
             "Git 引入了此请求的新版本。"
         ))
-        .size(TEXT_SM)
+        .size(text_sm())
         .color(t.text),
         Space::new().width(Length::Fill),
         keep,

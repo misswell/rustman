@@ -7,7 +7,7 @@ use crate::message::Message;
 use crate::ui::components::Surface;
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::tooltip::shortcut;
-use crate::ui::theme::{CONTROL_LG, TEXT_MD, Tokens};
+use crate::ui::theme::{CONTROL_LG, Tokens, text_md};
 
 use super::rule;
 
@@ -57,7 +57,7 @@ pub fn view<'a>(t: &'static Tokens) -> Element<'a, Message> {
             container(
                 row![
                     text(t.tr(action, chinese))
-                        .size(TEXT_MD)
+                        .size(text_md())
                         .color(t.text)
                         .width(Length::Fill),
                     kbd(t, KeyCap::Text(keys), Surface::Raised),

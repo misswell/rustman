@@ -21,8 +21,8 @@ use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS,
-    TABLE_ROW_HEIGHT, TEXT_SM, Tokens, UI_FONT, line,
+    CONTROL_LG, HAIRLINE, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS,
+    TABLE_ROW_HEIGHT, Tokens, UI_FONT, line, line_sm, text_sm,
 };
 use crate::ui::widgets::focus_watch::focus_watch;
 use crate::ui::widgets::shortcut_guard::{editor_binding, guard_input};
@@ -103,8 +103,8 @@ pub fn kv_table<'a, M: Clone + 'a>(
         content = content.push(
             container(
                 text(help)
-                    .size(TEXT_SM)
-                    .line_height(line(LINE_SM))
+                    .size(text_sm())
+                    .line_height(line(line_sm()))
                     .color(t.text_muted),
             )
             .padding(SPACE_LG),
@@ -135,16 +135,16 @@ pub fn expanded_value_editor<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let id = value_editor_id(row_id);
     responsive(move |size| {
-        let lines = text_area::wrapped_lines(&value, size.width - 2.0 * SPACE_MD - 2.0, TEXT_SM);
-        let height = (LINE_SM * lines as f32 + 2.0 * SPACE_XS).min(VALUE_MAX_HEIGHT);
+        let lines = text_area::wrapped_lines(&value, size.width - 2.0 * SPACE_MD - 2.0, text_sm());
+        let height = (line_sm() * lines as f32 + 2.0 * SPACE_XS).min(VALUE_MAX_HEIGHT);
         let editor = text_editor(content)
             .id(id.clone())
             .key_binding(editor_binding)
             .on_action(move |action| edited(row_id.to_owned(), action))
             .placeholder("Value")
             .font(MONO)
-            .size(TEXT_SM)
-            .line_height(line(LINE_SM))
+            .size(text_sm())
+            .line_height(line(line_sm()))
             .height(Length::Fixed(height))
             .padding([SPACE_XS, SPACE_MD])
             .wrapping(Wrapping::WordOrGlyph)
@@ -397,7 +397,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         columns(t, check.into(), key, value_cell.into(), expanded),
         expanded,
     );
-    let remove = icon_button(t, icons::close().size(TEXT_SM), IconSize::Small)
+    let remove = icon_button(t, icons::close().size(text_sm()), IconSize::Small)
         .on_press_with(move || (a.remove)(id.to_owned()));
     let remove = tooltip(t, remove, "Remove", None);
     let tinted = hover_box(base, move |hovered| container::Style {
@@ -531,7 +531,7 @@ fn cell<'a, M: Clone + 'a>(
             .on_input(on_input)
             .on_paste(move |s| paste(on_input(s)))
             .font(font)
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([0.0, SPACE_MD])
             .style(move |_, status| field::cell(t, status)),
     )

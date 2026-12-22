@@ -8,7 +8,7 @@ use crate::ui::components::tooltip::tooltip;
 use crate::ui::components::{Surface, field};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens,
+    CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XL, SPACE_XS, Tokens, text_caption, text_sm,
 };
 use crate::ui::widgets::shortcut_guard::guard_input;
 
@@ -48,7 +48,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 toggle(t.tr("Force TLS 1.3", "强制使用 TLS 1.3"), t.tr("Pin the handshake to TLS 1.3.", "将握手固定为 TLS 1.3。"), tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
             ],
         ),
-        text(t.tr("TLS options apply to the next request.", "TLS 选项从下次请求开始生效。")).size(TEXT_SM).color(t.on_raised.text_muted),
+        text(t.tr("TLS options apply to the next request.", "TLS 选项从下次请求开始生效。")).size(text_sm()).color(t.on_raised.text_muted),
         client_certificates(state, t),
     ]
     .spacing(SPACE_XL)
@@ -61,7 +61,7 @@ fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'
     let draft = &state.client_certificate_draft;
     let input = |placeholder: &'static str, value: &str, kind, editable: bool| {
         let input = text_input(placeholder, value)
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS + 1.0, SPACE_MD])
             .style(move |_, status| field::field_on(t, status, Surface::Raised));
         guard_input(if editable {
@@ -79,11 +79,11 @@ fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'
     for (index, item) in state.client_certificates.iter().enumerate() {
         content = content.push(
             row![
-                text(item.origin()).size(TEXT_SM).width(Length::Fill),
-                button(text(t.tr("Edit", "编辑")).size(TEXT_SM))
+                text(item.origin()).size(text_sm()).width(Length::Fill),
+                button(text(t.tr("Edit", "编辑")).size(text_sm()))
                     .on_press(Message::Settings(SettingsMsg::ClientCertificateEdit(index)))
                     .style(button::secondary),
-                button(text(t.tr("Remove", "移除")).size(TEXT_SM))
+                button(text(t.tr("Remove", "移除")).size(text_sm()))
                     .on_press(Message::Settings(SettingsMsg::ClientCertificateRemove(
                         index
                     )))
@@ -94,13 +94,13 @@ fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'
         );
     }
     let mut controls = row![
-        button(text(t.tr("Save certificate", "保存证书")).size(TEXT_SM))
+        button(text(t.tr("Save certificate", "保存证书")).size(text_sm()))
             .on_press(Message::Settings(SettingsMsg::ClientCertificateSave)),
     ]
     .spacing(SPACE_XS);
     if draft.editing {
         controls = controls.push(
-            button(text(t.tr("Cancel", "取消")).size(TEXT_SM))
+            button(text(t.tr("Cancel", "取消")).size(text_sm()))
                 .on_press(Message::Settings(SettingsMsg::ClientCertificateCancel))
                 .style(button::secondary),
         );
@@ -135,7 +135,7 @@ fn client_certificates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'
         ))
         .push(controls);
     if let Some(error) = draft.error {
-        content = content.push(text(error).size(TEXT_SM).color(t.status.error));
+        content = content.push(text(error).size(text_sm()).color(t.status.error));
     }
     section(
         t,
@@ -156,9 +156,9 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
         return None;
     }
     let content = row![
-        icons::shield_alert().size(TEXT_SM).color(t.status.error),
+        icons::shield_alert().size(text_sm()).color(t.status.error),
         text(t.tr("TLS checks off", "TLS 检查已关闭"))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)

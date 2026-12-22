@@ -13,7 +13,7 @@ use crate::{
         icons::{self, eye, eye_closed},
         settings::oauth::ProfileChoice,
         styles::{self, tip},
-        theme::{ICON_SM, Palette, TEXT_CAPTION, TEXT_MD, TEXT_SM},
+        theme::{ICON_SM, Palette, text_caption, text_md, text_sm},
     },
 };
 
@@ -128,7 +128,7 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
             choice(&auth_types, tab.auth_type.as_str()),
             |c: Choice| Message::Request(RequestMsg::AuthTypeChanged(c.id.to_owned()))
         )
-        .text_size(TEXT_SM)
+        .text_size(text_sm())
         .padding([5, 10])
         .style(styles::pick_list)
         .width(180),
@@ -310,7 +310,7 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
                             c.id.to_owned()
                         ))
                     )
-                    .text_size(TEXT_SM)
+                    .text_size(text_sm())
                     .padding([5, 10])
                     .style(styles::pick_list)
                     .width(180),
@@ -354,7 +354,7 @@ pub fn view<'a>(tab: &'a RequestTabState, profiles: &[OAuthProfile]) -> Element<
                     pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
                         Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
                     })
-                    .text_size(TEXT_SM)
+                    .text_size(text_sm())
                     .padding([5, 10])
                     .style(styles::pick_list)
                     .width(120),
@@ -501,7 +501,7 @@ fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'st
         Message::Request(RequestMsg::OAuthProfileChanged(choice.id))
     })
     .placeholder(t.tr("Profile unavailable", "配置不可用"))
-    .text_size(TEXT_SM)
+    .text_size(text_sm())
     .padding([5, 10])
     .style(styles::pick_list)
     .width(Length::Fill);
@@ -538,19 +538,21 @@ fn oauth_fields(tab: &RequestTabState, profiles: &[OAuthProfile]) -> Element<'st
 fn no_auth() -> Element<'static, Message> {
     container(
         column![
-            icons::lock().size(20).color(Palette::text_subtle()),
+            icons::lock()
+                .size(crate::ui::theme::scaled_px(20.0))
+                .color(Palette::text_subtle()),
             Space::new().height(crate::ui::theme::SPACE_XS),
             text(Palette::tokens().tr(
                 "This request does not use authorization",
                 "此请求不使用认证"
             ))
-            .size(TEXT_MD)
+            .size(text_md())
             .color(Palette::text_muted()),
             text(Palette::tokens().tr(
                 "Pick an authentication type above to configure this request.",
                 "在上方选择认证类型来配置此请求。"
             ))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(Palette::text_subtle())
             .align_x(Alignment::Center),
         ]
@@ -565,7 +567,7 @@ fn no_auth() -> Element<'static, Message> {
 
 fn field_label(label: &'static str) -> Element<'static, Message> {
     text(label)
-        .size(TEXT_SM)
+        .size(text_sm())
         .color(Palette::text_muted())
         .width(LABEL_WIDTH)
         .into()
@@ -575,7 +577,7 @@ fn hint(message: &'static str) -> Element<'static, Message> {
     row![
         Space::new().width(LABEL_WIDTH),
         text(message)
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(Palette::text_subtle()),
     ]
     .spacing(8)
@@ -605,7 +607,7 @@ fn labeled_input_secure<'a>(
                 .on_input(on_input)
                 .on_paste(move |s| on_input(s).pasted())
                 .secure(secure)
-                .size(TEXT_SM)
+                .size(text_sm())
                 .padding([6, 10])
                 .width(Length::Fill)
                 .style(styles::field_input),

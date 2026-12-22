@@ -11,7 +11,7 @@ use crate::{
         tabs::RequestTabState,
     },
     ui::components::selectable_text,
-    ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens},
+    ui::theme::{MONO, SPACE_MD, SPACE_XS, Tokens, text_caption, text_sm},
 };
 
 pub fn view<'a>(
@@ -23,14 +23,14 @@ pub fn view<'a>(
     let mut content = column![].spacing(SPACE_MD);
     content = content.push(
         row![
-            text(t.tr("Cookie Jar", "Cookie 管理")).size(TEXT_SM),
+            text(t.tr("Cookie Jar", "Cookie 管理")).size(text_sm()),
             Space::new().width(Length::Fill),
-            button(text(t.tr("Add", "添加")).size(TEXT_CAPTION))
+            button(text(t.tr("Add", "添加")).size(text_caption()))
                 .style(crate::ui::styles::ghost_button)
                 .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Open(
                     None
                 ),))),
-            button(text(t.tr("Clear", "清空")).size(TEXT_CAPTION))
+            button(text(t.tr("Clear", "清空")).size(text_caption()))
                 .style(crate::ui::styles::ghost_button)
                 .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Clear))),
         ]
@@ -48,7 +48,7 @@ pub fn view<'a>(
                 "No cookies are stored. Cookies set by responses appear here.",
                 "暂无 Cookie。响应设置的 Cookie 会显示在这里。",
             ))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(t.text_muted),
         );
     }
@@ -66,15 +66,15 @@ pub fn view<'a>(
                         selectable_text::line(
                             &cookie.name,
                             MONO,
-                            TEXT_SM,
+                            text_sm(),
                             t.accent_text,
                             t,
                             Message::App(AppMsg::Noop),
                         ),
-                        button(text(t.tr("Edit", "编辑")).size(TEXT_CAPTION))
+                        button(text(t.tr("Edit", "编辑")).size(text_caption()))
                             .style(crate::ui::styles::ghost_button)
                             .on_press(Message::Response(ResponseMsg::Cookies(edit))),
-                        button(text(t.tr("Delete", "删除")).size(TEXT_CAPTION))
+                        button(text(t.tr("Delete", "删除")).size(text_caption()))
                             .style(crate::ui::styles::ghost_button)
                             .on_press(Message::Response(ResponseMsg::Cookies(delete))),
                     ]
@@ -83,7 +83,7 @@ pub fn view<'a>(
                     selectable_text::line(
                         &cookie.value,
                         MONO,
-                        TEXT_CAPTION,
+                        text_caption(),
                         t.text,
                         t,
                         Message::App(AppMsg::Noop),
@@ -91,7 +91,7 @@ pub fn view<'a>(
                     selectable_text::line(
                         &crate::ui::response::report::cookie_meta(cookie),
                         crate::ui::theme::UI_FONT,
-                        TEXT_CAPTION,
+                        text_caption(),
                         t.text_muted,
                         t,
                         Message::App(AppMsg::Noop),
@@ -105,7 +105,7 @@ pub fn view<'a>(
     }
 
     if let Some(response) = &tab.response {
-        let mut lines = column![text(t.tr("Set by this response", "本响应设置")).size(TEXT_SM)]
+        let mut lines = column![text(t.tr("Set by this response", "本响应设置")).size(text_sm())]
             .spacing(SPACE_XS);
         let mut has_set_cookies = false;
         for (key, value) in &response.headers {
@@ -117,7 +117,7 @@ pub fn view<'a>(
                 lines = lines.push(selectable_text::line(
                     line,
                     MONO,
-                    TEXT_CAPTION,
+                    text_caption(),
                     t.text_muted,
                     t,
                     Message::App(AppMsg::Noop),
@@ -137,20 +137,20 @@ pub fn view<'a>(
 
 fn editor_panel<'a>(editor: &'a CookieEditor, t: &'a Tokens) -> Element<'a, Message> {
     let mut panel = column![
-        text(t.tr("Set-Cookie value", "Set-Cookie 内容")).size(TEXT_CAPTION),
+        text(t.tr("Set-Cookie value", "Set-Cookie 内容")).size(text_caption()),
         guard_input(
             text_input("session=abc; Path=/; Secure; HttpOnly", &editor.set_cookie,)
                 .font(MONO)
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .on_input(|value| Message::Response(ResponseMsg::Cookies(
                     CookieMsg::SetCookieChanged(value),
                 ))),
         ),
-        text(t.tr("Cookie origin URL", "Cookie 来源 URL")).size(TEXT_CAPTION),
+        text(t.tr("Cookie origin URL", "Cookie 来源 URL")).size(text_caption()),
         guard_input(
             text_input("https://api.example.test/", &editor.origin)
                 .font(MONO)
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .on_input(|value| Message::Response(ResponseMsg::Cookies(
                     CookieMsg::OriginChanged(value),
                 ))),
@@ -158,15 +158,15 @@ fn editor_panel<'a>(editor: &'a CookieEditor, t: &'a Tokens) -> Element<'a, Mess
     ]
     .spacing(SPACE_XS);
     if let Some(error) = &editor.error {
-        panel = panel.push(text(error).size(TEXT_CAPTION).color(t.status.error));
+        panel = panel.push(text(error).size(text_caption()).color(t.status.error));
     }
     panel = panel.push(
         row![
             Space::new().width(Length::Fill),
-            button(text(t.tr("Cancel", "取消")).size(TEXT_CAPTION))
+            button(text(t.tr("Cancel", "取消")).size(text_caption()))
                 .style(crate::ui::styles::ghost_button)
                 .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Close))),
-            button(text(t.tr("Save cookie", "保存 Cookie")).size(TEXT_CAPTION))
+            button(text(t.tr("Save cookie", "保存 Cookie")).size(text_caption()))
                 .style(crate::ui::styles::ghost_button)
                 .on_press(Message::Response(ResponseMsg::Cookies(CookieMsg::Save))),
         ]

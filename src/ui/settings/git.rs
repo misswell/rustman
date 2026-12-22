@@ -4,7 +4,7 @@ use iced::widget::text_input;
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::{Surface, field};
-use crate::ui::theme::{SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::theme::{SPACE_MD, SPACE_XS, Tokens, text_sm};
 use crate::ui::widgets::shortcut_guard::guard_input;
 
 use super::{rows, setting_row};
@@ -19,7 +19,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         guard_input(
             text_input(placeholder, value)
                 .on_input(move |v| Message::Settings(on_input(v)))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .padding([SPACE_XS + 1.0, SPACE_MD])
                 .width(FIELD_WIDTH)
                 .style(move |_, s| field::field_on(t, s, Surface::Raised)),

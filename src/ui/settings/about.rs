@@ -7,8 +7,8 @@ use crate::message::{AppMsg, Message, SettingsMsg};
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_LG, TEXT_SM,
-    Tokens, UI_FONT_MEDIUM,
+    CONTROL_LG, HAIRLINE, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, Tokens,
+    UI_FONT_MEDIUM, text_lg, text_sm,
 };
 
 const LOGO: &[u8] = include_bytes!("../../../public/rustman-logo.svg");
@@ -23,11 +23,11 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
             column![
                 text(format!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION")))
-                    .size(TEXT_LG)
+                    .size(text_lg())
                     .font(UI_FONT_MEDIUM)
                     .color(t.text),
                 text(t.tr("A native API client. Everything stays on this machine: no account, no telemetry.", "原生 API 客户端。所有数据保存在本机：无需账号，不收集遥测数据。"))
-                    .size(TEXT_SM)
+                    .size(text_sm())
                     .color(t.on_raised.text_muted),
             ]
             .spacing(SPACE_XS / 2.0),
@@ -40,7 +40,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             link(t.tr("Open log folder", "打开日志文件夹"), state.data_dir.to_string_lossy().into_owned()),
         ]
         .spacing(SPACE_MD),
-        iced::widget::button(text(t.tr("Built in Rust with iced", "使用 Rust 和 iced 构建")).size(TEXT_SM).color(t.text_subtle))
+        iced::widget::button(text(t.tr("Built in Rust with iced", "使用 Rust 和 iced 构建")).size(text_sm()).color(t.text_subtle))
             .on_press(Message::Settings(SettingsMsg::CreatorTapped))
             .padding(0)
             .style(|_, _| iced::widget::button::Style::default()),
@@ -64,7 +64,7 @@ fn download_progress<'a>(
     progress: &crate::services::update::Progress,
     t: &'static Tokens,
 ) -> Element<'a, Message> {
-    use crate::ui::theme::TEXT_CAPTION;
+    use crate::ui::theme::text_caption;
     use rustman_core::text::human_size;
 
     let fraction = crate::app::download_fraction(progress);
@@ -87,7 +87,7 @@ fn download_progress<'a>(
     column![
         bar,
         text(detail)
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XS / 2.0)
@@ -220,7 +220,7 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
 /// The card three taps on the footer reveal.
 fn creator<'a>(t: &'static Tokens) -> Element<'a, Message> {
     let link = |label: &'static str, url: &'static str| {
-        iced::widget::button(text(label).size(TEXT_SM).color(t.accent_text))
+        iced::widget::button(text(label).size(text_sm()).color(t.accent_text))
             .on_press(Message::App(AppMsg::OpenUrl(url.to_owned())))
             .padding(0)
             .style(|_, _| iced::widget::button::Style::default())
@@ -231,7 +231,7 @@ fn creator<'a>(t: &'static Tokens) -> Element<'a, Message> {
                 "Built by Animesh, open to work and freelance gigs.",
                 "由 Animesh 开发，可承接工作和自由职业项目。"
             ))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(t.text),
             row![
                 link(

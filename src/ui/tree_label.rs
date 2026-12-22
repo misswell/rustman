@@ -296,20 +296,20 @@ mod tests {
 
     #[test]
     fn a_smaller_label_is_lowered_to_meet_the_baseline_beside_it() {
-        use crate::ui::theme::{TEXT_CAPTION, TEXT_MD};
+        use crate::ui::theme::{text_caption, text_md};
 
         // 14 px Inter beside 12 px JetBrains Mono: Inter's taller ascent
         // almost exactly cancels the shorter mono line box, so box-centering
         // lands their baselines within a fraction of a pixel.
-        let shift = baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono);
+        let shift = baseline_shift(text_md(), Face::Regular, text_caption(), Face::Mono);
         assert!(shift.abs() < 0.1, "shift {shift}");
         // Same size and face needs no correction.
         assert_eq!(
-            baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_CAPTION, Face::Mono),
+            baseline_shift(text_caption(), Face::Mono, text_caption(), Face::Mono),
             0.0
         );
         // A label larger than its neighbour is raised instead.
-        assert!(baseline_shift(TEXT_CAPTION, Face::Mono, TEXT_MD, Face::Regular) < 0.0);
+        assert!(baseline_shift(text_caption(), Face::Mono, text_md(), Face::Regular) < 0.0);
     }
 
     #[test]

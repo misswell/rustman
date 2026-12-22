@@ -9,7 +9,7 @@ use iced::{Alignment, Background, Color, Element, Length, Padding};
 
 use crate::ui::components::{hairline, progress, status_dot};
 use crate::ui::theme::{
-    SPACE_LG, SPACE_MD, SPACE_XL, TAB_BAR_HEIGHT, TAB_INDICATOR, TEXT_CAPTION, TEXT_SM, Tokens,
+    SPACE_LG, SPACE_MD, SPACE_XL, TAB_BAR_HEIGHT, TAB_INDICATOR, Tokens, text_caption, text_sm,
 };
 
 pub struct Tab<'a, M> {
@@ -137,11 +137,11 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
     if let Some(color) = tab.dot {
         label = label.push(status_dot::dot(color));
     }
-    label = label.push(text(tab.label).size(TEXT_SM));
+    label = label.push(text(tab.label).size(text_sm()));
     if let Some(n) = tab.count {
         label = label.push(
             text(crate::ui::format::count(n))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(t.text_muted),
         );
     }

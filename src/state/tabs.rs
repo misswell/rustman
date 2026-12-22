@@ -1440,6 +1440,23 @@ impl RequestTabState {
         }
     }
 
+    /// Re-applies the current text-size scale to every code editor this tab
+    /// owns, including the expanded form-value viewers.
+    pub fn sync_editor_fonts(&mut self) {
+        for editor in [
+            &mut self.body_editor,
+            &mut self.graphql_variables_editor,
+            &mut self.response_editor,
+            &mut self.pre_request_editor,
+            &mut self.test_editor,
+        ] {
+            configure_code_editor_fonts(editor);
+        }
+        for viewer in self.form_viewers.values_mut() {
+            viewer.apply_fonts();
+        }
+    }
+
     fn saved_body(&self) -> String {
         if self.body_type == BodyType::Binary {
             self.uploads.binary_name.clone()
@@ -1810,6 +1827,10 @@ impl FormValueEditor {
         self.editor.set_theme(style);
     }
 
+    fn apply_fonts(&mut self) {
+        configure_code_editor_fonts(&mut self.editor);
+    }
+
     fn invalidate(&mut self) {
         self.editor.invalidate_render_cache();
     }
@@ -1957,22 +1978,28 @@ pub fn make_code_editor(content: &str, syntax: &str) -> CodeEditor {
     let mut ed = CodeEditor::new(content, syntax);
     ed.set_theme(Palette::code_editor_style());
     ed.set_font(MONO);
-    ed.set_font_size(crate::ui::theme::TEXT_MD, true);
-    ed.set_line_height(crate::ui::theme::EDITOR_LINE_HEIGHT);
+    configure_code_editor_fonts(&mut ed);
     ed.set_indent_style(iced_code_editor::IndentStyle::Spaces(4));
     ed.set_show_whitespace(false);
     ed.set_fold_markers(iced_code_editor::FoldMarkers::OnGutterHover);
     ed.set_fold_marker_position(iced_code_editor::FoldMarkerPosition::BeforeLineNumbers);
-    ed.set_gutter_layout(iced_code_editor::GutterLayout {
-        width: crate::ui::theme::GUTTER_WIDTH,
-        number_size: crate::ui::theme::GUTTER_NUMBER_SIZE,
-        number_right_padding: crate::ui::theme::GUTTER_NUMBER_PADDING,
-    });
     ed.set_content_padding(
         crate::ui::theme::EDITOR_PADDING,
         crate::ui::theme::EDITOR_PADDING,
     );
     ed
+}
+
+/// Applies the current font-size scale to a code editor's text, line pitch
+/// and gutter. Called at construction and whenever the user changes the size.
+fn configure_code_editor_fonts(ed: &mut CodeEditor) {
+    ed.set_font_size(crate::ui::theme::text_md(), true);
+    ed.set_line_height(crate::ui::theme::editor_line_height());
+    ed.set_gutter_layout(iced_code_editor::GutterLayout {
+        width: crate::ui::theme::gutter_width(),
+        number_size: crate::ui::theme::gutter_number_size(),
+        number_right_padding: crate::ui::theme::GUTTER_NUMBER_PADDING,
+    });
 }
 
 pub struct TabManager {

@@ -13,8 +13,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::components::{card, hairline, status_dot};
 use crate::ui::theme::{
-    CONTROL_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, Tokens,
+    UI_FONT_MEDIUM, line, line_md, line_sm, text_lg, text_md, text_sm,
 };
 use crate::ui::{format, icons};
 
@@ -41,7 +41,7 @@ pub fn loading<'a>(
         .tab(Tab::caption(t.tr(CAPTION, "响应")))
         .trailing(
             text(format::seconds(started.elapsed().as_millis()))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .color(t.text_muted),
         )
         .progress(Some(started));
@@ -65,7 +65,7 @@ pub fn loading<'a>(
                 t.tr("Saving response:", "正在保存响应："),
                 detail
             ))
-            .size(TEXT_MD)
+            .size(text_md())
             .color(t.text)
         ]
         .spacing(SPACE_XS)
@@ -86,22 +86,24 @@ pub fn loading<'a>(
     let mut message = column![
         loading_indicator(spinner_frame, t),
         text(t.tr("Requesting…", "正在请求…"))
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .font(UI_FONT_MEDIUM)
             .color(t.text),
     ]
     .spacing(SPACE_MD)
     .align_x(Alignment::Center);
     if let Some(waiting) = waiting {
-        message = message.push(text(waiting).size(TEXT_SM).color(t.text_muted));
+        message = message.push(text(waiting).size(text_sm()).color(t.text_muted));
     }
     message = message.push(
         row![
-            text(t.tr("Press", "按")).size(TEXT_SM).color(t.text_muted),
+            text(t.tr("Press", "按"))
+                .size(text_sm())
+                .color(t.text_muted),
             kbd(t, KeyCap::Text("Esc"), Surface::Canvas),
             text(t.tr("to cancel", "取消"))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
@@ -113,7 +115,7 @@ pub fn loading<'a>(
 fn loading_indicator<'a>(frame: u32, t: &'a Tokens) -> Element<'a, Message> {
     let dot = |index: usize| -> Element<'a, Message> {
         text("●")
-            .size(9)
+            .size(crate::ui::theme::scaled_px(9.0))
             .color(loading_dot_color(frame, index, t))
             .into()
     };
@@ -165,7 +167,7 @@ pub fn failed<'a>(
             row![
                 status_dot::status_text(status, t.status.error),
                 text(failure.elapsed.as_str())
-                    .size(TEXT_SM)
+                    .size(text_sm())
                     .color(t.text_muted),
             ]
             .spacing(SPACE_MD)
@@ -183,14 +185,14 @@ fn prompt<'a>(
 ) -> Element<'a, Message> {
     column![
         text(title)
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         row![
-            text(before).size(TEXT_SM).color(t.text_muted),
+            text(before).size(text_sm()).color(t.text_muted),
             kbd(t, KeyCap::Text(keys), Surface::Canvas),
-            text(after).size(TEXT_SM).color(t.text_muted),
+            text(after).size(text_sm()).color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
@@ -222,14 +224,14 @@ fn failure_card<'a>(
         failure_icon(failure.kind, t),
         Space::new().height(SPACE_XL),
         text(failure.title.as_str())
-            .size(TEXT_LG)
-            .line_height(line(LINE_MD))
+            .size(text_lg())
+            .line_height(line(line_md()))
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         Space::new().height(SPACE_XS),
         text(failure.hint.as_str())
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .color(t.text_muted),
         Space::new().height(SPACE_XL),
         failure_actions(details_open, t),
@@ -298,7 +300,7 @@ fn failure_actions(details_open: bool, t: &Tokens) -> Element<'_, Message> {
 
 fn failure_details<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let lines = tab.response_texts.failure.content().line_count().max(1);
-    let height = lines as f32 * LINE_SM + 2.0 * crate::ui::theme::SPACE_MD;
+    let height = lines as f32 * line_sm() + 2.0 * crate::ui::theme::SPACE_MD;
     column![
         hairline(t),
         crate::ui::components::selectable_text::view_with_height(

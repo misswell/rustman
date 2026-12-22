@@ -2,35 +2,237 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use iced::font::Weight;
 use iced::{Color, Font};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const MONO: Font = Font::with_name("JetBrains Mono");
 
-pub const UI_FONT: Font = Font::with_name("Inter");
+/// Interface text uses the generic sans-serif family; the family name behind
+/// it is remapped at runtime (see [`set_ui_font`]) so every existing
+/// `.font(UI_FONT)` and every default-font widget follows the setting.
+pub const UI_FONT: Font = Font::DEFAULT;
 pub const UI_FONT_MEDIUM: Font = Font {
     weight: Weight::Medium,
     ..UI_FONT
 };
 
+/// Interface font family choices. `Inter` is bundled; the others resolve to
+/// installed system families, with `Mono` preferring the bundled JetBrains
+/// Mono.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiFont {
+    #[default]
+    Inter,
+    System,
+    Serif,
+    Mono,
+}
+
+impl UiFont {
+    pub const ALL: [Self; 4] = [Self::Inter, Self::System, Self::Serif, Self::Mono];
+
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Inter)
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Inter => 0,
+            Self::System => 1,
+            Self::Serif => 2,
+            Self::Mono => 3,
+        }
+    }
+}
+
+impl Serialize for UiFont {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Inter => "inter",
+            Self::System => "system",
+            Self::Serif => "serif",
+            Self::Mono => "mono",
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for UiFont {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("system") => Self::System,
+            Some("serif") => Self::Serif,
+            Some("mono") => Self::Mono,
+            _ => Self::Inter,
+        })
+    }
+}
+
+static UI_FONT_KIND: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// Font size levels offered by the menu, as a multiplier of the base scale.
+pub const FONT_SCALE_LEVELS: [f32; 4] = [0.9, 1.0, 1.1, 1.2];
+pub const MIN_FONT_SCALE: f32 = 0.85;
+pub const MAX_FONT_SCALE: f32 = 1.25;
+
+thread_local! {
+    // Thread-local so parallel tests cannot change each other's metrics; the
+    // app's update and view run on the same UI thread.
+    static FONT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+pub fn font_scale() -> f32 {
+    FONT_SCALE.with(std::cell::Cell::get)
+}
+
+pub fn clamp_font_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE)
+    } else {
+        1.0
+    }
+}
+
+pub fn set_font_scale(scale: f32) {
+    FONT_SCALE.with(|cell| cell.set(clamp_font_scale(scale)));
+}
+
+fn scaled(base: f32) -> f32 {
+    (base * font_scale()).round().max(1.0)
+}
+
+/// Scales a literal pixel size from older views that predate the type-scale
+/// tokens, so their text follows the same font-size setting.
+pub fn scaled_px(base: f32) -> f32 {
+    scaled(base)
+}
+
 // ── Type scale ──────────────────────────────────────────────────────────────
-// Nothing renders below 12 px: smaller text is unreadable at 1x. The scale
-// is one step larger than iced's typical 11/12/13 because the wgpu text
+// Nothing renders below 12 px at 100%: smaller text is unreadable at 1x. The
+// scale is one step larger than iced's typical 11/12/13 because the wgpu text
 // renderer draws grayscale glyphs with no subpixel weight; 12/13/14 keeps
-// small labels legible without making the layout feel oversized.
-pub const TEXT_CAPTION: f32 = 12.0; // meta: timestamps, hashes, hints, section labels
-pub const TEXT_SM: f32 = 13.0; // tabs, tables, buttons, secondary labels
-pub const TEXT_MD: f32 = 14.0; // body text, inputs, the editor
-pub const TEXT_LG: f32 = 16.0; // panel titles
-pub const TEXT_XL: f32 = 19.0; // dialog and page titles
+// small labels legible without making the layout feel oversized. The
+// functions below multiply the base by the user's font-size setting.
+pub fn text_caption() -> f32 {
+    scaled(12.0) // meta: timestamps, hashes, hints, section labels
+}
+pub fn text_sm() -> f32 {
+    scaled(13.0) // tabs, tables, buttons, secondary labels
+}
+pub fn text_md() -> f32 {
+    scaled(14.0) // body text, inputs, the editor
+}
+pub fn text_lg() -> f32 {
+    scaled(16.0) // panel titles
+}
+pub fn text_xl() -> f32 {
+    scaled(19.0) // dialog and page titles
+}
 
 // Explicit line heights: iced's default is 1.3× the size, which leaves
 // multi-line blocks short of the design.
-pub const LINE_SM: f32 = 20.0; // for TEXT_CAPTION and TEXT_SM
-pub const LINE_MD: f32 = 22.0; // for TEXT_MD (the editor's line pitch)
-pub const LINE_LG: f32 = 26.0; // for TEXT_LG and TEXT_XL
+pub fn line_sm() -> f32 {
+    scaled(20.0) // for text_caption() and text_sm()
+}
+pub fn line_md() -> f32 {
+    scaled(22.0) // for text_md() (the editor's line pitch)
+}
+pub fn line_lg() -> f32 {
+    scaled(26.0) // for text_lg() and text_xl()
+}
 
 /// An absolute line height for `text(..).line_height(..)`.
 pub fn line(px: f32) -> iced::widget::text::LineHeight {
     iced::widget::text::LineHeight::Absolute(iced::Pixels(px))
+}
+
+#[cfg(target_os = "macos")]
+const SYSTEM_SANS: &[&str] = &[
+    ".SF NS",
+    "Helvetica Neue",
+    "Hiragino Sans GB",
+    "PingFang SC",
+    "Arial",
+];
+#[cfg(target_os = "windows")]
+const SYSTEM_SANS: &[&str] = &["Segoe UI", "Microsoft YaHei", "Arial"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const SYSTEM_SANS: &[&str] = &[
+    "Noto Sans",
+    "Noto Sans CJK SC",
+    "DejaVu Sans",
+    "Liberation Sans",
+];
+
+#[cfg(target_os = "macos")]
+const SYSTEM_SERIF: &[&str] = &[
+    "Songti SC",
+    "New York",
+    ".New York",
+    "Times New Roman",
+    "Georgia",
+];
+#[cfg(target_os = "windows")]
+const SYSTEM_SERIF: &[&str] = &["SimSun", "Cambria", "Times New Roman"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const SYSTEM_SERIF: &[&str] = &[
+    "Noto Serif CJK SC",
+    "Noto Serif",
+    "DejaVu Serif",
+    "Liberation Serif",
+];
+
+fn ui_font_candidates(font: UiFont) -> &'static [&'static str] {
+    match font {
+        UiFont::Inter => &["Inter"],
+        UiFont::Mono => &["JetBrains Mono"],
+        UiFont::System => SYSTEM_SANS,
+        UiFont::Serif => SYSTEM_SERIF,
+    }
+}
+
+fn resolve_ui_font(font: UiFont, available: impl Fn(&str) -> bool) -> &'static str {
+    match font {
+        UiFont::Inter => "Inter",
+        UiFont::Mono => "JetBrains Mono",
+        UiFont::System | UiFont::Serif => ui_font_candidates(font)
+            .iter()
+            .copied()
+            .find(|family| available(family))
+            .unwrap_or("Inter"),
+    }
+}
+
+/// Applies the interface font family to every `UI_FONT` / `UI_FONT_MEDIUM`
+/// text run by remapping cosmic-text's generic sans-serif family, then
+/// invalidates shaped paragraphs. Changing the database alone would leave
+/// iced's paragraph caches holding the previous family.
+pub fn set_ui_font(font: UiFont) {
+    let index = font.index();
+    if UI_FONT_KIND.load(Ordering::Relaxed) == index {
+        return;
+    }
+    let mut fonts = iced::advanced::graphics::text::font_system()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let name = {
+        let db = fonts.raw().db();
+        resolve_ui_font(font, |family| {
+            db.faces().any(|face| {
+                face.families
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(family))
+            })
+        })
+    };
+    fonts.raw().db_mut().set_sans_serif_family(name);
+    // Loading a font bumps iced's font-system version, which makes cached
+    // paragraphs reshape with the new family.
+    let bump: &'static [u8] = match font {
+        UiFont::Mono => include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        _ => include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    };
+    fonts.load_font(std::borrow::Cow::Owned(bump.to_vec()));
+    UI_FONT_KIND.store(index, Ordering::Relaxed);
 }
 
 // ── Icon sizes ──────────────────────────────────────────────────────────────
@@ -80,12 +282,18 @@ pub const MIN_PANE: f32 = 160.0;
 pub const REFERENCE_PANES: iced::Size = iced::Size::new(1136.0, 748.0);
 /// The code editors' line-number gutter, and the space above the first
 /// line and below the last.
-pub const GUTTER_WIDTH: f32 = 52.0;
-pub const GUTTER_NUMBER_SIZE: f32 = TEXT_SM;
+pub fn gutter_width() -> f32 {
+    scaled(52.0)
+}
+pub fn gutter_number_size() -> f32 {
+    text_sm()
+}
 pub const GUTTER_NUMBER_PADDING: f32 = SPACE_XL;
 pub const EDITOR_PADDING: f32 = SPACE_MD;
-/// Line height of the code editors and viewers (13 px text).
-pub const EDITOR_LINE_HEIGHT: f32 = LINE_MD;
+/// Line height of the code editors and viewers.
+pub fn editor_line_height() -> f32 {
+    line_md()
+}
 /// Thickness of the active-tab indicator and the loading bar.
 pub const TAB_INDICATOR: f32 = 2.0;
 /// Buttons and fields inside a bar.
@@ -1186,5 +1394,70 @@ mod contrast_tests {
                 assert!(muted >= 3.0, "{name}: muted on raised {tint} {muted:.2}:1");
             }
         }
+    }
+
+    #[test]
+    fn font_scale_changes_metrics_and_clamps() {
+        set_font_scale(1.0);
+        assert_eq!(text_md(), 14.0);
+        assert_eq!(line_md(), 22.0);
+        set_font_scale(1.2);
+        assert_eq!(text_md(), 17.0);
+        assert_eq!(line_md(), 26.0);
+        set_font_scale(99.0);
+        assert_eq!(font_scale(), MAX_FONT_SCALE);
+        set_font_scale(f32::NAN);
+        assert_eq!(font_scale(), 1.0);
+        set_font_scale(1.0);
+    }
+
+    #[test]
+    fn unknown_font_family_values_fall_back_to_inter() {
+        assert_eq!(
+            serde_json::from_str::<UiFont>(r#""serif""#).unwrap(),
+            UiFont::Serif
+        );
+        for value in [
+            serde_json::json!("future-font"),
+            serde_json::json!(null),
+            serde_json::json!(42),
+        ] {
+            let font: UiFont = serde_json::from_value(value).unwrap();
+            assert_eq!(font, UiFont::Inter);
+        }
+        assert_eq!(serde_json::to_string(&UiFont::Mono).unwrap(), r#""mono""#);
+    }
+
+    #[test]
+    fn ui_font_resolution_picks_an_available_family() {
+        let none = |_: &str| false;
+        assert_eq!(resolve_ui_font(UiFont::Inter, none), "Inter");
+        assert_eq!(resolve_ui_font(UiFont::Mono, none), "JetBrains Mono");
+        assert_eq!(resolve_ui_font(UiFont::System, none), "Inter");
+        let first = ui_font_candidates(UiFont::System)[0];
+        assert_eq!(
+            resolve_ui_font(UiFont::System, |family| family == first),
+            first
+        );
+        let serif = ui_font_candidates(UiFont::Serif)[0];
+        assert_eq!(
+            resolve_ui_font(UiFont::Serif, |family| family == serif),
+            serif
+        );
+    }
+
+    #[test]
+    fn applying_ui_font_remaps_the_generic_sans_family() {
+        use iced::advanced::graphics::text::cosmic_text::Family;
+        let sans_family = || {
+            let mut fonts = iced::advanced::graphics::text::font_system()
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            fonts.raw().db().family_name(&Family::SansSerif).to_owned()
+        };
+        set_ui_font(UiFont::Mono);
+        assert_eq!(sans_family(), "JetBrains Mono");
+        set_ui_font(UiFont::Inter);
+        assert_eq!(sans_family(), "Inter");
     }
 }

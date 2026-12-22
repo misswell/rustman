@@ -13,8 +13,8 @@ use crate::ui::components::Surface;
 use crate::ui::components::{field, scroll};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, LINE_MD, MONO, ROW_HEIGHT, SPACE_LG,
-    SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, line,
+    CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD,
+    SPACE_XL, SPACE_XS, TAB_INDICATOR, Tokens, line, line_md, text_caption, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift_in, on_baseline};
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -51,14 +51,14 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     let subtitle = row![
         on_baseline(
             text(method)
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .font(MONO)
                 .color(t.on_raised.methods.for_method(method)),
-            baseline_shift_in(LINE_MD, TEXT_SM, Face::Mono, TEXT_CAPTION, Face::Mono),
+            baseline_shift_in(line_md(), text_sm(), Face::Mono, text_caption(), Face::Mono),
         ),
         text(tab.url.as_str())
-            .size(TEXT_SM)
-            .line_height(line(LINE_MD))
+            .size(text_sm())
+            .line_height(line(line_md()))
             .font(MONO)
             .color(t.on_raised.text_muted)
             .wrapping(iced_core::text::Wrapping::None),
@@ -201,9 +201,9 @@ pub(super) fn name_field<'a>(
     value: &'a str,
 ) -> text_input::TextInput<'a, Message> {
     text_input(placeholder, value)
-        .size(TEXT_MD)
-        .line_height(line(LINE_MD))
-        .padding([(CONTROL_XL - LINE_MD) / 2.0, SPACE_LG])
+        .size(text_md())
+        .line_height(line(line_md()))
+        .padding([(CONTROL_XL - line_md()) / 2.0, SPACE_LG])
         .style(move |_, s| field::field_on(t, s, Surface::Raised))
 }
 
@@ -226,7 +226,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
             text_input(t.tr("Collection name", "集合名称"), typed)
                 .on_input(picker.name_new)
                 .on_submit(picker.submit)
-                .size(TEXT_MD)
+                .size(text_md())
                 .padding([SPACE_XS, SPACE_MD])
                 .style(move |_, s| field::field_on(t, s, Surface::Raised)),
         );
@@ -245,7 +245,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
             row![
                 icon(icons::folder_plus(), t),
                 text(t.tr("New collection", "新建集合"))
-                    .size(TEXT_MD)
+                    .size(text_md())
                     .color(t.on_raised.text_muted),
             ]
             .spacing(SPACE_MD)
@@ -322,7 +322,7 @@ fn location<'a>(
 ) -> Element<'a, Message> {
     let mut content = row![
         icon(icons::folder(), t),
-        text(name).size(TEXT_MD).color(t.text).width(Length::Fill),
+        text(name).size(text_md()).color(t.text).width(Length::Fill),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);

@@ -8,7 +8,7 @@ use crate::app::AppState;
 use crate::message::{ImportMsg, Message, RefreshMsg, UrlMsg};
 use crate::state::source::RefreshPhase;
 use crate::ui::theme::{
-    LINE_MD, LINE_SM, MONO, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
+    MONO, SPACE_MD, SPACE_XS, Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, text_md, text_sm,
 };
 use crate::ui::widgets::shortcut_guard::guard_input;
 
@@ -90,8 +90,8 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
         ),
         RefreshPhase::Failed(error) => (
             text(error.as_str())
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
+                .size(text_md())
+                .line_height(line(line_md()))
                 .color(t.on_raised.status.error)
                 .into(),
             vec![cancel(t, t.tr("Close", "关闭"), close.clone())],
@@ -99,16 +99,16 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
         RefreshPhase::Ready { summary, .. } => {
             let mut body = column![
                 text(summary.counts())
-                    .size(TEXT_MD)
-                    .line_height(line(LINE_MD))
+                    .size(text_md())
+                    .line_height(line(line_md()))
                     .font(UI_FONT_MEDIUM)
                     .color(t.text)
             ];
             for detail in summary.details() {
                 body = body.push(
                     text(detail)
-                        .size(TEXT_SM)
-                        .line_height(line(LINE_SM))
+                        .size(text_sm())
+                        .line_height(line(line_sm()))
                         .color(t.on_raised.text_muted),
                 );
             }
@@ -130,8 +130,8 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
         }
     };
     let subtitle = text(url)
-        .size(TEXT_SM)
-        .line_height(line(LINE_MD))
+        .size(text_sm())
+        .line_height(line(line_md()))
         .font(MONO)
         .color(t.on_raised.text_muted)
         .wrapping(iced_core::text::Wrapping::None);

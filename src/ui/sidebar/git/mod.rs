@@ -16,7 +16,7 @@ use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_SM, HAIRLINE, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_LG, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    TAB_STRIP_HEIGHT, Tokens, UI_FONT_MEDIUM, text_caption, text_lg, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -53,7 +53,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status: Element<'a, Message> = if state.git.jobs.is_busy() {
         text(t.tr("Working…", "正在处理…"))
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(t.text_muted)
             .into()
     } else {
@@ -64,7 +64,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     container(
         row![
             text(t.tr("Source control", "源代码管理"))
-                .size(TEXT_LG)
+                .size(text_lg())
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
@@ -96,17 +96,17 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
     let title = row![
         icons::folder_git().size(ICON_SM).color(t.text_muted),
         text(repo_name)
-            .size(TEXT_SM)
+            .size(text_sm())
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         Space::new().width(Length::Fill),
         icons::git_branch().size(ICON_SM).color(t.text_muted),
         on_baseline(
             text(branch)
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .font(MONO)
                 .color(t.text_muted),
-            baseline_shift(TEXT_SM, Face::Medium, TEXT_CAPTION, Face::Mono),
+            baseline_shift(text_sm(), Face::Medium, text_caption(), Face::Mono),
         ),
     ]
     .spacing(SPACE_XS + 2.0)
@@ -121,7 +121,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         .id(COMMIT_INPUT_ID)
         .on_input(|v| Message::Git(GitMsg::CommitMessageChanged(v)))
         .on_submit_maybe((!busy).then_some(Message::Git(GitMsg::Commit)))
-        .size(TEXT_SM)
+        .size(text_sm())
         .padding([SPACE_XS + 2.0, SPACE_MD])
         .style(move |_, s| field::field(t, s)),
     );
@@ -168,7 +168,7 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
                 "Committing as {} <{}>",
                 identity.name, identity.email
             ))
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .color(t.text_subtle),
         )
         .padding(0)
@@ -199,7 +199,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         } else {
             sync_counts(ahead, behind)
         })
-        .size(TEXT_SM)
+        .size(text_sm())
         .color(t.text_muted);
         let action = |icon: iced::widget::Text<'static>, label: &'static str, msg: GitMsg| {
             tooltip::tooltip(
@@ -228,7 +228,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         text_input(t.tr("Remote URL", "远程仓库 URL"), &state.git_remote_input)
             .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
             .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS, SPACE_MD])
             .style(move |_, s| field::field(t, s)),
     );
@@ -266,14 +266,18 @@ fn section<'a>(
 ) -> Element<'a, Message> {
     let mut head = row![
         text(title)
-            .size(TEXT_CAPTION)
+            .size(text_caption())
             .font(UI_FONT_MEDIUM)
             .color(t.text_muted)
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
     if let Some(n) = count {
-        head = head.push(text(n.to_string()).size(TEXT_CAPTION).color(t.text_subtle));
+        head = head.push(
+            text(n.to_string())
+                .size(text_caption())
+                .color(t.text_subtle),
+        );
     }
     head = head.push(Space::new().width(Length::Fill));
     if let Some(end) = end {

@@ -9,8 +9,8 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
-    TEXT_SM, Tokens,
+    CONTROL_SM, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, text_caption,
+    text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -34,7 +34,7 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         let content = row![
             container(mark).width(CONTROL_SM),
             text(branch.name.as_str())
-                .size(TEXT_SM)
+                .size(text_sm())
                 .font(MONO)
                 .color(if branch.is_head { t.text } else { t.text_muted }),
         ]
@@ -47,7 +47,7 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         text_input(t.tr("New branch", "新建分支"), &state.git_new_branch)
             .on_input(|v| Message::Git(GitMsg::NewBranchNameChanged(v)))
             .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)))
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS, SPACE_MD])
             .style(move |_, s| field::field(t, s)),
     );
@@ -84,7 +84,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 .width(CONTROL_SM)
                 .center_x(CONTROL_SM),
             text(repo.name.as_str())
-                .size(TEXT_MD)
+                .size(text_md())
                 .color(t.text)
                 .width(Length::Fill),
         ]
@@ -95,41 +95,41 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 if *changes > 0 {
                     content = content.push(on_baseline(
                         text(changes.to_string())
-                            .size(TEXT_CAPTION)
+                            .size(text_caption())
                             .color(t.status.warning),
-                        baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+                        baseline_shift(text_md(), Face::Regular, text_caption(), Face::Regular),
                     ));
                 }
                 content = content.push(on_baseline(
                     text(branch.as_str())
-                        .size(TEXT_CAPTION)
+                        .size(text_caption())
                         .font(MONO)
                         .color(t.text_subtle),
-                    baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Mono),
+                    baseline_shift(text_md(), Face::Regular, text_caption(), Face::Mono),
                 ));
             }
             Some(RepoHealth::Missing) => {
                 content = content.push(on_baseline(
                     text(t.tr("Folder missing", "文件夹不存在"))
-                        .size(TEXT_CAPTION)
+                        .size(text_caption())
                         .color(t.status.error),
-                    baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+                    baseline_shift(text_md(), Face::Regular, text_caption(), Face::Regular),
                 ))
             }
             Some(RepoHealth::NotARepository) => {
                 content = content.push(on_baseline(
                     text(t.tr("Not a repo", "不是仓库"))
-                        .size(TEXT_CAPTION)
+                        .size(text_caption())
                         .color(t.status.error),
-                    baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+                    baseline_shift(text_md(), Face::Regular, text_caption(), Face::Regular),
                 ))
             }
             Some(RepoHealth::Failed(_)) => {
                 content = content.push(on_baseline(
                     text(t.tr("Unreadable", "无法读取"))
-                        .size(TEXT_CAPTION)
+                        .size(text_caption())
                         .color(t.status.error),
-                    baseline_shift(TEXT_MD, Face::Regular, TEXT_CAPTION, Face::Regular),
+                    baseline_shift(text_md(), Face::Regular, text_caption(), Face::Regular),
                 ))
             }
             None => {}
@@ -165,7 +165,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         text_input(t.tr("Clone from URL", "从 URL 克隆"), &state.git_clone_url)
             .on_input(|v| Message::Git(GitMsg::CloneUrlChanged(v)))
             .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)))
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS, SPACE_MD])
             .style(move |_, s| field::field(t, s)),
     );

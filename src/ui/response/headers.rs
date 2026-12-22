@@ -53,7 +53,7 @@ pub fn table(entries: &[(String, String)]) -> Element<'static, Message> {
                     row![
                         container(
                             text(format!("{}", i + 1))
-                                .size(10)
+                                .size(crate::ui::theme::scaled_px(10.0))
                                 .color(Palette::text_subtle())
                                 .font(crate::ui::theme::MONO),
                         )
@@ -61,7 +61,7 @@ pub fn table(entries: &[(String, String)]) -> Element<'static, Message> {
                         .padding([2, 4]),
                         container(
                             text(key)
-                                .size(11)
+                                .size(crate::ui::theme::scaled_px(11.0))
                                 .color(Palette::accent())
                                 .font(crate::ui::theme::MONO),
                         )
@@ -69,7 +69,7 @@ pub fn table(entries: &[(String, String)]) -> Element<'static, Message> {
                         .padding([2, 4]),
                         container(
                             text(val)
-                                .size(11)
+                                .size(crate::ui::theme::scaled_px(11.0))
                                 .color(Palette::text())
                                 .font(crate::ui::theme::MONO)
                                 .width(Length::Fill)

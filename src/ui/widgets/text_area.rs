@@ -30,24 +30,24 @@ pub fn wrapped_lines(text: &str, available_width: f32, size: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::TEXT_MD;
+    use crate::ui::theme::text_md;
 
     #[test]
     fn widths_follow_the_monospace_advance() {
-        assert!((text_width("0", TEXT_MD) - 0.6 * TEXT_MD).abs() < 0.01);
+        assert!((text_width("0", text_md()) - 0.6 * text_md()).abs() < 0.01);
         // A wide fallback glyph may take double the advance.
-        assert!(text_width("中", TEXT_MD) > text_width("x", TEXT_MD));
+        assert!(text_width("中", text_md()) > text_width("x", text_md()));
     }
 
     #[test]
     fn a_short_line_is_one_line() {
-        assert_eq!(wrapped_lines("https://a.test", 600.0, TEXT_MD), 1);
+        assert_eq!(wrapped_lines("https://a.test", 600.0, text_md()), 1);
     }
 
     #[test]
     fn a_narrower_field_takes_more_lines() {
         let text = "http://localhost:8086/dop-ai-gateway/v1/qwenwork/chat/completions";
-        assert!(wrapped_lines(text, 200.0, TEXT_MD) > wrapped_lines(text, 700.0, TEXT_MD));
+        assert!(wrapped_lines(text, 200.0, text_md()) > wrapped_lines(text, 700.0, text_md()));
     }
 
     #[test]
@@ -56,11 +56,11 @@ mod tests {
         // 1450 px field.
         let text = "x".repeat(200);
         assert_eq!(wrapped_lines(&text, 1450.0, 12.0), 1);
-        assert_eq!(wrapped_lines(&text, 1450.0, TEXT_MD), 2);
+        assert_eq!(wrapped_lines(&text, 1450.0, text_md()), 2);
     }
 
     #[test]
     fn empty_text_still_takes_a_line() {
-        assert_eq!(wrapped_lines("", 600.0, TEXT_MD), 1);
+        assert_eq!(wrapped_lines("", 600.0, text_md()), 1);
     }
 }

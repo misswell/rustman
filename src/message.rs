@@ -507,6 +507,10 @@ pub enum MenuId {
     HeaderSuggestions(usize),
     /// Settings → Appearance → Interface zoom.
     SettingsZoom,
+    /// Settings → Appearance → Interface font.
+    SettingsFontFamily,
+    /// Settings → Appearance → Font size.
+    SettingsFontSize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -956,6 +960,8 @@ pub enum SettingsMsg {
     LanguageChanged(crate::ui::i18n::Language),
     LayoutDirectionToggled,
     ZoomSelected(f64),
+    FontFamilyChanged(crate::ui::theme::UiFont),
+    FontSizeChanged(f32),
     DefaultTimeoutChanged(String),
     PreviewLimitChanged(u8),
     GitNameChanged(String),

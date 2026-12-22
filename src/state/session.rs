@@ -51,6 +51,16 @@ pub struct AppSession {
     /// UI zoom (Ctrl +/-/0).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f64,
+    /// Text-size multiplier for interface and editor text (1.0 = default).
+    #[serde(
+        default = "default_font_scale",
+        deserialize_with = "lenient_font_scale",
+        skip_serializing_if = "is_default_font_scale"
+    )]
+    pub font_scale: f32,
+    /// Interface font family.
+    #[serde(default, skip_serializing_if = "crate::ui::theme::UiFont::is_default")]
+    pub ui_font: crate::ui::theme::UiFont,
     #[serde(default = "default_timeout_ms")]
     pub default_timeout_ms: u64,
     #[serde(
@@ -199,6 +209,25 @@ pub(crate) fn default_ui_scale() -> f64 {
     1.0
 }
 
+pub(crate) fn default_font_scale() -> f32 {
+    1.0
+}
+
+fn is_default_font_scale(value: &f32) -> bool {
+    (*value - 1.0).abs() < f32::EPSILON
+}
+
+fn lenient_font_scale<'de, D>(deserializer: D) -> Result<f32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .filter(|value| value.is_finite())
+        .map_or(1.0, |value| value as f32))
+}
+
 /// Read the saved tabs one by one, dropping any that no longer parse (say,
 /// a body type or auth kind a later version removed). A strict `Vec` would
 /// fail the whole session on one bad tab, and with it every setting.
@@ -266,11 +295,36 @@ mod tests {
     }
 
     #[test]
+    fn font_settings_are_backward_and_forward_compatible() {
+        let missing: AppSession = serde_json::from_str("{}").unwrap();
+        assert_eq!(missing.font_scale, 1.0);
+        assert_eq!(missing.ui_font, crate::ui::theme::UiFont::Inter);
+        let json = serde_json::to_value(&missing).unwrap();
+        assert!(json.get("font_scale").is_none());
+        assert!(json.get("ui_font").is_none());
+
+        let saved: AppSession =
+            serde_json::from_str(r#"{"font_scale":1.25,"ui_font":"serif"}"#).unwrap();
+        assert!((saved.font_scale - 1.25).abs() < 1e-6);
+        assert_eq!(saved.ui_font, crate::ui::theme::UiFont::Serif);
+        let written = serde_json::to_value(&saved).unwrap();
+        assert_eq!(written["font_scale"], 1.25);
+        assert_eq!(written["ui_font"], "serif");
+
+        let odd: AppSession =
+            serde_json::from_str(r#"{"font_scale":"huge","ui_font":"future"}"#).unwrap();
+        assert_eq!(odd.font_scale, 1.0);
+        assert_eq!(odd.ui_font, crate::ui::theme::UiFont::Inter);
+    }
+
+    #[test]
     fn sessions_from_before_the_layout_settings_get_defaults() {
         let session: AppSession = serde_json::from_str(r#"{"tabs": []}"#).unwrap();
         assert!(!session.horizontal_layout);
         assert_eq!(session.panel_split, 50);
         assert_eq!(session.ui_scale, 1.0);
+        assert_eq!(session.font_scale, 1.0);
+        assert_eq!(session.ui_font, crate::ui::theme::UiFont::Inter);
         assert_eq!(session.sidebar_width, 200.0);
         assert_eq!(session.default_timeout_ms, 30_000);
         assert_eq!(session.git_user_name, None);

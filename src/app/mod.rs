@@ -213,6 +213,10 @@ pub struct AppState {
     pub horizontal_layout: bool,
     /// UI zoom level (0.7 – 2.0). Applied via iced scale_factor.
     pub ui_scale: f64,
+    /// Text-size multiplier for interface and editor text.
+    pub font_scale: f32,
+    /// Interface font family.
+    pub ui_font: crate::ui::theme::UiFont,
     /// Auto-update progress for the banner + settings panel. Absent when the
     /// `self-update` feature is compiled out (package-manager builds).
     #[cfg(feature = "self-update")]
@@ -476,6 +480,9 @@ const APP_ID: &str = crate::brand::ID;
 pub const WINDOW_SIZE: Size = Size::new(1280.0, 800.0);
 
 pub fn run() -> iced::Result {
+    // Map the generic sans-serif family to the bundled Inter before the first
+    // frame shapes text; `boot::load` swaps in a saved family choice.
+    crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
     // The app draws its own title row. macOS keeps native decorations so
     // the traffic lights stay, with the title bar hidden behind the content.
     let window = iced::window::Settings {

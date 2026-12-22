@@ -206,8 +206,23 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         .map(rustman_service::Service::cookie_records)
         .unwrap_or_default();
 
-    // The theme must be live before any editor is built below: editors take
-    // their colors at construction. `restore_settings` applies the rest.
+    // The theme, font family and font size must be live before any editor is
+    // built below: editors take their colors and text metrics at construction.
+    // `restore_settings` applies the rest.
+    let (initial_font_scale, initial_ui_font) = session.as_ref().map_or(
+        (
+            crate::state::session::default_font_scale(),
+            crate::ui::theme::UiFont::Inter,
+        ),
+        |sess| {
+            (
+                crate::ui::theme::clamp_font_scale(sess.font_scale),
+                sess.ui_font,
+            )
+        },
+    );
+    crate::ui::theme::set_font_scale(initial_font_scale);
+    crate::ui::theme::set_ui_font(initial_ui_font);
     if let Some(sess) = &session {
         crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     }
@@ -314,6 +329,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         horizontal_layout: crate::app::WINDOW_SIZE.width
             >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH,
         ui_scale: crate::state::session::default_ui_scale(),
+        font_scale: crate::state::session::default_font_scale(),
+        ui_font: crate::ui::theme::UiFont::Inter,
         #[cfg(feature = "self-update")]
         update: crate::app::UpdateState::Idle,
         #[cfg(feature = "self-update")]

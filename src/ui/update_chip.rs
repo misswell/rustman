@@ -11,7 +11,7 @@ use crate::app::UpdateState;
 use crate::message::{Message, UpdateMsg};
 use crate::ui::components::tooltip::tooltip_at;
 use crate::ui::icons;
-use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
+use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD, SPACE_XS, Tokens, text_caption, text_sm};
 
 /// Chip height: a step below the compact control height.
 const HEIGHT: f32 = CONTROL_SM - SPACE_XS;
@@ -134,13 +134,13 @@ pub fn chip<'a>(
         icons::update()
     };
     let mut content = row![
-        glyph.size(TEXT_SM).color(accent),
-        text(c.label).size(TEXT_CAPTION).color(t.text),
+        glyph.size(text_sm()).color(accent),
+        text(c.label).size(text_caption()).color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
     if let Some(detail) = c.detail {
-        content = content.push(text(detail).size(TEXT_CAPTION).color(t.text_muted));
+        content = content.push(text(detail).size(text_caption()).color(t.text_muted));
     }
     // A download without its percentage is the one state where the chip
     // cannot say how far it has got; the size arrives with the first chunk.
@@ -149,7 +149,7 @@ pub fn chip<'a>(
     {
         content = content.push(
             text(format!("{}%", (fraction * 100.0).round() as u8))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(t.text_muted),
         );
     }

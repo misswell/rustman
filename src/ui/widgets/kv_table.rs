@@ -6,13 +6,13 @@ use iced::{
 use crate::ui::widgets::shortcut_guard::editor_binding;
 use crate::{
     message::Message,
-    ui::theme::{Palette, TEXT_CAPTION, TEXT_SM},
+    ui::theme::{Palette, text_caption, text_sm},
 };
 
 pub fn empty_state(message: &str) -> Element<'static, Message> {
     container(
         text(message.to_owned())
-            .size(TEXT_SM)
+            .size(text_sm())
             .color(Palette::text_subtle())
             .align_x(Alignment::Center),
     )
@@ -32,10 +32,10 @@ pub fn bulk_panel<'a>(
     let toolbar = container(
         row![
             text("Key: Value per line · prefix # to disable")
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(Palette::text_subtle()),
             Space::new().width(Length::Fill),
-            button(text("Done").size(TEXT_SM).color(Palette::accent()))
+            button(text("Done").size(text_sm()).color(Palette::accent()))
                 .on_press(on_toggle)
                 .style(iced::widget::button::text)
                 .padding([4, 8]),

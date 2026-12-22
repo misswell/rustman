@@ -19,8 +19,8 @@ use crate::ui::components::tooltip::{shortcut, tooltip};
 use crate::ui::components::{Surface, field, status_dot};
 use crate::ui::icons;
 use crate::ui::theme::{
-    ICON_SM, META_ROW_HEIGHT, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_SM, Tokens,
-    UI_FONT, UI_FONT_MEDIUM, line,
+    ICON_SM, META_ROW_HEIGHT, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, UI_FONT,
+    UI_FONT_MEDIUM, line, text_sm,
 };
 use crate::ui::widgets::key_guard::history_key;
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
@@ -115,7 +115,7 @@ fn title_display<'a>(
     };
     let mut content = row![
         text(label)
-            .size(TEXT_SM)
+            .size(text_sm())
             .line_height(line(TEXT_LINE))
             .font(if unnamed { UI_FONT } else { UI_FONT_MEDIUM })
             .color(if unnamed { t.text_muted } else { t.text })
@@ -127,7 +127,7 @@ fn title_display<'a>(
     if let Some(path) = breadcrumb(state, tab) {
         content = content.push(
             text(format!("/ {path}"))
-                .size(TEXT_SM)
+                .size(text_sm())
                 .line_height(line(TEXT_LINE))
                 .color(t.text_muted)
                 .wrapping(iced_core::text::Wrapping::None),
@@ -168,7 +168,7 @@ fn title_editor<'a>(editor: &'a text_editor::Content, t: &'a Tokens) -> Element<
         .on_action(|action| Message::Request(RequestMsg::TitleEdited(action)))
         .key_binding(title_key_binding)
         .font(UI_FONT_MEDIUM)
-        .size(TEXT_SM)
+        .size(text_sm())
         .line_height(line(TEXT_LINE))
         .height(Length::Fixed(META_ROW_HEIGHT))
         .padding([0.0, SPACE_XS])
@@ -365,13 +365,13 @@ fn env_menu<'a>(
                 status_dot::dot(dot),
                 container(
                     text(name)
-                        .size(TEXT_SM)
+                        .size(text_sm())
                         .line_height(line(TEXT_LINE))
                         .wrapping(iced_core::text::Wrapping::None)
                 )
                 .max_width(ENV_LABEL_MAX)
                 .clip(true),
-                icons::chevron_down().size(TEXT_SM).color(t.text_muted),
+                icons::chevron_down().size(text_sm()).color(t.text_muted),
             ]
             .spacing(SPACE_XS)
             .align_y(Alignment::Center),
@@ -554,7 +554,7 @@ mod tests {
     fn renderer() -> iced::Renderer {
         iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             UI_FONT,
-            Pixels(crate::ui::theme::TEXT_MD),
+            Pixels(crate::ui::theme::text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer")

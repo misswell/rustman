@@ -39,12 +39,12 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
                     size(progress.sent),
                     size(progress.total)
                 ))
-                .size(12)
+                .size(crate::ui::theme::scaled_px(12.0))
                 .color(Palette::text()),
                 iced::widget::progress_bar(0.0..=1.0, fraction)
                     .length(Length::Fill)
                     .girth(5),
-                button(text(t.tr("Cancel", "取消")).size(12))
+                button(text(t.tr("Cancel", "取消")).size(crate::ui::theme::scaled_px(12.0)))
                     .style(iced::widget::button::text)
                     .on_press(Message::Request(RequestMsg::Abort)),
             ]
@@ -63,13 +63,13 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
         BodyType::None => container(
             column![
                 text(t.tr("No body", "无请求体"))
-                    .size(13)
+                    .size(crate::ui::theme::scaled_px(13.0))
                     .color(Palette::text_muted()),
                 text(t.tr(
                     "Pick a body type at the end of the tab bar",
                     "请在标签栏右侧选择请求体类型"
                 ))
-                .size(11)
+                .size(crate::ui::theme::scaled_px(11.0))
                 .color(Palette::text_subtle()),
             ]
             .spacing(4)
@@ -95,15 +95,20 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                 t.tr("Select again…", "重新选择…")
             };
             let mut picker = row![
-                button(text(label).size(12)).on_press(Message::Request(RequestMsg::BinaryPickFile)),
+                button(text(label).size(crate::ui::theme::scaled_px(12.0)))
+                    .on_press(Message::Request(RequestMsg::BinaryPickFile)),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center);
             if !name.is_empty() {
                 picker = picker
-                    .push(text(name.as_str()).size(12).color(Palette::text()))
                     .push(
-                        button(icons::close().size(11))
+                        text(name.as_str())
+                            .size(crate::ui::theme::scaled_px(12.0))
+                            .color(Palette::text()),
+                    )
+                    .push(
+                        button(icons::close().size(crate::ui::theme::scaled_px(11.0)))
                             .style(iced::widget::button::text)
                             .on_press(Message::Request(RequestMsg::BinaryClear)),
                     );
@@ -112,7 +117,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                 picker,
                 text(t.tr("Streams the file as the request body. Reopen the request to select the file again.",
                     "直接流式发送文件内容。重新打开请求后需再次选择文件。"))
-                    .size(11).color(Palette::text_muted()),
+                    .size(crate::ui::theme::scaled_px(11.0)).color(Palette::text_muted()),
             ].spacing(10)).padding(16).into()
         }
 
@@ -141,7 +146,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                 } else {
                     t.tr("Load schema", "加载 Schema")
                 })
-                .size(12),
+                .size(crate::ui::theme::scaled_px(12.0)),
             )
             .style(iced::widget::button::text)
             .padding([3, 6]);
@@ -152,14 +157,17 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
             };
             let schema_status: Element<'_, Message> = if let Some(error) = &tab.graphql_schema_error
             {
-                text(error).size(11).color(Palette::error()).into()
+                text(error)
+                    .size(crate::ui::theme::scaled_px(11.0))
+                    .color(Palette::error())
+                    .into()
             } else if let Some(schema) = &tab.graphql_schema {
                 text(format!(
                     "{} · {} types",
                     schema.query_type,
                     schema.types.len()
                 ))
-                .size(11)
+                .size(crate::ui::theme::scaled_px(11.0))
                 .color(Palette::text_muted())
                 .into()
             } else {
@@ -167,7 +175,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                     "Load the schema to browse fields and documentation.",
                     "加载 Schema 后可浏览字段与文档。",
                 ))
-                .size(11)
+                .size(crate::ui::theme::scaled_px(11.0))
                 .color(Palette::text_subtle())
                 .into()
             };
@@ -178,7 +186,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                 explorer = explorer.push(
                     button(
                         text(format!("{}  {type_name}", candidate.name))
-                            .size(11)
+                            .size(crate::ui::theme::scaled_px(11.0))
                             .color(Palette::text()),
                     )
                     .style(iced::widget::button::text)
@@ -218,7 +226,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                         .unwrap_or_default();
                     explorer = explorer.push(
                         text(format!("{name}  {fields}"))
-                            .size(10)
+                            .size(crate::ui::theme::scaled_px(10.0))
                             .color(Palette::text_muted()),
                     );
                 }
@@ -232,7 +240,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                             diagnostic.position.column,
                             diagnostic.message
                         ))
-                        .size(10),
+                        .size(crate::ui::theme::scaled_px(10.0)),
                     )
                     .style(iced::widget::button::text)
                     .padding([2, 4])
@@ -253,7 +261,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                                 documentation.name,
                                 documentation.type_name.as_deref().unwrap_or("")
                             ))
-                            .size(11)
+                            .size(crate::ui::theme::scaled_px(11.0))
                             .color(Palette::text()),
                             text(
                                 documentation
@@ -261,7 +269,7 @@ fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
                                     .as_deref()
                                     .unwrap_or(t.tr("No documentation", "暂无文档"),)
                             )
-                            .size(10)
+                            .size(crate::ui::theme::scaled_px(10.0))
                             .color(Palette::text_muted()),
                         ]
                         .spacing(2),
@@ -326,7 +334,7 @@ fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Elemen
             } else {
                 icons::chevron_right()
             })
-            .size(10)
+            .size(crate::ui::theme::scaled_px(10.0))
             .color(Palette::text_muted())
         )
         .on_press(Message::Request(RequestMsg::FormValueExpandToggled(
@@ -334,12 +342,16 @@ fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Elemen
         )))
         .style(iced::widget::button::text)
         .padding([3, 4]),
-        button(icons::copy().size(10).color(Palette::text_muted()))
-            .on_press(Message::Request(RequestMsg::FormValueCopy(
-                field.id.clone()
-            )))
-            .style(iced::widget::button::text)
-            .padding([3, 4]),
+        button(
+            icons::copy()
+                .size(crate::ui::theme::scaled_px(10.0))
+                .color(Palette::text_muted())
+        )
+        .on_press(Message::Request(RequestMsg::FormValueCopy(
+            field.id.clone()
+        )))
+        .style(iced::widget::button::text)
+        .padding([3, 4]),
     ]
     .spacing(0)
     .align_y(iced::Alignment::Center)
@@ -369,9 +381,13 @@ fn form_value_viewer<'a>(
             Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
         }));
 
-    let prev = button(icons::arrow_left().size(11).color(Palette::text_muted()))
-        .padding([4, 6])
-        .style(iced::widget::button::text);
+    let prev = button(
+        icons::arrow_left()
+            .size(crate::ui::theme::scaled_px(11.0))
+            .color(Palette::text_muted()),
+    )
+    .padding([4, 6])
+    .style(iced::widget::button::text);
     let prev = if page > 0 {
         prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(
             id.to_owned(),
@@ -379,9 +395,13 @@ fn form_value_viewer<'a>(
     } else {
         prev
     };
-    let next = button(icons::arrow_right().size(11).color(Palette::text_muted()))
-        .padding([4, 6])
-        .style(iced::widget::button::text);
+    let next = button(
+        icons::arrow_right()
+            .size(crate::ui::theme::scaled_px(11.0))
+            .color(Palette::text_muted()),
+    )
+    .padding([4, 6])
+    .style(iced::widget::button::text);
     let next = if page + 1 < count {
         next.on_press(Message::Request(RequestMsg::FormValuePageNext(
             id.to_owned(),
@@ -395,7 +415,7 @@ fn form_value_viewer<'a>(
                 row![
                     prev,
                     text(format!("Page {}/{}", page + 1, count))
-                        .size(10)
+                        .size(crate::ui::theme::scaled_px(10.0))
                         .color(Palette::text_muted()),
                     next,
                     Space::new().width(Length::Fill),
@@ -404,7 +424,7 @@ fn form_value_viewer<'a>(
                         rustman_core::text::human_size(end - start),
                         rustman_core::text::human_size(field.value.len())
                     ))
-                    .size(10)
+                    .size(crate::ui::theme::scaled_px(10.0))
                     .color(Palette::text_subtle()),
                 ]
                 .spacing(4)
@@ -432,19 +452,23 @@ fn form_value_viewer<'a>(
 
 /// Section header above a split pane (GraphQL's Query / Variables).
 fn pane_label(label: &'static str) -> Element<'static, Message> {
-    container(text(label).size(10).color(Palette::text_muted()))
-        .style(|_| iced::widget::container::Style {
-            background: Some(Background::Color(Palette::background())),
-            ..Default::default()
-        })
-        .padding(iced::Padding {
-            top: 3.0,
-            right: 8.0,
-            bottom: 3.0,
-            left: 8.0,
-        })
-        .width(Length::Fill)
-        .into()
+    container(
+        text(label)
+            .size(crate::ui::theme::scaled_px(10.0))
+            .color(Palette::text_muted()),
+    )
+    .style(|_| iced::widget::container::Style {
+        background: Some(Background::Color(Palette::background())),
+        ..Default::default()
+    })
+    .padding(iced::Padding {
+        top: 3.0,
+        right: 8.0,
+        bottom: 3.0,
+        left: 8.0,
+    })
+    .width(Length::Fill)
+    .into()
 }
 
 fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
@@ -467,7 +491,7 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
             } else {
                 t.tr("Text", "文本")
             })
-            .size(10)
+            .size(crate::ui::theme::scaled_px(10.0))
             .color(if is_file { accent } else { muted }),
         )
         .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(
@@ -504,28 +528,32 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
                 None => t.tr("Choose files…", "选择多个文件…").to_owned(),
             };
             row![
-                button(text(label).size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(
-                        id.to_owned()
-                    )))
-                    .style(|_, s| iced::widget::button::Style {
-                        background: Some(Background::Color(
-                            if matches!(s, iced::widget::button::Status::Hovered) {
-                                Palette::surface_raised()
-                            } else {
-                                Palette::surface_high()
-                            }
-                        )),
-                        text_color: Palette::text(),
-                        border: iced::Border {
-                            color: Palette::border_subtle(),
-                            width: 1.0,
-                            radius: 6.0.into()
-                        },
-                        ..Default::default()
-                    })
-                    .padding([4, 10])
-                    .width(Length::Fill),
+                button(
+                    text(label)
+                        .size(crate::ui::theme::scaled_px(11.0))
+                        .color(Palette::text())
+                )
+                .on_press(Message::Request(RequestMsg::FormFieldPickFile(
+                    id.to_owned()
+                )))
+                .style(|_, s| iced::widget::button::Style {
+                    background: Some(Background::Color(
+                        if matches!(s, iced::widget::button::Status::Hovered) {
+                            Palette::surface_raised()
+                        } else {
+                            Palette::surface_high()
+                        }
+                    )),
+                    text_color: Palette::text(),
+                    border: iced::Border {
+                        color: Palette::border_subtle(),
+                        width: 1.0,
+                        radius: 6.0.into()
+                    },
+                    ..Default::default()
+                })
+                .padding([4, 10])
+                .width(Length::Fill),
             ]
             .width(Length::Fill)
             .into()
@@ -546,7 +574,7 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
                     .on_toggle(move |_| Message::Request(RequestMsg::FormFieldToggled(
                         id.to_owned()
                     )))
-                    .size(14.0)
+                    .size(crate::ui::theme::scaled_px(14.0))
                     .spacing(0)
                     .style(move |_, status| checkbox_style(t, status)),
                 type_widget,
@@ -560,12 +588,16 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
                 ),
                 value_widget,
                 preview_actions(tab, field),
-                button(icons::close().size(10).color(Palette::text_muted()))
-                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(
-                        id.to_owned()
-                    )))
-                    .style(iced::widget::button::text)
-                    .padding([3, 6]),
+                button(
+                    icons::close()
+                        .size(crate::ui::theme::scaled_px(10.0))
+                        .color(Palette::text_muted())
+                )
+                .on_press(Message::Request(RequestMsg::FormFieldRemoved(
+                    id.to_owned()
+                )))
+                .style(iced::widget::button::text)
+                .padding([3, 6]),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -594,9 +626,11 @@ fn form_data_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
         container(
             button(
                 row![
-                    text("+").size(13).color(Palette::accent()),
+                    text("+")
+                        .size(crate::ui::theme::scaled_px(13.0))
+                        .color(Palette::accent()),
                     text(t.tr(" Add field", "添加字段"))
-                        .size(11)
+                        .size(crate::ui::theme::scaled_px(11.0))
                         .color(Palette::text_muted()),
                 ]
                 .spacing(4)

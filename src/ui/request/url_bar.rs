@@ -20,8 +20,8 @@ use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{Surface, field, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_XL, LINE_MD, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
-    TEXT_SM, Tokens, line,
+    CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, line, line_md, text_caption,
+    text_md, text_sm,
 };
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
 use crate::ui::widgets::text_area;
@@ -111,7 +111,7 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
         // URL high and left the slack below it. Size the editor by the text it
         // holds and let the centred container below place it on the midline.
         let editor_height = expanded_height.map(|field| {
-            (LINE_MD * wrapped_lines(&tab.url, size.width) as f32 + 2.0 * SPACE_XS).min(field)
+            (line_md() * wrapped_lines(&tab.url, size.width) as f32 + 2.0 * SPACE_XS).min(field)
         });
         let editor = text_editor(&tab.url_editor)
             .id(URL_EDITOR_ID)
@@ -122,8 +122,8 @@ fn url_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
             .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
             .key_binding(url_key_binding)
             .font(MONO)
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
+            .size(text_md())
+            .line_height(line(line_md()))
             .height(editor_height.map_or(Length::Shrink, Length::Fixed))
             .padding([SPACE_XS, SPACE_LG])
             .wrapping(if expanded {
@@ -223,7 +223,7 @@ fn url_field_border(t: &Tokens, expanded: bool, hovered: bool) -> Color {
 /// down further.
 fn expanded_height(url: &str, width: f32) -> f32 {
     let lines = wrapped_lines(url, width);
-    (LINE_MD * lines as f32 + (CONTROL_XL - LINE_MD)).min(URL_MAX_HEIGHT)
+    (line_md() * lines as f32 + (CONTROL_XL - line_md())).min(URL_MAX_HEIGHT)
 }
 
 /// Wrapped display lines the editor will need for `url` in a field `width`
@@ -231,11 +231,11 @@ fn expanded_height(url: &str, width: f32) -> f32 {
 /// this, so the text and the field cannot disagree about how many lines there
 /// are.
 fn wrapped_lines(url: &str, width: f32) -> usize {
-    text_area::wrapped_lines(url, width - 2.0 * SPACE_LG - 2.0, TEXT_MD)
+    text_area::wrapped_lines(url, width - 2.0 * SPACE_LG - 2.0, text_md())
 }
 
 fn text_width(text: &str) -> f32 {
-    text_area::text_width(text, TEXT_MD)
+    text_area::text_width(text, text_md())
 }
 
 fn url_scroll_id(tab: &RequestTabState) -> Id {
@@ -319,10 +319,10 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
         row![
             text(label)
                 .font(MONO)
-                .size(TEXT_SM)
+                .size(text_sm())
                 .color(t.method_color(method)),
             Space::new().width(Length::Fill),
-            icons::chevron_down().size(TEXT_SM).color(t.text_muted),
+            icons::chevron_down().size(text_sm()).color(t.text_muted),
         ]
         .align_y(Alignment::Center)
         .height(Length::Fill),
@@ -392,7 +392,7 @@ fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Mes
 }
 
 fn ws_badge(t: &Tokens) -> Element<'_, Message> {
-    container(text("WS").font(MONO).size(TEXT_SM).color(t.accent_text))
+    container(text("WS").font(MONO).size(text_sm()).color(t.accent_text))
         .center_y(Length::Fill)
         .width(METHOD_WIDTH)
         .padding(Padding {
@@ -470,13 +470,18 @@ fn expanded_url<'a>(
         );
     }
     Some(
-        container(text(url).size(TEXT_CAPTION).font(MONO).color(t.text_muted))
-            .padding(Padding {
-                left: SPACE_LG + method_field_width(tab.method.as_str()) + SPACE_XS + SPACE_LG,
-                bottom: SPACE_XS,
-                ..Padding::ZERO
-            })
-            .into(),
+        container(
+            text(url)
+                .size(text_caption())
+                .font(MONO)
+                .color(t.text_muted),
+        )
+        .padding(Padding {
+            left: SPACE_LG + method_field_width(tab.method.as_str()) + SPACE_XS + SPACE_LG,
+            bottom: SPACE_XS,
+            ..Padding::ZERO
+        })
+        .into(),
     )
 }
 
@@ -575,7 +580,7 @@ mod tests {
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");
@@ -660,7 +665,7 @@ mod tests {
             "a narrower URL field must reserve more lines: narrow={narrow}, wide={wide}"
         );
         assert!(
-            narrow >= LINE_MD * 2.0 + (CONTROL_XL - LINE_MD),
+            narrow >= line_md() * 2.0 + (CONTROL_XL - line_md()),
             "the reported height must include every wrapped line: {narrow}"
         );
     }
@@ -672,7 +677,7 @@ mod tests {
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");
@@ -708,7 +713,7 @@ mod tests {
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");
@@ -757,7 +762,7 @@ mod tests {
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");
@@ -819,7 +824,7 @@ mod tests {
         let tokens = Tokens::for_theme(0);
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
-            Pixels(TEXT_MD),
+            Pixels(text_md()),
             Some("tiny-skia"),
         ))
         .expect("software renderer");
@@ -879,7 +884,7 @@ mod tests {
         };
         assert_eq!(
             target.height,
-            LINE_MD + 2.0 * SPACE_XS,
+            line_md() + 2.0 * SPACE_XS,
             "the editor is sized by its one line, not the whole row"
         );
         assert!(

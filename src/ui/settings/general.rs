@@ -7,8 +7,8 @@ use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::{Surface, field};
 use crate::ui::i18n::Language;
 use crate::ui::theme::{
-    CONTROL_MD, HAIRLINE, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_MD, SPACE_XL, SPACE_XS,
-    TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_MD, HAIRLINE, MONO, RADIUS_SM, SPACE_2XL, SPACE_MD, SPACE_XL, SPACE_XS, Tokens,
+    UI_FONT_MEDIUM, line, line_sm, text_sm,
 };
 use crate::ui::widgets::shortcut_guard::editor_binding;
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -22,7 +22,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let timeout = guard_input(
         text_input("30000", &state.default_timeout_text)
             .on_input(|v| Message::Settings(SettingsMsg::DefaultTimeoutChanged(v)))
-            .size(TEXT_SM)
+            .size(text_sm())
             .padding([SPACE_XS + 1.0, SPACE_MD])
             .width(TIMEOUT_FIELD)
             .style(move |_, s| field::field_on(t, s, Surface::Raised)),
@@ -118,7 +118,7 @@ fn script<'a>(
 ) -> Element<'a, Message> {
     let editor = editor
         .font(MONO)
-        .size(TEXT_SM)
+        .size(text_sm())
         .height(Length::Fill)
         .padding(SPACE_MD)
         .style(move |_, status| text_editor::Style {
@@ -141,8 +141,8 @@ fn script<'a>(
         });
     column![
         text(label)
-            .size(TEXT_SM)
-            .line_height(line(LINE_SM))
+            .size(text_sm())
+            .line_height(line(line_sm()))
             .font(UI_FONT_MEDIUM)
             .color(t.on_raised.text_muted),
         container(editor).height(SCRIPT_HEIGHT),

@@ -7,8 +7,8 @@ use crate::message::{AppMsg, MenuId, Message, SettingsMsg};
 use crate::ui::components::menu::{self, Align, Item};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_MD, HAIRLINE, ICON_SM, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TEXT_SM, THEMES, Tokens,
+    CONTROL_LG, CONTROL_MD, FONT_SCALE_LEVELS, HAIRLINE, ICON_SM, RADIUS_SM, SPACE_2XL, SPACE_LG,
+    SPACE_MD, SPACE_XL, SPACE_XS, THEMES, Tokens, UiFont, text_sm,
 };
 
 use super::{rule, section, setting_row};
@@ -27,6 +27,8 @@ const SMALL_RADIUS: f32 = 3.0;
 /// Interface zoom levels offered by the menu.
 pub const ZOOM_LEVELS: [f64; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const ZOOM_MENU_WIDTH: f32 = 120.0;
+const FONT_FAMILY_MENU_WIDTH: f32 = 140.0;
+const FONT_SIZE_MENU_WIDTH: f32 = 170.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let themes = grid(
@@ -54,6 +56,30 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         section(t, t.tr("Theme", "主题"), t.tr("Each theme is a full token set, so method and status colors stay readable in all eight.", "每个主题都有完整配色，确保请求方法和状态颜色清晰可读。"), themes),
         Space::new().height(SPACE_2XL),
         section(t, t.tr("Layout", "布局"), t.tr("Where the response goes. Side by side is the default from 1280 px wide.", "设置响应的位置。窗口宽度达到 1280 像素时默认左右排列。"), layouts),
+        Space::new().height(SPACE_2XL),
+        section(
+            t,
+            t.tr("Typography", "文字"),
+            t.tr("Interface font and text size. Code stays monospaced.", "界面字体与文字大小，代码保持等宽字体。"),
+            column![
+                setting_row(
+                    t,
+                    t.tr("Interface font", "界面字体"),
+                    t.tr("Applies to menus, labels and inputs.", "应用于菜单、标签和输入框。"),
+                    font_family(state, t),
+                ),
+                Space::new().height(SPACE_XL),
+                rule(t),
+                Space::new().height(SPACE_XL),
+                setting_row(
+                    t,
+                    t.tr("Font size", "字号"),
+                    t.tr("Scales interface and editor text; layout zoom is separate.", "调整界面与编辑器文字大小，不影响布局缩放。"),
+                    font_size(state, t),
+                ),
+            ]
+            .spacing(0.0),
+        ),
         Space::new().height(SPACE_2XL),
         rule(t),
         Space::new().height(SPACE_XL),
@@ -91,7 +117,7 @@ fn card<'a>(
     message: Message,
 ) -> Element<'a, Message> {
     let mut label = row![
-        text(name).size(TEXT_SM).color(t.text),
+        text(name).size(text_sm()).color(t.text),
         Space::new().width(Length::Fill)
     ]
     .align_y(Alignment::Center);
@@ -298,10 +324,17 @@ fn layout_card<'a>(
     card(t, preview.into(), name, on, message)
 }
 
-fn zoom<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let open = state.chrome.open_menu == Some(MenuId::SettingsZoom);
+fn selector<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    menu_id: MenuId,
+    current: String,
+    width: f32,
+    entries: Vec<(String, bool, Message)>,
+) -> Element<'a, Message> {
+    let open = state.chrome.open_menu == Some(menu_id);
     let label = row![
-        text(zoom_label(state.ui_scale)).size(TEXT_SM).color(t.text),
+        text(current).size(text_sm()).color(t.text),
         icons::chevron_down()
             .size(ICON_SM)
             .color(t.on_raised.text_muted),
@@ -309,7 +342,7 @@ fn zoom<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     let trigger = iced::widget::button(container(label).center_y(Length::Fill))
-        .on_press(Message::App(AppMsg::MenuToggled(MenuId::SettingsZoom)))
+        .on_press(Message::App(AppMsg::MenuToggled(menu_id)))
         .height(CONTROL_MD)
         .padding(Padding {
             left: SPACE_LG + HAIRLINE,
@@ -334,18 +367,11 @@ fn zoom<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
             }
         });
     let panel = open.then(|| {
-        let items = ZOOM_LEVELS
-            .iter()
-            .map(|&level| {
-                Item::new(
-                    zoom_label(level),
-                    Message::Settings(SettingsMsg::ZoomSelected(level)),
-                )
-                .checked((state.ui_scale - level).abs() < f64::EPSILON)
-                .into()
-            })
+        let items = entries
+            .into_iter()
+            .map(|(label, checked, message)| Item::new(label, message).checked(checked).into())
             .collect();
-        menu::panel(t, items, ZOOM_MENU_WIDTH)
+        menu::panel(t, items, width)
     });
     menu::popover(
         trigger,
@@ -353,6 +379,93 @@ fn zoom<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         Align::End,
         Message::App(AppMsg::MenuDismissed),
     )
+}
+
+fn zoom<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let entries = ZOOM_LEVELS
+        .iter()
+        .map(|&level| {
+            (
+                zoom_label(level),
+                (state.ui_scale - level).abs() < f64::EPSILON,
+                Message::Settings(SettingsMsg::ZoomSelected(level)),
+            )
+        })
+        .collect();
+    selector(
+        state,
+        t,
+        MenuId::SettingsZoom,
+        zoom_label(state.ui_scale),
+        ZOOM_MENU_WIDTH,
+        entries,
+    )
+}
+
+fn font_family<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let entries = UiFont::ALL
+        .iter()
+        .map(|&font| {
+            (
+                ui_font_label(font, t).to_owned(),
+                font == state.ui_font,
+                Message::Settings(SettingsMsg::FontFamilyChanged(font)),
+            )
+        })
+        .collect();
+    selector(
+        state,
+        t,
+        MenuId::SettingsFontFamily,
+        ui_font_label(state.ui_font, t).to_owned(),
+        FONT_FAMILY_MENU_WIDTH,
+        entries,
+    )
+}
+
+fn font_size<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let entries = FONT_SCALE_LEVELS
+        .iter()
+        .map(|&scale| {
+            (
+                font_size_label(scale, t),
+                (state.font_scale - scale).abs() < 1e-4,
+                Message::Settings(SettingsMsg::FontSizeChanged(scale)),
+            )
+        })
+        .collect();
+    selector(
+        state,
+        t,
+        MenuId::SettingsFontSize,
+        font_size_label(state.font_scale, t),
+        FONT_SIZE_MENU_WIDTH,
+        entries,
+    )
+}
+
+fn ui_font_label(font: UiFont, t: &Tokens) -> &'static str {
+    match font {
+        UiFont::Inter => "Inter",
+        UiFont::System => t.tr("System", "系统"),
+        UiFont::Serif => t.tr("Serif", "衬线"),
+        UiFont::Mono => t.tr("Monospace", "等宽"),
+    }
+}
+
+fn font_size_label(scale: f32, t: &Tokens) -> String {
+    let percent = scale * 100.0;
+    let name = match percent.round() as i32 {
+        90 => Some(t.tr("Small", "小")),
+        100 => Some(t.tr("Default", "标准")),
+        110 => Some(t.tr("Large", "大")),
+        120 => Some(t.tr("Larger", "特大")),
+        _ => None,
+    };
+    match name {
+        Some(name) => format!("{name} · {percent:.0}%"),
+        None => format!("{percent:.0}%"),
+    }
 }
 
 /// "100%".
@@ -390,5 +503,17 @@ mod tests {
             ZOOM_LEVELS.contains(&1.0),
             "the default is one of the choices"
         );
+    }
+
+    #[test]
+    fn font_labels_name_each_choice() {
+        let english = Tokens::for_theme(0);
+        let chinese = Tokens::for_language(0, crate::ui::i18n::Language::SimplifiedChinese);
+        assert_eq!(font_size_label(1.0, english), "Default · 100%");
+        assert_eq!(font_size_label(0.9, english), "Small · 90%");
+        assert_eq!(font_size_label(1.2, chinese), "特大 · 120%");
+        assert_eq!(ui_font_label(UiFont::Inter, chinese), "Inter");
+        assert_eq!(ui_font_label(UiFont::System, chinese), "系统");
+        assert_eq!(ui_font_label(UiFont::Mono, english), "Monospace");
     }
 }

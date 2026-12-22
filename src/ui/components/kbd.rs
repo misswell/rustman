@@ -4,7 +4,7 @@ use iced::widget::{container, text};
 use iced::{Background, Border, Element, Length, Padding};
 
 use crate::ui::components::Surface;
-use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_XS, TEXT_CAPTION, Tokens};
+use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_XS, Tokens, text_caption};
 
 /// Keycap height: a step below the compact control height.
 const HEIGHT: f32 = CONTROL_SM - SPACE_XS;
@@ -23,7 +23,7 @@ pub fn kbd<'a, M: 'a>(t: &'a Tokens, keys: KeyCap<'a>, surface: Surface) -> Elem
         KeyCap::Text(s) => text(s),
         KeyCap::Icon(c) => text(c).font(crate::ui::icons::ICON_FONT),
     };
-    container(label.size(TEXT_CAPTION).color(surface.text_muted(t)))
+    container(label.size(text_caption()).color(surface.text_muted(t)))
         .height(HEIGHT)
         .center_y(Length::Fixed(HEIGHT))
         .padding(Padding::from([0.0, SPACE_XS + 2.0]))

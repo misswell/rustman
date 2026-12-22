@@ -4,7 +4,7 @@ use iced::{Alignment, Element, Length};
 use crate::message::{Message, RequestMsg, ResponseMsg};
 use crate::state::sse::{MAX_RAW_BYTES, Status, View};
 use crate::state::tabs::RequestTabState;
-use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens};
+use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, Tokens, text_caption, text_sm};
 
 const DISPLAY_EVENTS: usize = 200;
 const DISPLAY_RAW_BYTES: usize = 256 * 1024;
@@ -68,16 +68,16 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         View::Events | View::Raw => tab.sse.has_events(),
     };
     let mut controls = row![
-        button(text(t.tr("Events", "事件")).size(TEXT_CAPTION))
+        button(text(t.tr("Events", "事件")).size(text_caption()))
             .style(crate::ui::styles::ghost_button)
             .on_press(Message::Response(ResponseMsg::SseView(View::Events))),
-        button(text(t.tr("Raw", "原文")).size(TEXT_CAPTION))
+        button(text(t.tr("Raw", "原文")).size(text_caption()))
             .style(crate::ui::styles::ghost_button)
             .on_press(Message::Response(ResponseMsg::SseView(View::Raw))),
-        button(text(headers_label).size(TEXT_CAPTION))
+        button(text(headers_label).size(text_caption()))
             .style(crate::ui::styles::ghost_button)
             .on_press(Message::Response(ResponseMsg::SseView(View::Headers))),
-        button(text(copy_label).size(TEXT_CAPTION))
+        button(text(copy_label).size(text_caption()))
             .style(crate::ui::styles::ghost_button)
             .on_press_maybe(copy_enabled.then_some(Message::Response(ResponseMsg::CopySse)),),
     ]
@@ -85,7 +85,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     .align_y(Alignment::Center);
     if tab.is_loading {
         controls = controls.push(
-            button(text(t.tr("Disconnect", "断开")).size(TEXT_CAPTION))
+            button(text(t.tr("Disconnect", "断开")).size(text_caption()))
                 .on_press(Message::Request(RequestMsg::Abort)),
         );
     }
@@ -97,8 +97,8 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     column![
         container(
             row![
-                text(status).size(TEXT_SM),
-                text(detail).size(TEXT_CAPTION).color(t.text_muted),
+                text(status).size(text_sm()),
+                text(detail).size(text_caption()).color(t.text_muted),
                 Space::new().width(Length::Fill),
                 controls,
             ]
@@ -121,7 +121,7 @@ fn event_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messag
     if total > shown {
         events = events.push(text(format!(
             "Showing the latest {shown} of {total} cached events. Use Raw or copy the raw stream.",
-        )).size(TEXT_CAPTION).color(t.text_muted));
+        )).size(text_caption()).color(t.text_muted));
     }
     let events_to_show: Vec<_> = tab.sse.events().rev().take(shown).collect();
     for (offset, event) in events_to_show.into_iter().rev().enumerate() {
@@ -140,16 +140,16 @@ fn event_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messag
         .unwrap_or_default();
         let id_element: Element<'_, Message> = match &event.id {
             Some(id) => text(format!("id {id}"))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(t.text_muted)
                 .into(),
             None => Space::new().width(0).into(),
         };
         let mut fields = column![
             row![
-                text(format!("#{index}")).size(TEXT_CAPTION),
-                text(received).size(TEXT_CAPTION).color(t.text_muted),
-                text(event.event.as_deref().unwrap_or("message").to_owned()).size(TEXT_SM),
+                text(format!("#{index}")).size(text_caption()),
+                text(received).size(text_caption()).color(t.text_muted),
+                text(event.event.as_deref().unwrap_or("message").to_owned()).size(text_sm()),
                 Space::new().width(Length::Fill),
                 id_element,
             ]
@@ -160,7 +160,7 @@ fn event_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messag
         for comment in event.comments.iter().take(16) {
             fields = fields.push(
                 text(format!(": {comment}"))
-                    .size(TEXT_CAPTION)
+                    .size(text_caption())
                     .color(t.text_subtle),
             );
         }
@@ -172,7 +172,7 @@ fn event_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messag
                 data.to_owned()
             })
             .font(MONO)
-            .size(TEXT_CAPTION),
+            .size(text_caption()),
         );
         if event.truncated || data.len() != event.data.len() {
             fields = fields.push(
@@ -180,14 +180,14 @@ fn event_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messag
                     "Event data is truncated by the display limit.",
                     "事件数据已按显示上限截断。",
                 ))
-                .size(TEXT_CAPTION)
+                .size(text_caption())
                 .color(t.text_muted),
             );
         }
         if let Some(retry) = event.retry {
             fields = fields.push(
                 text(format!("retry {retry} ms"))
-                    .size(TEXT_CAPTION)
+                    .size(text_caption())
                     .color(t.text_muted),
             );
         }
@@ -214,8 +214,8 @@ fn raw_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
     };
     container(
         column![
-            text(note).size(TEXT_CAPTION).color(t.text_muted),
-            text(shown).font(MONO).size(TEXT_CAPTION),
+            text(note).size(text_caption()).color(t.text_muted),
+            text(shown).font(MONO).size(text_caption()),
         ]
         .spacing(SPACE_XS),
     )

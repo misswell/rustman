@@ -62,7 +62,7 @@ pub fn pane<'a>(
                     t.tr("Saved response", "响应已保存"),
                     path.display()
                 ))
-                .size(12),
+                .size(crate::ui::theme::scaled_px(12.0)),
             )
             .padding([4, 12]),
         );
@@ -80,7 +80,8 @@ pub fn pane<'a>(
         } else {
             t.tr("Response exceeds the preview limit; the full response was not retained. Use Send and save to download it.", "响应超出预览限制，完整响应未保留。使用“发送并保存”下载。")
         };
-        pane = pane.push(container(text(note).size(12)).padding([4, 12]));
+        pane = pane
+            .push(container(text(note).size(crate::ui::theme::scaled_px(12.0))).padding([4, 12]));
     }
     pane.push(content).into()
 }

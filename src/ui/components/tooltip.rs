@@ -4,7 +4,7 @@
 use iced::widget::{container, row, text, tooltip::Position};
 use iced::{Alignment, Background, Border, Element, Shadow, Vector};
 
-use crate::ui::theme::{RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_SM, TOOLTIP_DELAY, Tokens};
+use crate::ui::theme::{RADIUS_SM, SPACE_MD, SPACE_XS, TOOLTIP_DELAY, Tokens, text_sm};
 
 /// Wraps `content` in a tooltip shown below it.
 pub fn tooltip<'a, M: 'a>(
@@ -23,11 +23,11 @@ pub fn tooltip_at<'a, M: 'a>(
     shortcut: Option<String>,
     position: Position,
 ) -> Element<'a, M> {
-    let mut body = row![text(label.into()).size(TEXT_SM).color(t.text)]
+    let mut body = row![text(label.into()).size(text_sm()).color(t.text)]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center);
     if let Some(keys) = shortcut {
-        body = body.push(text(keys).size(TEXT_SM).color(t.on_raised.text_muted));
+        body = body.push(text(keys).size(text_sm()).color(t.on_raised.text_muted));
     }
     iced::widget::tooltip(
         content,

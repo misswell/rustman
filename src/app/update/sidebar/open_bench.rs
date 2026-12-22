@@ -17,7 +17,7 @@ use crate::domain::history::HistoryEntry;
 use crate::message::{Message, SidebarMsg, SidebarPanel};
 use crate::services::storage;
 use crate::state::tabs::{RequestTabState, make_code_editor};
-use crate::ui::theme::{MONO, TEXT_MD, UI_FONT};
+use crate::ui::theme::{MONO, UI_FONT, text_md};
 
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../../../../assets/fonts/lucide.ttf"),
@@ -50,17 +50,20 @@ pub(super) fn copy_dir(from: &Path, to: &Path) {
 
 /// What the app registers at startup, so text measures as it does there.
 pub(super) fn load_fonts() {
-    let mut fonts = font_system().write().unwrap();
-    for bytes in FONTS {
-        fonts.load_font(Cow::Borrowed(bytes));
+    {
+        let mut fonts = font_system().write().unwrap();
+        for bytes in FONTS {
+            fonts.load_font(Cow::Borrowed(bytes));
+        }
     }
+    crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
 }
 
 fn char_width(content: &str) -> f32 {
     let text = text::Text {
         content,
         bounds: Size::INFINITE,
-        size: Pixels(TEXT_MD),
+        size: Pixels(text_md()),
         line_height: text::LineHeight::default(),
         font: MONO,
         align_x: text::Alignment::Left,
@@ -149,7 +152,7 @@ fn editor_parts(large: &str) {
     });
     time("part: set_font", || editor.set_font(MONO));
     time("part: set_font_size", || {
-        editor.set_font_size(TEXT_MD, true)
+        editor.set_font_size(text_md(), true)
     });
     time("part: make_code_editor(empty)", || {
         make_code_editor("", "json")

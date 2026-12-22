@@ -13,7 +13,7 @@ use iced::{Background, Border, Color, Element, Font, Length, Padding};
 use iced_core::text::Wrapping;
 
 use crate::ui::components::field;
-use crate::ui::theme::{LINE_SM, MONO, SPACE_LG, SPACE_MD, TEXT_SM, Tokens, line as line_metric};
+use crate::ui::theme::{MONO, SPACE_LG, SPACE_MD, Tokens, line as line_metric, line_sm, text_sm};
 use crate::ui::widgets::shortcut_guard::{editor_binding, guard_input};
 
 /// One read-only editor buffer. The source is retained so an unchanged page
@@ -98,8 +98,8 @@ pub fn view_with_height<'a, M: Clone + 'a>(
         .key_binding(editor_binding)
         .on_action(on_action)
         .font(MONO)
-        .size(TEXT_SM)
-        .line_height(line_metric(LINE_SM))
+        .size(text_sm())
+        .line_height(line_metric(line_sm()))
         .height(height)
         .padding(Padding {
             top: SPACE_MD,

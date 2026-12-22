@@ -6,7 +6,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use crate::ui::components::Surface;
 use crate::ui::theme::{
     CONTROL_LG, CONTROL_MD, CONTROL_SM, CONTROL_XL, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL,
-    TEXT_MD, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM,
+    Tokens, UI_FONT, UI_FONT_MEDIUM, text_md, text_sm,
 };
 
 /// Opacity of a hovered danger fill over its surface.
@@ -54,10 +54,10 @@ impl Size {
         }
     }
 
-    const fn text_size(self) -> f32 {
+    fn text_size(self) -> f32 {
         match self {
-            Size::Hero => TEXT_MD,
-            _ => TEXT_SM,
+            Size::Hero => text_md(),
+            _ => text_sm(),
         }
     }
 
@@ -130,11 +130,11 @@ fn build<'a, M: 'a>(
     };
     let mut content = row![].spacing(SPACE_MD - 2.0).align_y(Alignment::Center);
     if let Some(icon) = leading {
-        content = content.push(icon.size(TEXT_SM));
+        content = content.push(icon.size(text_sm()));
     }
     content = content.push(text(label).size(size.text_size()).font(font));
     if let Some(icon) = trailing {
-        content = content.push(icon.size(TEXT_SM));
+        content = content.push(icon.size(text_sm()));
     }
     let label: Element<'a, M> = container(content).center_y(Length::Fill).into();
     iced::widget::button(label)
