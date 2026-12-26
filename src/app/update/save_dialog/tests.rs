@@ -69,6 +69,7 @@ fn the_dialog_saves_the_tab_it_was_opened_for() {
     let (mut state, _dir) = app();
     let first = new_tab_with_url(&mut state, "https://api.example.com/first");
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
+    assert_eq!(state.save_dialog.as_ref().unwrap().name, "first");
     new_tab_with_url(&mut state, "https://api.example.com/second");
     dialog(&mut state, SaveDialogMsg::NameChanged("First".into()));
     dialog(&mut state, SaveDialogMsg::ParentSelected("other".into()));

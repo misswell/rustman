@@ -13,11 +13,11 @@ use crate::{
     ui::{
         components::selectable_text,
         icons,
-        theme::{MONO, Palette, SPACE_LG, SPACE_XS, text_caption, text_lg, text_sm},
+        theme::{MONO, Palette, SPACE_LG, SPACE_XS, Tokens, text_caption, text_lg, text_sm},
     },
 };
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let Some(resp) = tab.response.as_ref() else {
         return Space::new().into();
     };
@@ -48,13 +48,17 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         return simple_html_view(tab, !resp.body_stored);
     }
 
-    text_body(tab, resp)
+    text_body(tab, resp, t)
 }
 
-fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
+fn text_body<'a>(
+    tab: &'a RequestTabState,
+    resp: &'a HttpResponse,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let body: Element<Message> = if tab.viewer_processing {
         container(
-            text(Palette::tokens().tr("Parsing…", "正在解析…"))
+            text(t.tr("Parsing…", "正在解析…"))
                 .size(text_sm())
                 .color(Palette::text_subtle()),
         )
@@ -70,8 +74,8 @@ fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a
         )
     };
     let mut panel = column![].height(Length::Fill);
-    if matches!(tab.viewer_full_syntax, "json" | "xml") {
-        panel = panel.push(inspect_bar(tab));
+    if !tab.viewer_processing && matches!(tab.viewer_full_syntax, "json" | "xml") {
+        panel = panel.push(inspect_bar(tab, t));
     }
     if let Some(bar) = paging_bar(tab, resp) {
         panel = panel.push(bar);
@@ -80,7 +84,7 @@ fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a
         panel = panel.push(find_bar(&tab.viewer_search));
     }
     let content: Element<Message> = if tab.inspector.panel.is_some() {
-        inspector_panel(tab)
+        inspector_panel(tab, t)
     } else {
         container(body)
             .width(Length::Fill)
@@ -90,56 +94,69 @@ fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a
     panel.push(content).into()
 }
 
-fn inspect_bar(tab: &RequestTabState) -> Element<'_, Message> {
+fn inspect_bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     use crate::state::response_view::inspect::Action;
 
-    let t = Palette::tokens();
     let json = tab.viewer_full_syntax == "json";
     let raw = tab.inspector.raw;
-    let raw_button = button(
-        text(if raw {
-            t.tr("Formatted", "格式化")
-        } else {
-            t.tr("Raw", "原文")
-        })
-        .size(text_caption()),
-    )
-    .style(crate::ui::styles::ghost_button)
-    .on_press(Message::Response(ResponseMsg::Inspect(Action::Raw(!raw))));
-    let mut bar = row![raw_button].spacing(2.0);
+    let preview = tab.inspector.json;
+    let action = |label, msg| {
+        button(
+            text(label)
+                .size(text_caption())
+                .wrapping(iced_core::text::Wrapping::None),
+        )
+        .style(crate::ui::styles::ghost_button)
+        .on_press(Message::Response(ResponseMsg::Inspect(msg)))
+    };
+    let label = if raw {
+        t.tr("Formatted", "格式化")
+    } else if preview.has_secrets {
+        t.tr("Raw (unmasked)", "原文（含敏感值）")
+    } else {
+        t.tr("Raw", "原文")
+    };
+    let mut bar = row![action(label, Action::Raw(!raw))].spacing(2.0);
     if json {
         bar = bar
-            .push(
-                button(text(t.tr("Tree", "树形")).size(text_caption()))
-                    .style(crate::ui::styles::ghost_button)
-                    .on_press(Message::Response(ResponseMsg::Inspect(Action::Tree))),
-            )
-            .push(
-                button(text(t.tr("Diff", "对比")).size(text_caption()))
-                    .style(crate::ui::styles::ghost_button)
-                    .on_press(Message::Response(ResponseMsg::Inspect(Action::Diff))),
-            );
+            .push(action(t.tr("Tree", "树形"), Action::Tree))
+            .push(action(t.tr("Diff", "对比"), Action::Diff));
     }
     if tab.inspector.panel.is_some() {
-        bar = bar.push(
-            button(text(t.tr("Close inspector", "关闭检查器")).size(text_caption()))
-                .style(crate::ui::styles::ghost_button)
-                .on_press(Message::Response(ResponseMsg::Inspect(Action::Raw(false)))),
-        );
+        bar = bar.push(action(
+            t.tr("Close inspector", "关闭检查器"),
+            Action::Raw(false),
+        ));
+    } else if json && !raw {
+        if preview.has_long_text {
+            let label = if preview.expanded {
+                t.tr("Fold strings", "折叠长文本")
+            } else {
+                t.tr("Expand strings", "展开长文本")
+            };
+            bar = bar.push(action(label, Action::ToggleLongText));
+        }
+        if preview.has_secrets {
+            let label = if preview.reveal {
+                t.tr("Hide secrets", "隐藏敏感值")
+            } else {
+                t.tr("Show secrets", "显示敏感值")
+            };
+            bar = bar.push(action(label, Action::ToggleSecrets));
+        }
     }
-    container(bar)
+    container(crate::ui::components::scroll::horizontal(t, bar))
         .padding([2.0, SPACE_XS])
         .width(Length::Fill)
         .into()
 }
 
-fn inspector_panel(tab: &RequestTabState) -> Element<'_, Message> {
+fn inspector_panel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     use crate::state::response_view::inspect::{Action, Kind, Problem};
 
     let Some(panel) = &tab.inspector.panel else {
         return Space::new().into();
     };
-    let t = Palette::tokens();
     let mut content = column![].spacing(2.0);
     if let Some(choices) = &panel.choices
         && choices.is_empty()

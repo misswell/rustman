@@ -39,9 +39,6 @@ pub struct Chrome {
     pub window: Option<iced::Size>,
     /// The tab strip's horizontal scroll, for its edge fades.
     pub strip: StripScroll,
-    /// A press on the tab strip that may become a drag. Cleared on release;
-    /// tabs reorder live, as the cursor crosses their midpoints.
-    pub tab_drag: Option<TabDrag>,
     /// Copy as cURL keeps `{{variables}}` instead of filling them in.
     pub curl_keep_variables: bool,
     /// The request title being edited in the meta row, if any.
@@ -54,22 +51,6 @@ pub struct Chrome {
     #[cfg(feature = "self-update")]
     pub update_check_manual: bool,
 }
-
-/// A press on the tab strip being tracked as a possible drag. A click has to
-/// keep its meaning, so nothing moves until the cursor passes
-/// [`TAB_DRAG_THRESHOLD`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TabDrag {
-    /// Cursor x where the press landed, in the strip's content coordinates.
-    /// The first move after the press supplies it.
-    pub origin: Option<f32>,
-    /// Index of the tab being dragged, which changes as it moves.
-    pub index: usize,
-    pub dragging: bool,
-}
-
-/// How far the cursor travels before a press on a tab counts as a drag.
-pub const TAB_DRAG_THRESHOLD: f32 = 4.0;
 
 /// Where the tab strip is scrolled to, as last reported by the strip.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

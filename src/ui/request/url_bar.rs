@@ -1,4 +1,4 @@
-//! The URL row: one 36 px field holding the method menu and the URL, then
+//! The URL row: a 40 px method menu and URL field, followed by
 //! Send (or Cancel). The request title, environment chip and the row actions
 //! live on the meta row above it (see `layout::meta_bar`).
 
@@ -56,7 +56,7 @@ pub fn view<'a>(
     };
     let lead = lead_field(lead, t);
     let bar = row![lead, url_field(tab, t)]
-        .spacing(SPACE_XS)
+        .spacing(SPACE_MD)
         .align_y(if tab.url_expanded {
             Alignment::Start
         } else {
@@ -403,13 +403,20 @@ fn ws_badge(t: &Tokens) -> Element<'_, Message> {
 }
 
 fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let hero = |label, variant| {
-        crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width())
+    let hero = |icon, label, variant| {
+        crate::ui::components::button::fixed_with_icon(
+            t,
+            icon,
+            label,
+            variant,
+            Size::Hero,
+            Size::Hero.min_width(),
+        )
     };
     if tab.is_loading {
         return tooltip(
             t,
-            hero(t.tr("Cancel", "取消"), Variant::Secondary)
+            hero(icons::close(), t.tr("Cancel", "取消"), Variant::Secondary)
                 .on_press(Message::Request(RequestMsg::Abort)),
             t.tr("Cancel", "取消"),
             Some("Esc".to_owned()),
@@ -418,7 +425,7 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     let ready = !tab.url.trim().is_empty();
     tooltip(
         t,
-        hero(t.tr("Send", "发送"), Variant::Primary)
+        hero(icons::send(), t.tr("Send", "发送"), Variant::Primary)
             .on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
         t.tr("Send", "发送"),
         Some(shortcut("Enter")),
@@ -477,7 +484,7 @@ fn expanded_url<'a>(
                 .color(t.text_muted),
         )
         .padding(Padding {
-            left: SPACE_LG + method_field_width(tab.method.as_str()) + SPACE_XS + SPACE_LG,
+            left: SPACE_LG + method_field_width(tab.method.as_str()) + SPACE_MD + SPACE_LG,
             bottom: SPACE_XS,
             ..Padding::ZERO
         })
@@ -720,7 +727,7 @@ mod tests {
         let lead = lead_field(method_menu(&tab, false, tokens), tokens);
         let edit = url_field(&tab, tokens);
         let view: Element<'_, Message> = row![lead, edit]
-            .spacing(SPACE_XS)
+            .spacing(SPACE_MD)
             .align_y(Alignment::Start)
             .into();
         let mut ui = UserInterface::build(

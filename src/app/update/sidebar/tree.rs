@@ -58,6 +58,11 @@ fn handle_gesture(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             state.sidebar.drag = Some(TreeDrag::pressed(id));
         }
         SidebarMsg::ItemDragStarted(id) => {
+            // A filtered list hides siblings, making drop positions ambiguous.
+            if !state.sidebar.tree_search.trim().is_empty() {
+                state.sidebar.drag = None;
+                return Task::none();
+            }
             if let Some(drag) = state.sidebar.drag.as_mut().filter(|d| d.item == id) {
                 drag.active = true;
                 state.sidebar.last_press = None;
@@ -158,8 +163,13 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
 }
 
 fn toggle_expanded(state: &mut AppState, id: &str) {
-    if !state.sidebar.expanded.remove(id) {
-        state.sidebar.expanded.insert(id.to_owned());
+    let toggled = if state.sidebar.tree_search.trim().is_empty() {
+        &mut state.sidebar.expanded
+    } else {
+        &mut state.sidebar.search_collapsed
+    };
+    if !toggled.remove(id) {
+        toggled.insert(id.to_owned());
     }
 }
 

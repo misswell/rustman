@@ -135,7 +135,9 @@ pub fn chip<'a>(
     };
     let mut content = row![
         glyph.size(text_sm()).color(accent),
-        text(c.label).size(text_caption()).color(t.text),
+        text(c.label)
+            .size(text_caption())
+            .color(if c.failed { t.text } else { t.text_muted }),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -153,19 +155,21 @@ pub fn chip<'a>(
                 .color(t.text_muted),
         );
     }
-    let tint = if c.failed {
-        t.error_soft
-    } else {
-        t.accent_soft
-    };
+    let failed = c.failed;
     // A button places its content at the padding's top edge; without a
     // full-height centering container the label rides high inside the pill.
     let pill = button(container(content).id(CONTENT_ID).center_y(Length::Fill))
         .height(HEIGHT)
         .padding(Padding::from([0.0, SPACE_MD]))
         .on_press_maybe(c.action.map(Message::Update))
-        .style(move |_, _| iced::widget::button::Style {
-            background: Some(Background::Color(tint)),
+        .style(move |_, status| iced::widget::button::Style {
+            background: if failed {
+                Some(Background::Color(t.error_soft))
+            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                Some(Background::Color(t.hover))
+            } else {
+                None
+            },
             text_color: t.text,
             border: Border {
                 color: Color::TRANSPARENT,

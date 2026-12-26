@@ -46,7 +46,9 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let draggable = mouse_area(bar)
         .on_press(Message::Window(WindowMsg::Drag))
         .on_double_click(Message::Window(WindowMsg::ToggleMaximize));
-    iced::widget::column![draggable, hairline(t)].into()
+    container(iced::widget::column![draggable, hairline(t)])
+        .style(move |_| super::style::fill(t.sidebar))
+        .into()
 }
 
 fn brand(t: &Tokens) -> Element<'_, Message> {

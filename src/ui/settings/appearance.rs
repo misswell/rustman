@@ -7,8 +7,8 @@ use crate::message::{AppMsg, MenuId, Message, SettingsMsg};
 use crate::ui::components::menu::{self, Align, Item};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_MD, FONT_SCALE_LEVELS, HAIRLINE, ICON_SM, RADIUS_SM, SPACE_2XL, SPACE_LG,
-    SPACE_MD, SPACE_XL, SPACE_XS, THEMES, Tokens, UiFont, text_sm,
+    CONTROL_LG, CONTROL_MD, FONT_SCALE_LEVELS, HAIRLINE, ICON_SM, ORIGINAL_THEME_COUNT, RADIUS_SM,
+    SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, THEMES, Tokens, UiFont, text_sm,
 };
 
 use super::{rule, section, setting_row};
@@ -31,14 +31,17 @@ const FONT_FAMILY_MENU_WIDTH: f32 = 140.0;
 const FONT_SIZE_MENU_WIDTH: f32 = 170.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let themes = grid(
-        THEMES
-            .iter()
-            .enumerate()
-            .map(|(i, spec)| theme_card(t, i, spec.name, i == state.theme_idx))
-            .collect(),
-    );
-    let layouts = grid(vec![
+    let mut cards = THEMES
+        .iter()
+        .enumerate()
+        .map(|(i, spec)| theme_card(t, i, spec.name, i == state.theme_idx));
+    // Each client occupies one column, light above dark.
+    let themes = column![
+        grid::<COLUMNS>(cards.by_ref().take(ORIGINAL_THEME_COUNT)),
+        grid::<3>(cards),
+    ]
+    .spacing(GAP);
+    let layouts = grid::<COLUMNS>(vec![
         layout_card(
             t,
             t.tr("Left / Right", "左右"),
@@ -53,19 +56,41 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ),
     ]);
     column![
-        section(t, t.tr("Theme", "主题"), t.tr("Each theme is a full token set, so method and status colors stay readable in all eight.", "每个主题都有完整配色，确保请求方法和状态颜色清晰可读。"), themes),
+        section(
+            t,
+            t.tr("Theme", "主题"),
+            t.tr(
+                "Choose a palette to apply it to the workspace and editors.",
+                "选择配色后，工作区和代码编辑器会同步切换。"
+            ),
+            themes
+        ),
         Space::new().height(SPACE_2XL),
-        section(t, t.tr("Layout", "布局"), t.tr("Where the response goes. Side by side is the default from 1280 px wide.", "设置响应的位置。窗口宽度达到 1280 像素时默认左右排列。"), layouts),
+        section(
+            t,
+            t.tr("Layout", "布局"),
+            t.tr(
+                "Where the response goes. Side by side is the default from 1280 px wide.",
+                "设置响应的位置。窗口宽度达到 1280 像素时默认左右排列。"
+            ),
+            layouts
+        ),
         Space::new().height(SPACE_2XL),
         section(
             t,
             t.tr("Typography", "文字"),
-            t.tr("Interface font and text size. Code stays monospaced.", "界面字体与文字大小，代码保持等宽字体。"),
+            t.tr(
+                "Interface font and text size. Code stays monospaced.",
+                "界面字体与文字大小，代码保持等宽字体。"
+            ),
             column![
                 setting_row(
                     t,
                     t.tr("Interface font", "界面字体"),
-                    t.tr("Applies to menus, labels and inputs.", "应用于菜单、标签和输入框。"),
+                    t.tr(
+                        "Applies to menus, labels and inputs.",
+                        "应用于菜单、标签和输入框。"
+                    ),
                     font_family(state, t),
                 ),
                 Space::new().height(SPACE_XL),
@@ -74,7 +99,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 setting_row(
                     t,
                     t.tr("Font size", "字号"),
-                    t.tr("Scales interface and editor text; layout zoom is separate.", "调整界面与编辑器文字大小，不影响布局缩放。"),
+                    t.tr(
+                        "Scales interface and editor text; layout zoom is separate.",
+                        "调整界面与编辑器文字大小，不影响布局缩放。"
+                    ),
                     font_size(state, t),
                 ),
             ]
@@ -83,24 +111,34 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         Space::new().height(SPACE_2XL),
         rule(t),
         Space::new().height(SPACE_XL),
-        setting_row(t, t.tr("Interface zoom", "界面缩放"), t.tr("Ctrl = and Ctrl − to change, Ctrl 0 to reset", "使用 Ctrl = 和 Ctrl − 调整，Ctrl 0 重置"), zoom(state, t)),
+        setting_row(
+            t,
+            t.tr("Interface zoom", "界面缩放"),
+            t.tr(
+                "Ctrl = and Ctrl − to change, Ctrl 0 to reset",
+                "使用 Ctrl = 和 Ctrl − 调整，Ctrl 0 重置"
+            ),
+            zoom(state, t)
+        ),
     ]
     .into()
 }
 
-/// Cards in rows of [`COLUMNS`] equal columns; a short last row keeps the
+/// Cards in rows of equal columns; a short last row keeps the
 /// same column widths.
-fn grid<'a>(cards: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+fn grid<'a, const N: usize>(
+    cards: impl IntoIterator<Item = Element<'a, Message>>,
+) -> Element<'a, Message> {
     let mut rows = column![].spacing(GAP);
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
         let mut line = row![].spacing(GAP);
         let mut filled = 0;
-        for card in cards.by_ref().take(COLUMNS) {
+        for card in cards.by_ref().take(N) {
             line = line.push(container(card).width(Length::FillPortion(1)));
             filled += 1;
         }
-        for _ in filled..COLUMNS {
+        for _ in filled..N {
             line = line.push(Space::new().width(Length::FillPortion(1)));
         }
         rows = rows.push(line);
@@ -112,12 +150,12 @@ fn grid<'a>(cards: Vec<Element<'a, Message>>) -> Element<'a, Message> {
 fn card<'a>(
     t: &'static Tokens,
     preview: Element<'a, Message>,
-    name: &'static str,
+    name: impl Into<String>,
     on: bool,
     message: Message,
 ) -> Element<'a, Message> {
     let mut label = row![
-        text(name).size(text_sm()).color(t.text),
+        text(name.into()).size(text_sm()).color(t.text),
         Space::new().width(Length::Fill)
     ]
     .align_y(Alignment::Center);
@@ -202,6 +240,11 @@ fn theme_card<'a>(
     on: bool,
 ) -> Element<'a, Message> {
     let p = Tokens::for_theme(index);
+    let label = match name.rsplit_once(' ') {
+        Some((client, "Light")) => format!("{client} {}", t.tr("Light", "亮色")),
+        Some((client, "Dark")) => format!("{client} {}", t.tr("Dark", "暗色")),
+        _ => name.to_owned(),
+    };
     let bar = |width: f32, color: Color| -> Element<'a, Message> {
         container(Space::new().width(width).height(BAR))
             .style(move |_| container::Style {
@@ -214,11 +257,17 @@ fn theme_card<'a>(
             })
             .into()
     };
-    let divided = |content: Element<'a, Message>, width: f32| -> Element<'a, Message> {
-        row![content, vline(p.border)]
-            .width(width + HAIRLINE)
-            .into()
-    };
+    let divided =
+        |content: Element<'a, Message>, width: f32, fill: Color| -> Element<'a, Message> {
+            let panel = container(content)
+                .width(width)
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(fill)),
+                    ..Default::default()
+                });
+            row![panel, vline(p.border)].width(width + HAIRLINE).into()
+        };
     let side = column![
         bar(18.0, p.methods.get),
         bar(14.0, p.methods.post),
@@ -252,6 +301,7 @@ fn theme_card<'a>(
         row![bar(key, p.syntax.key), bar(value, color)].spacing(SPACE_XS)
     };
     let main = column![
+        bar(22.0, p.tab_indicator),
         url,
         code(22.0, 30.0, p.syntax.string),
         code(16.0, 14.0, p.syntax.number),
@@ -267,9 +317,10 @@ fn theme_card<'a>(
             row![
                 divided(
                     Space::new().width(PREVIEW_RAIL).height(Length::Fill).into(),
-                    PREVIEW_RAIL
+                    PREVIEW_RAIL,
+                    p.rail
                 ),
-                divided(side.width(PREVIEW_SIDEBAR).into(), PREVIEW_SIDEBAR),
+                divided(side.into(), PREVIEW_SIDEBAR, p.sidebar),
                 main,
             ]
         ),
@@ -278,7 +329,7 @@ fn theme_card<'a>(
     card(
         t,
         preview.into(),
-        name,
+        label,
         on,
         Message::Settings(SettingsMsg::ThemeChanged(index)),
     )

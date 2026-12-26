@@ -16,8 +16,9 @@ use crate::ui::theme::{MONO, Tokens, UI_FONT, UI_FONT_MEDIUM};
 const ELLIPSIS: char = '…';
 /// JetBrains Mono advances every glyph by exactly this many em.
 const MONO_ADVANCE_EM: f32 = 0.6;
-/// Advance used for glyphs the font lacks, about the Inter mean.
-const FALLBACK_ADVANCE_EM: f32 = 0.55;
+/// Missing glyphs are often full-width CJK characters. Using the mean
+/// Latin advance lets those labels paint over the tab's close control.
+const FALLBACK_ADVANCE_EM: f32 = 1.0;
 /// Ascent used when a bundled font cannot be parsed.
 const FALLBACK_ASCENT_EM: f32 = 1.0;
 /// iced's default line height, a factor of the font size.
@@ -244,6 +245,15 @@ mod tests {
         assert!(
             width_of("Get user", 13.0, Face::Medium) >= width_of("Get user", 13.0, Face::Regular)
         );
+    }
+
+    #[test]
+    fn chinese_labels_reserve_a_full_em_per_character() {
+        for face in [Face::Regular, Face::Medium] {
+            let label = Measured::new("获取用户信息", 13.0, face);
+            assert_eq!(label.width(), 78.0);
+            assert!(label.fitted(56.0).is_some());
+        }
     }
 
     #[test]

@@ -101,9 +101,9 @@ fn title_display<'a>(
     tab: &'a RequestTabState,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
-    let trimmed = tab.title.trim();
-    let unnamed = trimmed.is_empty() || trimmed == "New Request";
-    let label = if unnamed {
+    let trimmed = tab.display_name();
+    let unnamed = !tab.has_title();
+    let label = if unnamed && (tab.url.trim().is_empty() || trimmed == "New Request") {
         t.tr("Untitled", "未命名").to_owned()
     } else if trimmed.len() > TITLE_MAX_BYTES {
         format!(
@@ -272,7 +272,9 @@ fn breadcrumb(state: &AppState, tab: &RequestTabState) -> Option<String> {
         let path = segments.join("/");
         return Some(cap(path, BREADCRUMB_MAX_BYTES));
     }
-    let url = tab.url.trim();
+    let address = tab.url.trim().split(['?', '#']).next().unwrap_or_default();
+    let clean = rustman_core::secrets::redact_url(address);
+    let url = clean.as_str();
     if url.is_empty() {
         return None;
     }
@@ -829,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_shows_untitled_then_the_path() {
+    fn the_title_shows_the_endpoint_then_the_path() {
         let (state, _dir) = app();
         let tokens = Tokens::for_theme(0);
         let mut renderer = renderer();
@@ -844,7 +846,7 @@ mod tests {
         let Outcome::Some(texts) = op.finish() else {
             panic!("texts")
         };
-        assert!(texts.iter().any(|text| text == "Untitled"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "users"), "{texts:?}");
         assert!(
             texts.iter().any(|text| text == "/ example.com/users"),
             "{texts:?}"

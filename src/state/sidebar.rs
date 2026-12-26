@@ -375,6 +375,8 @@ pub struct SidebarState {
     /// How far the collections tree is scrolled; it builds only the rows
     /// near there.
     pub tree_scroll: f32,
+    pub tree_search: String,
+    pub search_collapsed: HashSet<String>,
     pub history_cache: RefCell<HistoryCache>,
     pub folder_dialog: Option<FolderDialog>,
     pub confirm_delete: Option<PendingDelete>,
@@ -461,6 +463,8 @@ impl Default for SidebarState {
             git_removed_names: HashMap::new(),
             tree_cache: RefCell::default(),
             tree_scroll: 0.0,
+            tree_search: String::new(),
+            search_collapsed: HashSet::new(),
             history_cache: RefCell::default(),
             folder_dialog: None,
             confirm_delete: None,

@@ -2,12 +2,14 @@ use iced::{Background, Border};
 
 use crate::ui::theme::{Palette, RADIUS_SM};
 
-/// The whole window is one flat canvas: the rail, sidebar, tab strip, URL
-/// row, both panes and the status bar all use this, separated by hairlines
-/// rather than by darker bands.
+/// The editing surface shared by the request and response panes.
 pub fn canvas_style(_theme: &iced::Theme) -> iced::widget::container::Style {
+    fill(Palette::tokens().canvas)
+}
+
+pub(super) fn fill(color: iced::Color) -> iced::widget::container::Style {
     iced::widget::container::Style {
-        background: Some(Background::Color(Palette::tokens().canvas)),
+        background: Some(Background::Color(color)),
         ..Default::default()
     }
 }

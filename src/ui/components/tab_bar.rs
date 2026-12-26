@@ -1,16 +1,21 @@
-//! The 32 px underline tab bar used by each pane: tabs on the left, an
+//! The underline tab bar used by each pane: tabs on the left, an
 //! optional trailing area (status, actions, a body-type menu) on the right,
 //! a hairline along the bottom that the active tab's 2 px accent covers.
 
 use std::time::Instant;
 
+use iced::advanced::{
+    Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
+    widget::{Tree, tree},
+};
 use iced::widget::{Space, button, container, row, stack, text};
-use iced::{Alignment, Background, Color, Element, Length, Padding};
+use iced::{Alignment, Color, Element, Event, Length, Padding, Rectangle, Size, window};
 
 use crate::ui::components::{hairline, progress, status_dot};
 use crate::ui::theme::{
     SPACE_LG, SPACE_MD, SPACE_XL, TAB_BAR_HEIGHT, TAB_INDICATOR, Tokens, text_caption, text_sm,
 };
+use crate::ui::widgets::motion::Motion;
 
 pub struct Tab<'a, M> {
     label: &'a str,
@@ -146,13 +151,7 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
         );
     }
     let active = tab.active;
-    let indicator =
-        container(Space::new().height(TAB_INDICATOR).width(Length::Fill)).style(move |_| {
-            container::Style {
-                background: active.then_some(Background::Color(t.accent)),
-                ..Default::default()
-            }
-        });
+    let indicator = indicator(t.tab_indicator, active);
     let content = stack![
         container(label).height(Length::Fill).center_y(Length::Fill),
         container(indicator)
@@ -181,6 +180,87 @@ fn style(
             _ => t.text_muted,
         },
         ..Default::default()
+    }
+}
+
+/// Grow the selected rule from its centre, without shifting the hit area.
+pub(crate) fn indicator<'a, M: 'a>(color: Color, active: bool) -> Element<'a, M> {
+    Element::new(Indicator { color, active })
+}
+
+struct Indicator {
+    color: Color,
+    active: bool,
+}
+
+impl<M> Widget<M, iced::Theme, iced::Renderer> for Indicator {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Indicator>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Motion::at(f32::from(self.active)))
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.state
+            .downcast_mut::<Motion>()
+            .towards(f32::from(self.active));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(TAB_INDICATOR))
+    }
+
+    fn layout(
+        &mut self,
+        _: &mut Tree,
+        _: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fixed(TAB_INDICATOR))
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &iced::Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            tree.state.downcast_mut::<Motion>().frame(*now, shell);
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _: &iced::Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let fraction = tree.state.downcast_ref::<Motion>().value;
+        if fraction > 0.0 {
+            let mut bounds = layout.bounds();
+            bounds.x += bounds.width * (1.0 - fraction) / 2.0;
+            bounds.width *= fraction;
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds,
+                    ..Default::default()
+                },
+                self.color,
+            );
+        }
     }
 }
 

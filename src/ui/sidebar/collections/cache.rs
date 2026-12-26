@@ -1,5 +1,4 @@
 use crate::app::AppState;
-use crate::ui::theme::text_md;
 use crate::ui::tree_label::Measured;
 
 use super::model::{self, Row};
@@ -31,7 +30,7 @@ impl TreeCache {
             self.lines = model::rows(state)
                 .into_iter()
                 .map(|row| Line {
-                    label: Measured::new(row.name.clone(), text_md(), row::face(&row)),
+                    label: Measured::new(row.name.clone(), row::label_size(&row), row::face(&row)),
                     row,
                     fitted: None,
                 })

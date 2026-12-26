@@ -103,6 +103,7 @@ pub enum SidebarMsg {
     ContextMenuClosed,
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
+    TreeSearchChanged(String),
     /// Open the history entry with this id in a tab.
     HistoryEntryOpened(String),
     /// The entry `HistoryEntryOpened` asked for; `None` when it was deleted meanwhile.
@@ -344,12 +345,12 @@ pub enum RequestMsg {
     SaveAndCloseTab,
     CancelCloseTab,
     SwitchTab(usize),
-    /// A left press landed on tab `i`: it switches there, and becomes a
-    /// drag once the cursor travels past `TAB_DRAG_THRESHOLD`.
     TabPressed(usize),
-    /// Cursor x within the strip while a press is down.
-    TabDragMoved(f32),
-    TabDragReleased,
+    /// Commit a completed drag once, after checking the source still exists.
+    TabDropped {
+        id: String,
+        to: usize,
+    },
     // Actions
     Send,
     SendAndSave,
@@ -886,6 +887,7 @@ pub enum AppMsg {
         generation: u64,
         tab_id: String,
         content_text: String,
+        preview: crate::state::response_view::inspect::JsonPreview,
         syntax: &'static str,
     },
 

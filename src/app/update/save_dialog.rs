@@ -19,17 +19,7 @@ pub(super) fn save(state: &mut AppState) -> Task<Message> {
     if let Some((request_id, placement)) = current_placement(state, &tab_id) {
         return save_request(state, &tab_id, request_id, placement);
     }
-    // A name typed into the meta row is the natural default; otherwise the
-    // old rule stands (the empty URL's title, or the address).
-    let title = tab.title.trim();
-    let named = !title.is_empty() && title != "New Request";
-    let name = if named {
-        title.to_owned()
-    } else if tab.url.is_empty() {
-        tab.title.clone()
-    } else {
-        tab.url.clone()
-    };
+    let name = tab.display_name().to_owned();
     state.save_dialog = Some(SaveDialog {
         tab_id,
         name,

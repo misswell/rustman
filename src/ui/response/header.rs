@@ -88,7 +88,14 @@ fn actions<'a>(
     let (copy_msg, copy_label) = if on_body {
         (
             (!resp.is_binary).then_some(ResponseMsg::CopyBody),
-            t.tr("Copy body", "复制响应正文"),
+            if tab.inspector.json.has_secrets || tab.inspector.json.has_long_text {
+                t.tr(
+                    "Copy original body, including sensitive values",
+                    "复制原始正文，包含敏感值",
+                )
+            } else {
+                t.tr("Copy body", "复制响应正文")
+            },
         )
     } else {
         (Some(ResponseMsg::CopyPage), t.tr("Copy page", "复制当前页"))
@@ -103,10 +110,33 @@ fn actions<'a>(
         action(
             icons::import(),
             savable.then_some(ResponseMsg::SaveBody),
-            t.tr("Save to file", "保存到文件"),
+            if tab.inspector.json.has_secrets {
+                t.tr(
+                    "Save original, including sensitive values",
+                    "保存原文，包含敏感值",
+                )
+            } else {
+                t.tr("Save to file", "保存到文件")
+            },
             None
         ),
         action(icons::copy(), copy_msg, copy_label, None),
+        action(
+            if tab.inspector.maximized {
+                icons::restore()
+            } else {
+                icons::maximize()
+            },
+            Some(ResponseMsg::Inspect(
+                crate::state::response_view::inspect::Action::ToggleMaximize
+            )),
+            if tab.inspector.maximized {
+                t.tr("Restore split view", "恢复分栏")
+            } else {
+                t.tr("Maximize response", "最大化响应")
+            },
+            None
+        ),
     ]
     .spacing(SPACE_MD)
     .into()

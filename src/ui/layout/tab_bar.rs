@@ -1,13 +1,15 @@
 //! The open-request tab strip: 100–180 px tabs (method, title, close or
-//! unsaved dot), the new-request button, an overflow fade, and the
-//! open-tabs menu. The active tab opens into the page below it.
+//! unsaved dot), the new-request button and the open-tabs menu.
+//! The active tab opens into the page below it.
+
+mod strip;
 
 use std::hash::{Hash, Hasher};
 
 use iced::widget::{
     Space, button, column, container, hover, mouse_area, row, scrollable, stack, text,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, gradient};
+use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, PaletteMsg, RequestMsg};
@@ -21,8 +23,8 @@ use crate::ui::components::{hairline, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::method_label;
 use crate::ui::theme::{
-    CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, Tokens, text_caption, text_md, text_sm,
+    CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, TAB_STRIP_HEIGHT,
+    Tokens, text_caption, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 
@@ -32,12 +34,10 @@ pub const TAB_STRIP_ID: &str = "tab-strip";
 const TAB_MIN: f32 = 100.0;
 const TAB_MAX: f32 = 180.0;
 /// Space a tab spends besides its title: padding, the method, the gap and
-/// the 20 px close/dot slot, plus its two side borders.
+/// the 20 px close/dot slot, plus a small text measuring allowance.
 const PAD_LEFT: f32 = SPACE_LG;
 const PAD_RIGHT: f32 = SPACE_XS + 2.0;
 const END_SLOT: f32 = 20.0;
-/// Width of the fade over the strip's right edge when tabs overflow.
-const FADE: f32 = SPACE_XL + SPACE_MD;
 /// Width of the tab-strip search when native decorations are on.
 const SEARCH_WIDTH: f32 = 220.0;
 /// Below this window width the tab-strip search collapses to an icon.
@@ -45,33 +45,6 @@ const SEARCH_COLLAPSE_BELOW: f32 = 1100.0;
 const MENU_WIDTH: f32 = 400.0;
 /// The tab strip's context menu, wide enough for its two items.
 const TAB_MENU_WIDTH: f32 = 200.0;
-
-/// What a tab is called: a saved request's name, else its URL without the
-/// scheme (which is the same on every tab), else its title.
-pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
-    let url = tab.url.trim();
-    if is_named(tab) || url.is_empty() {
-        return tab.title.as_str();
-    }
-    for scheme in ["https://", "http://", "wss://", "ws://"] {
-        // `get` rather than slicing: the URL is user text, and a byte index
-        // can land inside a multi-byte character.
-        if url.len() > scheme.len()
-            && url
-                .get(..scheme.len())
-                .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
-        {
-            return &url[scheme.len()..];
-        }
-    }
-    url
-}
-
-/// A saved request the user named (saving keeps "New Request" otherwise).
-fn is_named(tab: &RequestTabState) -> bool {
-    let title = tab.title.trim();
-    tab.saved_as.is_some() && !title.is_empty() && title != "New Request"
-}
 
 /// The method as the strip shows it: names longer than four characters keep
 /// their first three (`DELETE` → `DEL`), as in the collection tree's column,
@@ -106,7 +79,13 @@ fn tab_geometry(method_width: f32, title_width: f32) -> (f32, f32) {
 
 fn label_key(tab: &RequestTabState) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (tab_label(tab), method_text(tab)).hash(&mut h);
+    (
+        tab.display_name(),
+        method_text(tab),
+        text_sm().to_bits(),
+        text_caption().to_bits(),
+    )
+        .hash(&mut h);
     h.finish()
 }
 
@@ -118,7 +97,7 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
             continue;
         }
         let method = Measured::new(method_text(tab), text_caption(), Face::Mono).width();
-        let title = Measured::new(tab_label(tab), text_sm(), Face::Regular);
+        let title = Measured::new(tab.display_name(), text_sm(), Face::Regular);
         let (width, budget) = tab_geometry(method, title.width());
         let fitted = title.fitted(budget);
         tab.strip_label = StripLabel {
@@ -155,108 +134,43 @@ pub(super) fn multi_tab_bar<'a>(
     if show_search {
         strip = strip.push(compact_search(t, window_width < SEARCH_COLLAPSE_BELOW));
     }
-    stack![
+    container(stack![
         base,
         strip.padding(Padding {
             right: SPACE_MD,
             ..Padding::ZERO
         })
-    ]
+    ])
     .width(Length::Fill)
+    .style(move |_| super::style::fill(t.rail))
     .into()
 }
 
-/// The scrolling row of tabs, with a fade over the right edge while it
-/// overflows. The new-request button lives outside this scroller (see
-/// `multi_tab_bar`) except on the start screen, where a single pristine tab
-/// can never overflow it.
+/// Leave the scrolling content unobscured: the last visible tab's close
+/// button must remain visible even when more tabs are off screen.
 fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let content_width: f32 = state
-        .tabs
-        .tabs
-        .iter()
-        .map(|tab| tab.strip_label.width)
-        .sum::<f32>();
-    iced::widget::responsive(move |size| {
-        let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
-        if !state.tabs.shows_start() {
-            let menu_tab_id = state.chrome.tab_menu.as_deref();
-            for (i, tab) in state.tabs.tabs.iter().enumerate() {
-                tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, menu_tab_id, t));
-            }
-        } else {
-            tabs = tabs
-                .push(Space::new().width(SPACE_XS))
-                .push(new_tab_button(t));
-        }
-        let scroller = scrollable(tabs)
-            .id(TAB_STRIP_ID)
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new().width(0).scroller_width(0),
-            ))
-            .on_scroll(|v| {
-                Message::App(AppMsg::TabStripScrolled {
-                    offset: v.absolute_offset().x,
-                    viewport: v.bounds().width,
-                    content: v.content_bounds().width,
-                })
+    let tabs: Element<'a, Message> = if state.tabs.shows_start() {
+        row![Space::new().width(SPACE_XS), new_tab_button(t)]
+            .height(TAB_STRIP_HEIGHT)
+            .align_y(Alignment::Center)
+            .into()
+    } else {
+        strip::view(&state.tabs, state.chrome.tab_menu.as_deref(), t)
+    };
+    let scroller = scrollable(tabs)
+        .id(TAB_STRIP_ID)
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new().width(0).scroller_width(0),
+        ))
+        .on_scroll(|v| {
+            Message::App(AppMsg::TabStripScrolled {
+                offset: v.absolute_offset().x,
+                viewport: v.bounds().width,
+                content: v.content_bounds().width,
             })
-            .width(Length::Fill);
-        let scroller = crate::ui::widgets::wheel_horizontal::wheel_horizontal(scroller);
-        // The strip itself hears the press, the moves and the release: a
-        // tab's own area only reports the press, which is also the click
-        // that switches to it, and dragging must keep working past its edge.
-        let dragging = state.chrome.tab_drag.is_some_and(|drag| drag.dragging);
-        let scroller: Element<'a, Message> = mouse_area(scroller)
-            .on_move(|p| Message::Request(RequestMsg::TabDragMoved(p.x)))
-            .on_release(Message::Request(RequestMsg::TabDragReleased))
-            .interaction(if dragging {
-                iced::mouse::Interaction::Grabbing
-            } else {
-                iced::mouse::Interaction::None
-            })
-            .into();
-        let strip = state.chrome.strip;
-        let left = strip.offset > 0.5;
-        let right = content_width - strip.offset > size.width + 0.5;
-        if !(left || right) {
-            return scroller;
-        }
-        let mut layers = stack![scroller];
-        if left {
-            layers = layers.push(
-                container(fade(t, false))
-                    .width(Length::Fill)
-                    .align_x(Alignment::Start),
-            );
-        }
-        if right {
-            layers = layers.push(
-                container(fade(t, true))
-                    .width(Length::Fill)
-                    .align_x(Alignment::End),
-            );
-        }
-        layers.into()
-    })
-    .into()
-}
-
-/// A fade over one edge of the strip; `rightward` fades toward the right.
-fn fade(t: &Tokens, rightward: bool) -> Element<'_, Message> {
-    let (from, to) = (Color { a: 0.0, ..t.canvas }, t.canvas);
-    let (start, end) = if rightward { (from, to) } else { (to, from) };
-    container(Space::new().width(FADE).height(TAB_STRIP_HEIGHT - HAIRLINE))
-        .style(move |_| container::Style {
-            background: Some(Background::Gradient(
-                gradient::Linear::new(std::f32::consts::FRAC_PI_2)
-                    .add_stop(0.0, start)
-                    .add_stop(1.0, end)
-                    .into(),
-            )),
-            ..Default::default()
         })
-        .into()
+        .width(Length::Fill);
+    crate::ui::widgets::wheel_horizontal::wheel_horizontal(scroller)
 }
 
 /// The scroll offset that brings tab `index` fully into a `viewport` wide
@@ -316,7 +230,6 @@ fn estimated_viewport(state: &AppState) -> f32 {
 
 fn tab_view<'a>(
     tab: &'a RequestTabState,
-    index: usize,
     active: bool,
     menu_tab_id: Option<&str>,
     t: &'a Tokens,
@@ -324,13 +237,7 @@ fn tab_view<'a>(
     let label = &tab.strip_label;
     // A tooltip from this tab or a neighbor can cover the tab menu.
     let show_tooltip = menu_tab_id.is_none();
-    // The active tab is filled with the primary button's color, so its
-    // contents switch to the text meant for that fill.
-    let method_color = if active {
-        t.on_accent
-    } else {
-        t.method_color(method_name(tab))
-    };
+    let method_color = t.method_color(method_name(tab));
     let content = |end: Element<'a, Message>| {
         row![
             on_baseline(
@@ -357,33 +264,46 @@ fn tab_view<'a>(
     };
     let rest: Element<'a, Message> = if has_unsaved_changes(tab) {
         container(status_dot::dot(if active {
-            t.on_accent
+            t.accent_text
         } else {
             t.text_muted
         }))
         .center(END_SLOT)
         .into()
-    } else if active {
-        close_button(&tab.id, show_tooltip, active, t)
     } else {
         Space::new().width(END_SLOT).into()
     };
+    // Hover draws on top of the base. Cover the dot without painting the
+    // label a second time or changing the tab's hit area.
+    let close = container(close_button(&tab.id, show_tooltip, t))
+        .center(END_SLOT)
+        .style(move |_| super::style::fill(if active { t.canvas } else { t.rail }));
     let body = hover(
         content(rest),
-        content(close_button(&tab.id, show_tooltip, active, t)),
+        container(close)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                right: PAD_RIGHT,
+                ..Padding::ZERO
+            }),
     );
     let card = container(body)
         .width(label.width)
         .height(TAB_STRIP_HEIGHT)
-        .style(move |_| tab_style(t, active, index == 0));
-    let card: Element<'a, Message> = if show_tooltip && (label.cut || is_named(tab)) {
+        .style(move |_| tab_style(t, active));
+    // Overlay the marker so switching tabs never shifts the text or hit area.
+    let marker = crate::ui::components::tab_bar::indicator(t.tab_indicator, active);
+    let card = stack![card, marker];
+    let card: Element<'a, Message> = if show_tooltip && (label.cut || !tab.url.trim().is_empty()) {
         tooltip(t, card, tab_hover_text(tab), None)
     } else {
         card.into()
     };
     let tab_id = tab.id.clone();
     let area: Element<'a, Message> = mouse_area(card)
-        .on_press(Message::Request(RequestMsg::TabPressed(index)))
         .on_middle_press(Message::Request(RequestMsg::CloseTab(tab_id.clone())))
         .on_right_press(Message::Request(RequestMsg::TabMenuOpened(tab_id.clone())))
         .into();
@@ -418,40 +338,28 @@ fn tab_menu<'a>(t: &'a Tokens, tab_id: &str) -> Element<'a, Message> {
     menu::panel(t, entries, TAB_MENU_WIDTH)
 }
 
-/// The full title, and for a named request the URL it points at.
+/// Show the route behind short labels without putting query values in the tooltip.
 fn tab_hover_text(tab: &RequestTabState) -> String {
-    let url = crate::services::format::head_capped(tab.url.trim(), crate::consts::HOVER_TIP_BYTES);
-    if is_named(tab) && !url.is_empty() {
-        format!("{}\n{} {url}", tab.title, method_text(tab))
+    let address = tab.url.trim().split(['?', '#']).next().unwrap_or_default();
+    let address = rustman_core::secrets::redact_url(address);
+    let cap = crate::consts::HOVER_TIP_BYTES;
+    let url = crate::services::format::head_capped(&address, cap);
+    let name = crate::services::format::head_capped(tab.display_name(), cap);
+    if url.is_empty() {
+        name.to_owned()
     } else {
-        tab_label(tab).to_owned()
+        format!("{name}\n{} {url}", method_name(tab))
     }
 }
 
-fn close_button<'a>(
-    id: &str,
-    show_tooltip: bool,
-    active: bool,
-    t: &'a Tokens,
-) -> Element<'a, Message> {
+fn close_button<'a>(id: &str, show_tooltip: bool, t: &'a Tokens) -> Element<'a, Message> {
     let x = button(container(icons::close().size(text_sm())).center(Length::Fill))
         .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
         .width(END_SLOT)
         .height(END_SLOT)
         .padding(0)
         .style(move |_, status| {
-            use iced::widget::button::Status;
             let mut style = crate::ui::components::icon_button::style(t, status, false);
-            if active {
-                // On the accent fill the muted icon and dark hover tint would
-                // disappear; use the fill's text color and a light tint.
-                let hovered = matches!(status, Status::Hovered | Status::Pressed);
-                style.background = hovered.then_some(Background::Color(Color {
-                    a: 0.16,
-                    ..t.on_accent
-                }));
-                style.text_color = t.on_accent;
-            }
             style.border.radius = RADIUS_XS.into();
             style
         });
@@ -462,26 +370,12 @@ fn close_button<'a>(
     }
 }
 
-/// The active tab wears the primary button's fill, so it reads as selected
-/// in every theme; inactive tabs stay flat. Its side border shares the fill
-/// so no hairline cuts through it.
-fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
+fn tab_style(t: &Tokens, active: bool) -> container::Style {
     container::Style {
-        background: active.then_some(Background::Color(t.accent_fill)),
-        text_color: Some(if active { t.on_accent } else { t.text_muted }),
-        border: Border::default(),
-        shadow: iced::Shadow::default(),
-        snap: true,
+        background: active.then_some(Background::Color(t.canvas)),
+        text_color: Some(if active { t.text } else { t.text_muted }),
+        ..Default::default()
     }
-    .border(if active && !first {
-        Border {
-            color: t.accent_fill,
-            width: HAIRLINE,
-            radius: 0.0.into(),
-        }
-    } else {
-        Border::default()
-    })
 }
 
 fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
@@ -525,11 +419,14 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
                     ),
                     baseline_shift(text_sm() + 1.0, Face::Regular, text_caption(), Face::Mono),
                 );
-                Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
-                    .lead(method)
-                    .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
-                    .checked(i == state.tabs.active)
-                    .into()
+                Item::new(
+                    tab.display_name(),
+                    Message::Request(RequestMsg::SwitchTab(i)),
+                )
+                .lead(method)
+                .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
+                .checked(i == state.tabs.active)
+                .into()
             })
             .collect();
         menu::panel(t, entries, MENU_WIDTH)
@@ -617,17 +514,20 @@ mod tests {
     }
 
     #[test]
-    fn tab_label_prefers_saved_name_then_schemeless_url() {
-        let mut tab = tab_with_url("https://api.example.com/users");
-        assert_eq!(tab_label(&tab), "api.example.com/users");
+    fn names_follow_the_last_path_segment_until_the_user_names_the_tab() {
+        let mut tab = tab_with_url("https://api.example.com/用户/getUserInfo/?id=3#details");
+        assert_eq!(tab.display_name(), "getUserInfo");
+        assert!(!tab_hover_text(&tab).contains("id=3"));
         tab.title = "List users".to_owned();
+        assert_eq!(tab.display_name(), "List users");
         tab.saved_as = Some(("col".to_owned(), "req".to_owned()));
-        assert_eq!(tab_label(&tab), "List users");
-        assert_eq!(tab_label(&tab_with_url("")), "New Request");
-        let mut unnamed = tab_with_url("https://api.example.com/orders");
-        unnamed.saved_as = Some(("col".to_owned(), "req".to_owned()));
-        assert_eq!(tab_label(&unnamed), "api.example.com/orders");
-        assert_eq!(tab_label(&tab_with_url("https://")), "https://");
+        assert_eq!(tab.display_name(), "List users");
+        assert_eq!(tab_with_url("").display_name(), "New Request");
+        assert_eq!(
+            tab_with_url("https://u:p@host.test/?key=x").display_name(),
+            "host.test"
+        );
+        assert_eq!(tab_with_url("{{base}}/用户/").display_name(), "用户");
     }
 
     #[test]
@@ -647,7 +547,7 @@ mod tests {
     #[test]
     fn long_titles_are_cut_to_fit_and_labels_refresh_only_on_change() {
         let mut tabs = TabManager::default();
-        tabs.tabs[0].url = format!("https://api.example.com/{}", "segment/".repeat(20));
+        tabs.tabs[0].url = format!("https://api.example.com/{}", "segment".repeat(20));
         sync_strip_labels(&mut tabs);
         let label = tabs.tabs[0].strip_label.clone();
         assert!(label.cut && label.text.ends_with('…'));
@@ -660,6 +560,19 @@ mod tests {
         tabs.tabs[0].url = "https://a.io".to_owned();
         sync_strip_labels(&mut tabs);
         assert_eq!(tabs.tabs[0].strip_label.text, "a.io");
+    }
+
+    #[test]
+    fn font_scale_remeasures_cached_tab_widths() {
+        let mut tabs = TabManager::default();
+        tabs.tabs[0].url = "https://test.dev".into();
+        sync_strip_labels(&mut tabs);
+        let before = tabs.tabs[0].strip_label.width;
+        let old_scale = crate::ui::theme::font_scale();
+        crate::ui::theme::set_font_scale(1.25);
+        sync_strip_labels(&mut tabs);
+        crate::ui::theme::set_font_scale(old_scale);
+        assert!(tabs.tabs[0].strip_label.width > before);
     }
 
     #[test]
@@ -688,28 +601,16 @@ mod tests {
         assert_eq!(reveal_offset(&widths, 9, 300.0, 0.0), None, "no such tab");
     }
 
-    /// The selected tab has to stand out in every theme: it wears the same
-    /// fill as the Send button and the text color meant for that fill.
     #[test]
-    fn the_active_tab_wears_the_primary_fill_in_every_theme() {
+    fn active_tab_joins_the_editor_and_keeps_the_primary_fill_for_send() {
         for idx in 0..crate::ui::theme::THEMES.len() {
             let t = Tokens::for_theme(idx);
-            let active = tab_style(t, true, false);
-            assert_eq!(
-                active.background,
-                Some(Background::Color(t.accent_fill)),
-                "theme {idx} background"
-            );
-            assert_eq!(active.text_color, Some(t.on_accent), "theme {idx} text");
-            assert_eq!(
-                active.border.color, t.accent_fill,
-                "theme {idx} side border"
-            );
-            assert_eq!(
-                tab_style(t, false, false).background,
-                None,
-                "theme {idx} idle"
-            );
+            let active = tab_style(t, true);
+            assert_eq!(active.background, Some(Background::Color(t.canvas)));
+            assert_eq!(active.text_color, Some(t.text));
+            assert_ne!(t.canvas, t.rail);
+            assert_ne!(t.canvas, t.accent_fill);
+            assert_eq!(tab_style(t, false).background, None);
         }
     }
 
@@ -819,7 +720,7 @@ mod tab_menu_tests {
             }
 
             fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
-                if text.starts_with("first.test") {
+                if text == "a" {
                     self.0.push(bounds);
                 }
             }
@@ -846,7 +747,7 @@ mod tab_menu_tests {
             .expect("the first tab's label is on screen")
     }
 
-    fn right_press(state: &AppState, at: iced::Point) -> Vec<crate::message::Message> {
+    fn click_tab(state: &AppState, at: iced::Point, button: iced::mouse::Button) -> Vec<Message> {
         use iced::mouse;
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
@@ -861,15 +762,155 @@ mod tab_menu_tests {
             &mut renderer,
         );
         let mut messages = Vec::new();
-        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(button));
+        let release = iced::Event::Mouse(mouse::Event::ButtonReleased(button));
         let _ = ui.update(
-            &[press],
+            &[press, release],
             mouse::Cursor::Available(at),
             &mut renderer,
             &mut iced::advanced::clipboard::Null,
             &mut messages,
         );
         messages
+    }
+
+    #[test]
+    fn dragging_draws_between_slots_without_rebuilding_and_releases_outside() {
+        use iced::time::{Duration, Instant};
+        use iced::{Event, Point, mouse, window};
+        use iced_runtime::user_interface::State;
+
+        let (_dir, mut state) = two_tabs("tab-drag-frames");
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let size = iced::Size::new(500.0, TAB_STRIP_HEIGHT);
+        let mut ui = UserInterface::build(
+            strip_tabs(&state, state.tokens()),
+            size,
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let cursor = |x, y| mouse::Cursor::Available(Point::new(x, y));
+        let mut clipboard = iced::advanced::clipboard::Null;
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            ))],
+            cursor(30.0, 14.0),
+            &mut renderer,
+            &mut clipboard,
+            &mut messages,
+        );
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::Request(RequestMsg::TabPressed(0))]
+            ),
+            "{messages:?}"
+        );
+        let cache = ui.into_cache();
+        messages.clear();
+        state.tabs.switch_to(0);
+        let mut ui = UserInterface::build(
+            strip_tabs(&state, state.tokens()),
+            size,
+            cache,
+            &mut renderer,
+        );
+        let mut frames = Vec::new();
+        for x in [50.0, 75.0, 180.0] {
+            let pointer = cursor(x, 14.0);
+            let _ = ui.update(
+                &[Event::Mouse(mouse::Event::CursorMoved {
+                    position: Point::new(x, 14.0),
+                })],
+                pointer,
+                &mut renderer,
+                &mut clipboard,
+                &mut messages,
+            );
+            let redraw = Event::Window(window::Event::RedrawRequested(
+                Instant::now() + Duration::from_secs(1),
+            ));
+            let (status, _) = ui.update(
+                &[redraw],
+                pointer,
+                &mut renderer,
+                &mut clipboard,
+                &mut messages,
+            );
+            assert!(matches!(
+                status,
+                State::Updated {
+                    redraw_request: window::RedrawRequest::Wait,
+                    has_layout_changed: false,
+                    ..
+                }
+            ));
+            assert!(messages.is_empty(), "{messages:?}");
+            ui.draw(
+                &mut renderer,
+                &crate::ui::theme::Palette::iced_theme(),
+                &iced::advanced::renderer::Style {
+                    text_color: state.tokens().text,
+                },
+                pointer,
+            );
+            frames.push(renderer.screenshot(
+                iced::Size::new(500, TAB_STRIP_HEIGHT as u32),
+                1.0,
+                iced::Color::BLACK,
+            ));
+        }
+        // The active marker moves by exactly the pointer delta within one slot.
+        assert_ne!(&frames[0][30 * 4..31 * 4], &frames[1][30 * 4..31 * 4]);
+        assert_eq!(&frames[0][30 * 4..31 * 4], &frames[1][55 * 4..56 * 4]);
+        // Neighbouring text must stay behind the moving card.
+        let width = state.tabs.tabs[0].strip_label.width as usize;
+        for y in 5..TAB_STRIP_HEIGHT as usize - 5 {
+            let card = |x| ((y * 500 + x + 6) * 4)..((y * 500 + x + width - 6) * 4);
+            assert_eq!(&frames[0][card(20)], &frames[1][card(45)], "row {y}");
+        }
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left,
+            ))],
+            cursor(180.0, 100.0),
+            &mut renderer,
+            &mut clipboard,
+            &mut messages,
+        );
+        assert!(
+            matches!(messages.as_slice(), [Message::Request(RequestMsg::TabDropped { id, to: 1 })] if id == &state.tabs.tabs[0].id),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn clicking_the_hover_close_button_targets_the_unsaved_tab_without_selecting_it() {
+        let (_dir, state) = two_tabs("close-hover");
+        let label = first_label(&state);
+        let at = iced::Point::new(
+            label.x + label.width + SPACE_MD + END_SLOT / 2.0,
+            label.y + label.height / 2.0,
+        );
+        let messages = click_tab(&state, at, iced::mouse::Button::Left);
+        assert!(
+            messages.iter().any(|m| matches!(m,
+                Message::Request(RequestMsg::CloseTab(id)) if id == &state.tabs.tabs[0].id
+            )),
+            "{messages:?}"
+        );
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, Message::Request(RequestMsg::TabPressed(_))))
+        );
     }
 
     /// A right press on a tab asks for its menu, and the menu then draws.
@@ -879,7 +920,7 @@ mod tab_menu_tests {
         let target = state.tabs.tabs[0].id.clone();
         let label = first_label(&state);
         let at = iced::Point::new(label.x + 4.0, label.y + label.height / 2.0);
-        let messages = right_press(&state, at);
+        let messages = click_tab(&state, at, iced::mouse::Button::Right);
         assert!(
             messages.iter().any(|m| matches!(m, crate::message::Message::Request(RequestMsg::TabMenuOpened(id)) if id == &target)),
             "the first tab's menu was asked for: {messages:?}"
@@ -1028,8 +1069,8 @@ mod tab_menu_tests {
         let opened = state.tabs.tabs[0].id.as_str();
 
         for (index, tab) in state.tabs.tabs.iter().enumerate() {
-            let idle = Tree::new(tab_view(tab, index, false, None, tokens));
-            let open = Tree::new(tab_view(tab, index, false, Some(opened), tokens));
+            let idle = Tree::new(tab_view(tab, false, None, tokens));
+            let open = Tree::new(tab_view(tab, false, Some(opened), tokens));
             assert!(
                 contains_tooltip(&idle, tooltip_tag),
                 "tab {index} normally offers a tooltip"
@@ -1049,19 +1090,19 @@ mod tab_label_tests {
     fn label_for(url: &str) -> String {
         let mut tab = RequestTabState::new();
         tab.set_url(url.to_owned());
-        tab_label(&tab).to_owned()
+        tab.display_name().to_owned()
     }
 
     #[test]
     fn non_ascii_urls_never_panic() {
-        for url in ["日本", "дом", "日本語のパス", "ws:/日", "é", "🦀🦀"] {
+        for url in ["日本", "дом", "日本語のパス", "é", "🦀🦀"] {
             assert_eq!(label_for(url), url);
         }
     }
 
     #[test]
     fn schemes_are_trimmed() {
-        assert_eq!(label_for("https://x.io/a"), "x.io/a");
+        assert_eq!(label_for("https://x.io/a"), "a");
         assert_eq!(label_for("WSS://x.io"), "x.io");
         assert_eq!(label_for("https://日本.jp"), "日本.jp");
     }

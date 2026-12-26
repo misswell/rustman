@@ -25,11 +25,6 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             state.tabs.active_tab_mut().active_response_tab = t;
         }
         ResponseMsg::CopyBody => {
-            // Prefer the real response body over the editor's content: for a
-            // large response the editor only holds a clamped prefix (see
-            // `set_viewer_content`), and copying that would silently hand back
-            // truncated data. The editor is the fallback, since it is what holds
-            // the pretty-printed form the user is actually looking at.
             let body = state.tabs.active_tab().response_body_for_copy();
             state.status_message = Some("Copied!".to_owned());
             return clipboard::write::<Message>(body);
@@ -369,6 +364,14 @@ fn inspect(
 ) -> Task<Message> {
     use crate::state::response_view::inspect::Action;
 
+    if matches!(action, Action::ToggleMaximize) {
+        let tab = state.tabs.active_tab_mut();
+        tab.inspector.maximized = !tab.inspector.maximized;
+        return Task::none();
+    }
+    if state.tabs.active_tab().viewer_processing {
+        return Task::none();
+    }
     if matches!(action, Action::Diff) {
         let own = state.tabs.active_tab().inspector.history_id.clone();
         let panel = Action::DiffPanel(crate::state::response_view::inspect::Panel::diff(
@@ -382,6 +385,22 @@ fn inspect(
     let tab = state.tabs.active_tab_mut();
     match action {
         Action::Raw(raw) => tab.show_raw(raw),
+        Action::ToggleMaximize => unreachable!("handled above"),
+        Action::ToggleSecrets | Action::ToggleLongText => {
+            if tab.viewer_full_syntax != "json"
+                || tab.inspector.raw
+                || tab.inspector.panel.is_some()
+            {
+                return Task::none();
+            }
+            let preview = &mut tab.inspector.json;
+            if matches!(action, Action::ToggleSecrets) {
+                preview.reveal = !preview.reveal;
+            } else {
+                preview.expanded = !preview.expanded;
+            }
+            return super::app_msg::build_viewer(tab);
+        }
         Action::Tree => {
             let Some(body) = tab
                 .response

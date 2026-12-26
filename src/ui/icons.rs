@@ -118,11 +118,9 @@ pub fn ellipsis<'a>() -> Text<'a> {
 pub fn minimize<'a>() -> Text<'a> {
     glyph('\u{e11c}')
 }
-#[cfg(not(target_os = "macos"))]
 pub fn maximize<'a>() -> Text<'a> {
     glyph('\u{e167}')
 }
-#[cfg(not(target_os = "macos"))]
 pub fn restore<'a>() -> Text<'a> {
     glyph('\u{e09e}')
 }

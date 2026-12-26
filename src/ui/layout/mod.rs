@@ -98,10 +98,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let rail = row![icon_rail(state), vhairline(t)];
     if state.sidebar.collapsed {
-        return container(rail)
-            .style(canvas_style)
-            .height(Length::Fill)
-            .into();
+        return rail.height(Length::Fill).into();
     }
     let panel_content: Element<Message> = match state.sidebar.panel {
         SidebarPanel::Collections => sidebar::collections::view(state),
@@ -121,7 +118,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
             ]
             .height(Length::Fill),
         )
-        .style(canvas_style)
+        .style(move |_| style::fill(t.sidebar))
         .height(Length::Fill),
         crate::ui::widgets::sidebar_splitter::sidebar_splitter(
             t,
@@ -207,7 +204,7 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
     )
     .width(RAIL_WIDTH - HAIRLINE)
     .height(Length::Fill)
-    .style(canvas_style)
+    .style(move |_| style::fill(t.rail))
     .into()
 }
 
@@ -272,9 +269,9 @@ fn icon_btn(
 ) -> Element<'static, Message> {
     let btn = button(
         container(icon.size(ICON_LG).color(if active {
-            Palette::accent()
+            Palette::tokens().accent_text
         } else {
-            Palette::text_subtle()
+            Palette::text_muted()
         }))
         .center_x(Length::Fill)
         .center_y(Length::Fill),
@@ -369,6 +366,7 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill)
+    .style(move |_| style::fill(t.canvas))
     .into()
 }
 
@@ -451,17 +449,30 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             )
         };
         let extent = pane_extent(saved, default, total);
-        let request = container(request_pane(state, t)).style(canvas_style);
+        let maximized = tab.inspector.maximized
+            && !tab.is_loading
+            && !tab.sse.shows_panel()
+            && tab.response.as_ref().is_some_and(|r| r.error.is_none());
+        let response_width = if side_by_side && !maximized {
+            size.width - extent
+        } else {
+            size.width
+        };
         let response = container(response::pane(
             tab,
             &state.cookies,
             state.cookie_editor.as_ref(),
             state.spinner_frame,
+            response_width,
             t,
         ))
         .style(canvas_style)
         .width(Length::Fill)
         .height(Length::Fill);
+        if maximized {
+            return response.into();
+        }
+        let request = container(request_pane(state, t)).style(canvas_style);
         let split: Element<Message> = if side_by_side {
             row![
                 request.width(extent - HAIRLINE).height(Length::Fill),

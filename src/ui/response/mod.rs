@@ -25,6 +25,7 @@ pub fn pane<'a>(
     cookies: &'a [rustman_http::CookieRecord],
     cookie_editor: Option<&'a crate::state::cookies::CookieEditor>,
     spinner_frame: u32,
+    width: f32,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     if tab.sse.shows_panel() {
@@ -41,13 +42,20 @@ pub fn pane<'a>(
     {
         return states::failed(tab, failure, &view.status, t);
     }
+    // In side-by-side layouts keep the restore control reachable even
+    // when the actions and all five tabs won't fit on the same line.
     let bar = tabs::bar(tab, t);
-    let bar = match header::trailing(tab, t) {
-        Some(header) => bar.trailing(header),
-        None => bar,
+    let bar: Element<'_, Message> = match header::trailing(tab, t) {
+        Some(header) if width < crate::ui::theme::scaled_px(680.0) => column![
+            bar,
+            container(crate::ui::components::scroll::horizontal(t, header)).padding([2, 6])
+        ]
+        .into(),
+        Some(header) => bar.trailing(header).into(),
+        None => bar.into(),
     };
     let content = match tab.active_response_tab {
-        ResponseTab::Body => body::view(tab),
+        ResponseTab::Body => body::view(tab, t),
         ResponseTab::Headers => headers::view(tab),
         ResponseTab::Performance => performance::view(tab, t),
         ResponseTab::Cookies => cookies::view(tab, cookies, cookie_editor, t),

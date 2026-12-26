@@ -11,7 +11,8 @@ use crate::domain::response::{BinaryPreviewKind, HttpResponse};
 use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message};
 use crate::services::http::HttpResult;
-use crate::state::tabs::TestResult;
+use crate::state::response_view::inspect::JsonPreview;
+use crate::state::tabs::{RequestTabState, TestResult};
 
 /// Largest binary response, in bytes, we will try to render a rich preview for.
 ///
@@ -45,14 +46,58 @@ impl Preview {
     }
 }
 
-fn prepare_viewer_body(body: String, is_xml: bool, use_tabs: bool) -> (String, &'static str) {
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+fn prepare_viewer_body(
+    body: String,
+    is_xml: bool,
+    use_tabs: bool,
+    preview: &mut JsonPreview,
+) -> (String, &'static str) {
+    if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&body) {
+        preview.apply(&mut json);
         return (rustman_core::text::pretty_value(&json, use_tabs), "json");
     }
     if is_xml && let Some(formatted) = crate::services::format::pretty_xml(&body, use_tabs) {
         return (formatted, "xml");
     }
     (body, "txt")
+}
+
+pub(super) fn build_viewer(t: &mut RequestTabState) -> Task<Message> {
+    let Some(response) = t.response.as_ref() else {
+        return Task::none();
+    };
+    let body = response.body.clone();
+    let tab_id = t.id.clone();
+    t.viewer_processing = true;
+    let mut preview = JsonPreview {
+        reveal: t.inspector.json.reveal,
+        expanded: t.inspector.json.expanded,
+        ..Default::default()
+    };
+    let (parse_generation, parse_cancel) = t.jobs.start(JobKind::Parse);
+    let use_tabs = t.body_indent_tabs;
+    let body_is_xml = t.response.as_ref().is_some_and(HttpResponse::is_xml);
+    Task::perform(
+        async move {
+            tokio::select! {
+                biased;
+                () = parse_cancel.cancelled() => AppMsg::Noop,
+                built = tokio::task::spawn_blocking(move || {
+                    (prepare_viewer_body(body, body_is_xml, use_tabs, &mut preview), preview)
+                }) => match built {
+                    Ok(((content_text, syntax), preview)) => AppMsg::ViewerReady {
+                        generation: parse_generation,
+                        tab_id,
+                        content_text,
+                        preview,
+                        syntax,
+                    },
+                    Err(_) => AppMsg::Noop,
+                },
+            }
+        },
+        Message::App,
+    )
 }
 
 /// Moves the keyboard focus into the active tab's URL bar. The operation
@@ -324,16 +369,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             t.script_error = outcome.script_error;
             t.extend_script_logs(outcome.logs);
 
-            let body = match preview {
-                Preview::Text => t
-                    .response
-                    .as_ref()
-                    .map(|r| r.body.clone())
-                    .unwrap_or_default(),
+            return match preview {
+                Preview::Text => build_viewer(t),
                 Preview::Nothing => {
                     t.response_preview = crate::state::tabs::ResponsePreview::None;
                     t.viewer_processing = false;
-                    return Task::none();
+                    Task::none()
                 }
                 Preview::Spreadsheet => {
                     t.response_preview = crate::state::tabs::ResponsePreview::None;
@@ -343,7 +384,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         return Task::none();
                     };
                     let (generation, cancel) = t.jobs.start(JobKind::Parse);
-                    return Task::perform(
+                    Task::perform(
                         async move {
                             tokio::select! {
                                 biased;
@@ -357,42 +398,21 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                             }
                         },
                         Message::App,
-                    );
+                    )
                 }
             };
-            let (parse_generation, parse_cancel) = t.jobs.start(JobKind::Parse);
-            let use_tabs = t.body_indent_tabs;
-            let body_is_xml = t.response.as_ref().is_some_and(HttpResponse::is_xml);
-            return Task::perform(
-                async move {
-                    tokio::select! {
-                        biased;
-                        () = parse_cancel.cancelled() => AppMsg::Noop,
-                        built = tokio::task::spawn_blocking(move || {
-                            prepare_viewer_body(body, body_is_xml, use_tabs)
-                        }) => match built {
-                            Ok((content_text, syntax)) => AppMsg::ViewerReady {
-                                generation: parse_generation,
-                                tab_id,
-                                content_text,
-                                syntax,
-                            },
-                            Err(_) => AppMsg::Noop,
-                        },
-                    }
-                },
-                Message::App,
-            );
         }
         AppMsg::ViewerReady {
             generation,
             tab_id,
             content_text,
+            preview,
             syntax,
         } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
                 && tab.jobs.is_current(JobKind::Parse, generation)
             {
+                tab.inspector.json = preview;
                 tab.set_viewer_content(content_text, syntax);
                 tab.html_fallback_text = tab
                     .response
@@ -616,14 +636,92 @@ mod format_tests {
     }
 
     #[test]
+    fn json_disclosure_is_local_to_the_view_and_resets_on_new_responses() {
+        use crate::domain::response::HttpResponse;
+        use crate::message::ResponseMsg;
+        use crate::state::response_view::inspect::{Action, Report};
+
+        let dir = TempDir::new("json-disclosure");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let long = "文".repeat(121);
+        let body = serde_json::json!({
+            "user": [{"refreshToken": "private", "tokenCount": 13}],
+            "client_secret": {"nested": "hidden"},
+            "description": long, "boundary": "字".repeat(120)
+        })
+        .to_string();
+        let tab = state.tabs.active_tab_mut();
+        tab.set_response(
+            HttpResponse {
+                body: body.clone(),
+                ..Default::default()
+            },
+            1000,
+        );
+        let task = super::build_viewer(tab);
+        crate::app::settle(&mut state, task);
+        let tab = state.tabs.active_tab();
+        assert!(!tab.viewer_full.contains("private"));
+        assert!(!tab.viewer_full.contains("hidden"));
+        assert!(tab.viewer_full.contains("13"));
+        assert!(!tab.viewer_full.contains(&long));
+        assert!(tab.viewer_full.contains(&"字".repeat(120)));
+        assert_eq!(tab.response_body_for_copy(), body);
+        let toggle = |state: &mut AppState, action| {
+            let task =
+                crate::app::update::update(state, Message::Response(ResponseMsg::Inspect(action)));
+            crate::app::settle(state, task);
+        };
+        toggle(&mut state, Action::ToggleMaximize);
+        assert!(state.tabs.active_tab().inspector.maximized);
+        toggle(&mut state, Action::ToggleMaximize);
+        assert!(!state.tabs.active_tab().inspector.maximized);
+        toggle(&mut state, Action::ToggleLongText);
+        assert!(state.tabs.active_tab().viewer_full.contains(&long));
+        assert!(!state.tabs.active_tab().viewer_full.contains("private"));
+        toggle(&mut state, Action::Raw(true));
+        assert_eq!(state.tabs.active_tab().viewer_full, body);
+        toggle(&mut state, Action::Raw(false));
+        assert!(!state.tabs.active_tab().viewer_full.contains("private"));
+        toggle(&mut state, Action::ToggleSecrets);
+        assert!(state.tabs.active_tab().viewer_full.contains("private"));
+        toggle(&mut state, Action::ToggleSecrets);
+        assert!(!state.tabs.active_tab().viewer_full.contains("private"));
+        toggle(&mut state, Action::ToggleSecrets);
+        let tab = state.tabs.active_tab_mut();
+        tab.set_response(HttpResponse::default(), 1000);
+        assert!(!tab.inspector.json.reveal && !tab.inspector.json.expanded);
+        for baseline in [None, Some("{}")] {
+            let report = Report::build(&body, baseline).unwrap();
+            assert!(
+                report
+                    .lines
+                    .iter()
+                    .all(|l| !l.label.contains("private") && !l.label.contains("hidden"))
+            );
+        }
+        let diff = Report::build(r#"{"token":"new"}"#, Some(r#"{"token":"old"}"#)).unwrap();
+        assert_eq!(diff.lines.len(), 1);
+        assert!(!diff.lines[0].label.contains("new"));
+    }
+
+    #[test]
     fn xml_response_bodies_use_the_xml_viewer_syntax() {
-        let (body, syntax) =
-            prepare_viewer_body("<root><item>1</item></root>".to_owned(), true, false);
+        let (body, syntax) = prepare_viewer_body(
+            "<root><item>1</item></root>".to_owned(),
+            true,
+            false,
+            &mut Default::default(),
+        );
         assert_eq!(body, "<root>\n  <item>1</item>\n</root>");
         assert_eq!(syntax, "xml");
 
-        let (body, syntax) =
-            prepare_viewer_body("<root><item>1</item></root>".to_owned(), false, false);
+        let (body, syntax) = prepare_viewer_body(
+            "<root><item>1</item></root>".to_owned(),
+            false,
+            false,
+            &mut Default::default(),
+        );
         assert_eq!(body, "<root><item>1</item></root>");
         assert_eq!(syntax, "txt");
     }

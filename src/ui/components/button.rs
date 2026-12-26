@@ -32,7 +32,7 @@ pub enum Size {
     Regular,
     /// 32 px, dialogs and cards.
     Large,
-    /// 36 px, the URL row.
+    /// 40 px, the URL row.
     Hero,
 }
 
@@ -65,7 +65,7 @@ impl Size {
     /// row. iced buttons have no min-width, so callers apply it as a width.
     pub const fn min_width(self) -> f32 {
         match self {
-            Size::Hero => 80.0,
+            Size::Hero => 88.0,
             _ => 0.0,
         }
     }
@@ -148,8 +148,9 @@ fn build<'a, M: 'a>(
 
 /// A button `width` wide with its label centered (Send and Cancel swap in
 /// place without moving the row).
-pub fn fixed<'a, M: 'a>(
+pub fn fixed_with_icon<'a, M: 'a>(
     t: &'a Tokens,
+    icon: Text<'a>,
     label: impl text::IntoFragment<'a>,
     variant: Variant,
     size: Size,
@@ -160,13 +161,17 @@ pub fn fixed<'a, M: 'a>(
     } else {
         UI_FONT_MEDIUM
     };
-    iced::widget::button(
-        container(text(label).size(size.text_size()).font(font)).center(Length::Fill),
-    )
-    .width(width)
-    .height(size.height())
-    .padding(0)
-    .style(move |_, status| style(t, variant, status))
+    let content = row![
+        icon.size(text_sm()),
+        text(label).size(size.text_size()).font(font)
+    ]
+    .spacing(SPACE_MD - 2.0)
+    .align_y(Alignment::Center);
+    iced::widget::button(container(content).center(Length::Fill))
+        .width(width)
+        .height(size.height())
+        .padding(0)
+        .style(move |_, status| style(t, variant, status))
 }
 
 /// iced draws a border inside the padding, CSS outside; bordered buttons

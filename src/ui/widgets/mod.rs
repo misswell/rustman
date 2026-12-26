@@ -3,6 +3,7 @@ pub mod focus_watch;
 pub mod key_guard;
 pub mod keyed_list;
 pub mod kv_table;
+pub(crate) mod motion;
 pub mod natural_height;
 pub mod overlay;
 pub mod panel_splitter;

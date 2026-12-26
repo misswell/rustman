@@ -18,6 +18,22 @@ pub(super) use tree::{NEW_COLLECTION, new_collection};
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::ToggleCollapsed => state.sidebar.collapsed = !state.sidebar.collapsed,
+        SidebarMsg::TreeSearchChanged(query) => {
+            let sidebar = &mut state.sidebar;
+            sidebar.tree_search = query;
+            sidebar.search_collapsed.clear();
+            sidebar.last_press = None;
+            sidebar.context_menu = None;
+            sidebar.drag = None;
+            sidebar.tree_scroll = 0.0;
+            return iced::widget::operation::scroll_to(
+                "collection-tree",
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(0.0),
+                },
+            );
+        }
         SidebarMsg::TreeScrolled(y) => state.sidebar.tree_scroll = y,
         SidebarMsg::PanelSelected(panel) => return select_panel(state, panel),
         SidebarMsg::HistoryEntryOpened(id) => return history::open(state, id),

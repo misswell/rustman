@@ -1,7 +1,7 @@
 //! The collections tree flattened into the rows on screen, and a cheap
 //! fingerprint of everything those rows are built from.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::app::AppState;
@@ -63,7 +63,10 @@ pub fn rows(state: &AppState) -> Vec<Row> {
     let index = Index::new(state);
     let mut out = Vec::new();
     for collection in &state.collections {
-        let expanded = state.sidebar.expanded.contains(&collection.id);
+        if !index.visible(&collection.id) {
+            continue;
+        }
+        let expanded = index.expanded(state, &collection.id);
         out.push(Row {
             id: collection.id.clone(),
             name: collection.name.clone(),
@@ -74,13 +77,66 @@ pub fn rows(state: &AppState) -> Vec<Row> {
             },
         });
         if expanded {
-            index.push_children(state, &mut out, &collection.id, true, 1);
+            index.push_children(state, &mut out, &collection.id, true, 1, false);
         }
     }
     out
 }
 
+struct Matches<'a> {
+    visible: HashSet<&'a str>,
+    subtrees: HashSet<&'a str>,
+}
+
+/// Walk up only until we hit a previously matched path. Even a malformed
+/// parent cycle cannot make this walk unbounded.
+fn search_matches<'a>(state: &'a AppState) -> Option<Matches<'a>> {
+    let query = state.sidebar.tree_search.trim().to_lowercase();
+    if query.is_empty() {
+        return None;
+    }
+    let matches = |text: &str| text.to_lowercase().contains(&query);
+    let parents: HashMap<_, _> = state
+        .groups
+        .iter()
+        .map(|g| (g.id.as_str(), g.parent_id.as_str()))
+        .collect();
+    let mut subtrees = HashSet::new();
+    let mut visible = HashSet::new();
+    let mut include = |mut id: &'a str| {
+        while visible.insert(id) {
+            let Some(parent) = parents.get(id) else { break };
+            id = parent;
+        }
+    };
+    for collection in &state.collections {
+        if matches(&collection.name) {
+            subtrees.insert(collection.id.as_str());
+            include(&collection.id);
+        }
+    }
+    for group in &state.groups {
+        if matches(&group.name) {
+            subtrees.insert(group.id.as_str());
+            include(&group.id);
+        }
+    }
+    for request in state.requests.values().flatten() {
+        if matches(&request.name) || matches(request.method.as_str()) || matches(&request.url) {
+            include(&request.id);
+            include(
+                request
+                    .group_id
+                    .as_deref()
+                    .unwrap_or(&request.collection_id),
+            );
+        }
+    }
+    Some(Matches { visible, subtrees })
+}
+
 struct Index<'a> {
+    matches: Option<Matches<'a>>,
     folders: HashMap<(&'a str, bool), Vec<&'a Group>>,
     grouped: HashMap<&'a str, Vec<&'a SavedRequest>>,
 }
@@ -106,7 +162,25 @@ impl<'a> Index<'a> {
         for siblings in grouped.values_mut() {
             siblings.sort_by_key(|r| r.sort_order);
         }
-        Index { folders, grouped }
+        Index {
+            folders,
+            grouped,
+            matches: search_matches(state),
+        }
+    }
+
+    fn visible(&self, id: &str) -> bool {
+        self.matches
+            .as_ref()
+            .is_none_or(|set| set.visible.contains(id))
+    }
+
+    fn expanded(&self, state: &AppState, id: &str) -> bool {
+        if self.matches.is_some() {
+            !state.sidebar.search_collapsed.contains(id)
+        } else {
+            state.sidebar.expanded.contains(id)
+        }
     }
 
     fn push_children(
@@ -116,7 +190,13 @@ impl<'a> Index<'a> {
         parent: &str,
         parent_is_collection: bool,
         depth: usize,
+        in_match: bool,
     ) {
+        let in_match = in_match
+            || self
+                .matches
+                .as_ref()
+                .is_some_and(|m| m.subtrees.contains(parent));
         let folders = self
             .folders
             .get(&(parent, parent_is_collection))
@@ -146,7 +226,10 @@ impl<'a> Index<'a> {
             return;
         }
         for folder in folders {
-            let expanded = state.sidebar.expanded.contains(&folder.id);
+            if !in_match && !self.visible(&folder.id) {
+                continue;
+            }
+            let expanded = self.expanded(state, &folder.id);
             out.push(Row {
                 id: folder.id.clone(),
                 name: folder.name.clone(),
@@ -154,18 +237,23 @@ impl<'a> Index<'a> {
                 kind: RowKind::Folder { expanded },
             });
             if expanded {
-                self.push_children(state, out, &folder.id, false, depth + 1);
+                self.push_children(state, out, &folder.id, false, depth + 1, in_match);
             }
         }
-        out.extend(requests.into_iter().map(|request| Row {
-            id: request.id.clone(),
-            name: request.name.clone(),
-            depth,
-            kind: RowKind::Request {
-                collection_id: request.collection_id.clone(),
-                method: request.method.clone(),
-            },
-        }));
+        out.extend(
+            requests
+                .into_iter()
+                .filter(|r| in_match || self.visible(&r.id))
+                .map(|request| Row {
+                    id: request.id.clone(),
+                    name: request.name.clone(),
+                    depth,
+                    kind: RowKind::Request {
+                        collection_id: request.collection_id.clone(),
+                        method: request.method.clone(),
+                    },
+                }),
+        );
     }
 }
 
@@ -173,6 +261,8 @@ impl<'a> Index<'a> {
 /// the tree is unchanged, whichever code path mutated the workspace.
 pub fn fingerprint(state: &AppState) -> u64 {
     let mut h = FxHasher::default();
+    let query = state.sidebar.tree_search.trim();
+    query.hash(&mut h);
     for c in &state.collections {
         (&c.id, &c.name, c.source.is_some()).hash(&mut h);
     }
@@ -189,12 +279,18 @@ pub fn fingerprint(state: &AppState) -> u64 {
     for (collection_id, requests) in &state.requests {
         collection_id.hash(&mut h);
         for r in requests {
+            if !query.is_empty() {
+                r.url.hash(&mut h);
+            }
             (&r.id, &r.group_id, r.sort_order, &r.name, r.method.as_str()).hash(&mut h);
         }
     }
-    let expanded = state
-        .sidebar
-        .expanded
+    let toggled = if query.is_empty() {
+        &state.sidebar.expanded
+    } else {
+        &state.sidebar.search_collapsed
+    };
+    let expanded = toggled
         .iter()
         .map(|id| {
             let mut one = FxHasher::default();

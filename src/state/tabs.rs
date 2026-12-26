@@ -876,13 +876,18 @@ impl RequestTabState {
     }
 
     /// The full response body text to copy: the real stored body when only a
-    /// prefix is in the viewer, otherwise what the editor currently shows
+    /// prefix or a masked/folded preview is shown, otherwise what the editor shows
     /// (pretty-printed), falling back to the raw body.
     pub fn response_body_for_copy(&self) -> String {
         let Some(resp) = self.response.as_ref() else {
             return String::new();
         };
-        if !resp.body.is_empty() && self.response_truncated_bytes.is_some() {
+        let preview = self.inspector.json;
+        if self.viewer_processing
+            || preview.has_secrets
+            || preview.has_long_text
+            || (!resp.body.is_empty() && self.response_truncated_bytes.is_some())
+        {
             return resp.body.clone();
         }
         let editor_text = self.response_editor.content();
@@ -1463,6 +1468,28 @@ impl RequestTabState {
         } else {
             self.body_editor.content()
         }
+    }
+
+    pub(crate) fn has_title(&self) -> bool {
+        !matches!(self.title.trim(), "" | "New Request")
+    }
+
+    /// A suggestion only. Never put URL credentials, a query or a fragment
+    /// into a generated name, which may later be saved to a collection.
+    pub(crate) fn display_name(&self) -> &str {
+        if self.has_title() {
+            return self.title.trim();
+        }
+        let address = self.url.trim().split(['?', '#']).next().unwrap_or_default();
+        let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+        let path = rest.trim_end_matches('/');
+        if path.is_empty() {
+            return &self.title;
+        }
+        if let Some((_, last)) = path.rsplit_once('/') {
+            return last;
+        }
+        path.rsplit('@').next().unwrap_or_default()
     }
 
     pub fn is_websocket(&self) -> bool {

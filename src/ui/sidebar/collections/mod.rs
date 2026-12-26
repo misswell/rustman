@@ -47,7 +47,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let body: Element<'_, Message> = if state.collections.is_empty() {
         empty_state(t)
     } else {
-        tree(state, t)
+        column![search(state, t), tree(state, t)]
+            .height(Length::Fill)
+            .into()
     };
     super::undo::layer(
         state,
@@ -55,6 +57,30 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .height(Length::Fill)
             .into(),
     )
+}
+
+fn search<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    use crate::ui::components::icon_button::{IconSize, icon_button};
+    use crate::ui::widgets::shortcut_guard::guard_input;
+
+    let query = &state.sidebar.tree_search;
+    let input = guard_input(
+        iced::widget::text_input(t.tr("Name, method or URL", "搜索名称、方法或 URL"), query)
+            .on_input(|q| Message::Sidebar(SidebarMsg::TreeSearchChanged(q)))
+            .size(text_sm())
+            .padding([SPACE_XS, SPACE_MD])
+            .style(move |_, s| crate::ui::components::field::field(t, s)),
+    );
+    let mut bar = hrow![icons::search().size(ICON_SM).color(t.text_muted), input]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
+        .padding([SPACE_MD, SPACE_LG]);
+    if !query.is_empty() {
+        bar = bar.push(icon_button(t, icons::close(), IconSize::Compact).on_press(
+            Message::Sidebar(SidebarMsg::TreeSearchChanged(String::new())),
+        ));
+    }
+    bar.into()
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -81,7 +107,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
             } else {
                 status
             };
-            button::style(t, Variant::Secondary, status)
+            button::style(t, Variant::Ghost, status)
         });
     let panel = open.then(|| menu::new_menu(t));
     let new = menus::popover(
@@ -129,6 +155,15 @@ fn blocks<'a>(
 ) -> Element<'a, Message> {
     let mut cache = state.sidebar.tree_cache.borrow_mut();
     let lines = cache.sync(state);
+    if lines.is_empty() {
+        return container(
+            text(t.tr("No matches", "没有匹配的结果"))
+                .size(text_sm())
+                .color(t.text_muted),
+        )
+        .padding([SPACE_MD, SPACE_LG])
+        .into();
+    }
     let renaming = state
         .sidebar
         .renaming
@@ -186,6 +221,7 @@ fn blocks<'a>(
             }
         });
     scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
+        .id("collection-tree")
         .on_scroll(|v| Message::Sidebar(SidebarMsg::TreeScrolled(v.absolute_offset().y)))
         .height(Length::Fill)
         .into()
@@ -353,6 +389,39 @@ mod tests {
         state.requests.insert("c".into(), requests.collect());
         state.sidebar.expanded.insert("c".into());
         state
+    }
+
+    #[test]
+    fn search_finds_nested_requests_and_restores_collapsed_folders() {
+        let dir = TempDir::new("tree-search");
+        let mut state = big_tree(&dir);
+        let folder = crate::domain::group::Group::new("c".into(), true, "Accounts".into(), 0);
+        let mut request = SavedRequest::new_in_group(
+            "c".into(),
+            Some(folder.id.clone()),
+            "Request profile".into(),
+            0,
+        );
+        request.url = "https://example.test/getProfile".into();
+        state.requests.entry("c".into()).or_default().push(request);
+        state.groups.push(folder);
+        state.sidebar.expanded.clear();
+        for query in ["getprofile", "PROFILE", " GET ", "accounts"] {
+            state.sidebar.tree_search = query.into();
+            assert!(requests_shown(&frame(&state)).contains(&"Request profile"));
+        }
+        state.sidebar.search_collapsed.insert("c".into());
+        assert_eq!(model::rows(&state).len(), 1);
+        crate::app::settle(
+            &mut state,
+            iced::Task::done(Message::Sidebar(SidebarMsg::TreeSearchChanged(
+                "not-found".into(),
+            ))),
+        );
+        assert!(state.sidebar.search_collapsed.is_empty());
+        assert!(model::rows(&state).is_empty());
+        state.sidebar.tree_search.clear();
+        assert_eq!(model::rows(&state).len(), 1);
     }
 
     #[test]

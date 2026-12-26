@@ -8,6 +8,7 @@
 //! `on_expire` once it passes. A new message (different `key`) restarts the
 //! clock.
 
+use super::motion::Motion;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
@@ -44,6 +45,7 @@ struct State {
     key: Option<u64>,
     shown_at: Option<Instant>,
     fired: bool,
+    entrance: Option<Motion>,
 }
 
 impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for ToastTimer<'_, Message> {
@@ -111,6 +113,9 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for ToastTimer
         if let Event::Window(window::Event::RedrawRequested(now)) = event
             && !state.fired
         {
+            let entrance = state.entrance.get_or_insert_with(|| Motion::at(4.0));
+            entrance.towards(0.0);
+            entrance.frame(*now, shell);
             let shown_at = *state.shown_at.get_or_insert(*now);
             let deadline = shown_at + self.ttl;
             if *now >= deadline {
@@ -159,15 +164,28 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for ToastTimer
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
+        use iced::advanced::Renderer as _;
+        let dy = tree
+            .state
+            .downcast_ref::<State>()
+            .entrance
+            .map_or(0.0, |m| m.value);
+        let draw = |renderer: &mut iced::Renderer| {
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            )
+        };
+        if dy == 0.0 {
+            draw(renderer);
+        } else {
+            renderer.with_translation(iced::Vector::new(0.0, dy), draw);
+        }
     }
 
     fn overlay<'b>(

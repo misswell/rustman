@@ -18,7 +18,7 @@ use iced_core::text::Wrapping;
 use crate::message::KvField;
 use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::icon_button::IconSize;
-use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
+use crate::ui::components::{field, icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS,
@@ -141,7 +141,7 @@ pub fn expanded_value_editor<'a, M: Clone + 'a>(
             .id(id.clone())
             .key_binding(editor_binding)
             .on_action(move |action| edited(row_id.to_owned(), action))
-            .placeholder("Value")
+            .placeholder(t.tr("Value", "值"))
             .font(MONO)
             .size(text_sm())
             .line_height(line(line_sm()))
@@ -162,8 +162,8 @@ fn value_editor_style(t: &Tokens) -> text_editor::Style {
     text_editor::Style {
         background: Background::Color(t.surface),
         border: Border {
-            color: t.border_strong,
-            width: 1.0,
+            color: t.accent,
+            width: HAIRLINE,
             radius: RADIUS_SM.into(),
         },
         placeholder: t.text_subtle,
@@ -337,7 +337,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
     let id = r.id;
     let key = cell(
         t,
-        "Key",
+        t.tr("Key", "键"),
         r.key.as_ref(),
         MONO,
         Some(input_id(id, KvField::Key)),
@@ -350,7 +350,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         None => {
             let input = cell(
                 t,
-                "Value",
+                t.tr("Value", "值"),
                 r.value.as_ref(),
                 MONO,
                 Some(input_id(id, KvField::Value)),
@@ -399,7 +399,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
     );
     let remove = icon_button(t, icons::close().size(text_sm()), IconSize::Small)
         .on_press_with(move || (a.remove)(id.to_owned()));
-    let remove = tooltip(t, remove, "Remove", None);
+    let remove = tooltip(t, remove, t.tr("Remove", "删除"), None);
     let tinted = hover_box(base, move |hovered| container::Style {
         background: hovered.then_some(Background::Color(t.hover)),
         ..Default::default()
@@ -434,7 +434,7 @@ fn placeholder_row<'a, M: Clone + 'a>(
             ),
             cell(
                 t,
-                "Value",
+                t.tr("Value", "值"),
                 "",
                 UI_FONT,
                 None,
@@ -479,9 +479,13 @@ fn columns<'a, M: Clone + 'a>(
         row![lead, key]
             .width(Length::FillPortion(KEY_PORTION))
             .align_y(align),
-        row![vhairline(t), value, Space::new().width(EDGE_CELL),]
-            .width(Length::FillPortion(100 - KEY_PORTION))
-            .align_y(align),
+        row![
+            super::line(t.table_rule, HAIRLINE.into(), Length::Fill),
+            value,
+            Space::new().width(EDGE_CELL),
+        ]
+        .width(Length::FillPortion(100 - KEY_PORTION))
+        .align_y(align),
     ]
     .align_y(align)
 }
@@ -496,7 +500,7 @@ fn framed<'a, M: 'a>(
     if expanded {
         return column![
             content.padding([SPACE_XS, 0.0]).align_y(Alignment::Start),
-            hairline(t)
+            super::line(t.table_rule, Length::Fill, HAIRLINE.into())
         ]
         .into();
     }
@@ -504,7 +508,7 @@ fn framed<'a, M: 'a>(
         content
             .height(TABLE_ROW_HEIGHT - HAIRLINE)
             .align_y(Alignment::Center),
-        hairline(t)
+        super::line(t.table_rule, Length::Fill, HAIRLINE.into())
     ]
     .into()
 }

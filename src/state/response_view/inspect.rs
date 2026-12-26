@@ -18,6 +18,9 @@ const LABEL_BYTES: usize = 160;
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Raw(bool),
+    ToggleSecrets,
+    ToggleLongText,
+    ToggleMaximize,
     Tree,
     Diff,
     DiffPanel(Panel),
@@ -35,8 +38,64 @@ pub(crate) enum Action {
 pub(crate) struct Inspector {
     pub history_id: Option<String>,
     pub raw: bool,
+    pub maximized: bool,
+    pub json: JsonPreview,
     formatted: Option<String>,
     pub panel: Option<Panel>,
+}
+
+/// Only the worker's parsed copy is modified. New responses always start
+/// with both disclosure switches off, even when a tab is reused.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct JsonPreview {
+    pub reveal: bool,
+    pub expanded: bool,
+    pub has_secrets: bool,
+    pub has_long_text: bool,
+}
+
+fn sensitive(name: &str) -> bool {
+    rustman_core::secrets::is_credential_name(name)
+        || matches!(
+            name.trim().to_ascii_lowercase().as_str(),
+            "pwd" | "pass" | "credentials" | "credential" | "tokens" | "secrets" | "cookies"
+        )
+}
+
+const MASK: &str = "••••••";
+const FOLD_AFTER: usize = 120;
+const PREFIX_CHARS: usize = 48;
+
+impl JsonPreview {
+    pub fn apply(&mut self, value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (name, child) in map {
+                    if sensitive(name) && !child.is_null() {
+                        self.has_secrets = true;
+                        if !self.reveal {
+                            *child = Value::String(MASK.into());
+                            continue;
+                        }
+                    }
+                    self.apply(child);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    self.apply(child);
+                }
+            }
+            Value::String(s) if s.len() > FOLD_AFTER && s.chars().nth(FOLD_AFTER).is_some() => {
+                self.has_long_text = true;
+                if !self.expanded {
+                    let prefix: String = s.chars().take(PREFIX_CHARS).collect();
+                    *s = format!("{prefix}… [{}]", s.chars().count());
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl RequestTabState {
@@ -240,12 +299,13 @@ impl Report {
         if body.len() > INPUT_LIMIT || baseline.is_some_and(|b| b.len() > INPUT_LIMIT) {
             return Err(Problem::TooLarge);
         }
-        let value: Value = serde_json::from_str(body).map_err(|_| Problem::InvalidCurrent)?;
+        let mut value: Value = serde_json::from_str(body).map_err(|_| Problem::InvalidCurrent)?;
         let mut report = Self::default();
         if let Some(old) = baseline {
             let old: Value = serde_json::from_str(old).map_err(|_| Problem::InvalidHistory)?;
-            report.compare("$", Some(&old), Some(&value));
+            report.compare("$", Some(&old), Some(&value), false);
         } else {
+            JsonPreview::default().apply(&mut value);
             report.tree("$".into(), &value, 0);
         }
         Ok(Arc::new(report))
@@ -289,12 +349,17 @@ impl Report {
 
     // Compare objects by key regardless of insertion order, arrays by index.
     // None represents an absent member; JSON null is an ordinary value.
-    fn compare(&mut self, path: &str, old: Option<&Value>, new: Option<&Value>) {
+    fn compare(&mut self, path: &str, old: Option<&Value>, new: Option<&Value>, hidden: bool) {
         match (old, new) {
             (Some(Value::Object(a)), Some(Value::Object(b))) => {
                 for k in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
                     let key = short(&format!("{k:?}"));
-                    self.compare(&short(&format!("{path}[{key}]")), a.get(k), b.get(k));
+                    self.compare(
+                        &short(&format!("{path}[{key}]")),
+                        a.get(k),
+                        b.get(k),
+                        hidden || sensitive(k),
+                    );
                     if self.limited {
                         break;
                     }
@@ -302,7 +367,7 @@ impl Report {
             }
             (Some(Value::Array(a)), Some(Value::Array(b))) => {
                 for i in 0..a.len().max(b.len()) {
-                    self.compare(&short(&format!("{path}[{i}]")), a.get(i), b.get(i));
+                    self.compare(&short(&format!("{path}[{i}]")), a.get(i), b.get(i), hidden);
                     if self.limited {
                         break;
                     }
@@ -311,21 +376,22 @@ impl Report {
             _ if old == new => {}
             _ if self.lines.len() == DIFF_LIMIT => self.limited = true,
             _ => {
-                let (kind, label) = match (old, new) {
-                    (None, Some(v)) => {
-                        (Kind::Added, format!("+ {path}  {}", short(&v.to_string())))
+                // Compare the originals so a changed credential still registers.
+                // A whole added/removed object can contain nested secrets too.
+                let display = |value: &Value| {
+                    if hidden {
+                        return MASK.to_owned();
                     }
-                    (Some(v), None) => (
-                        Kind::Removed,
-                        format!("- {path}  {}", short(&v.to_string())),
-                    ),
+                    let mut preview = value.clone();
+                    JsonPreview::default().apply(&mut preview);
+                    short(&preview.to_string())
+                };
+                let (kind, label) = match (old, new) {
+                    (None, Some(v)) => (Kind::Added, format!("+ {path}  {}", display(v))),
+                    (Some(v), None) => (Kind::Removed, format!("- {path}  {}", display(v))),
                     (Some(a), Some(b)) => (
                         Kind::Changed,
-                        format!(
-                            "~ {path}  {} → {}",
-                            short(&a.to_string()),
-                            short(&b.to_string())
-                        ),
+                        format!("~ {path}  {} → {}", display(a), display(b)),
                     ),
                     (None, None) => return,
                 };

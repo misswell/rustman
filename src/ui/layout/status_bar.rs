@@ -8,7 +8,8 @@ use crate::message::{AppMsg, Message};
 use crate::ui::components::tooltip::tooltip_at;
 use crate::ui::icons;
 use crate::ui::theme::{
-    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, Tokens, text_sm,
+    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, Tokens, text_caption,
+    text_sm,
 };
 use crate::ui::widgets::toast_timer::toast_timer;
 
@@ -125,7 +126,7 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         left = left.push(
             row![
                 icons::git_branch().size(text_sm()),
-                text(branch.as_str()).size(text_sm()),
+                text(branch.as_str()).size(text_caption()),
             ]
             .spacing(SPACE_XS + 2.0)
             .align_y(Alignment::Center),
@@ -163,7 +164,7 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
     let bar = bar.push(crate::ui::settings::network::tls_chip(state, t));
     container(bar)
         .style(move |_| container::Style {
-            background: Some(Background::Color(t.canvas)),
+            background: Some(Background::Color(t.sidebar)),
             text_color: Some(t.text_muted),
             ..Default::default()
         })

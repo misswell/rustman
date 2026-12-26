@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use iced::font::Weight;
-use iced::{Color, Font};
+use iced::{Color, Font, color};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const MONO: Font = Font::with_name("JetBrains Mono");
@@ -263,9 +263,9 @@ pub const ROW_HEIGHT: f32 = 28.0;
 /// Editable table rows (params, headers, cookies).
 pub const TABLE_ROW_HEIGHT: f32 = 32.0;
 /// Every per-pane tab bar (request tabs, response tabs).
-pub const TAB_BAR_HEIGHT: f32 = 32.0;
+pub const TAB_BAR_HEIGHT: f32 = 34.0;
 /// The status bar, including its top hairline.
-pub const STATUS_BAR_HEIGHT: f32 = 28.0;
+pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 /// The open-request tab strip.
 pub const TAB_STRIP_HEIGHT: f32 = 36.0;
 /// The request meta row between the tab strip and the URL row: half as tall
@@ -303,7 +303,7 @@ pub const CONTROL_MD: f32 = 28.0;
 /// Dialog buttons and menu rows.
 pub const CONTROL_LG: f32 = 32.0;
 /// The URL field and the Send button: the one big control on screen.
-pub const CONTROL_XL: f32 = 36.0;
+pub const CONTROL_XL: f32 = 40.0;
 /// Height of the vertical separator between groups inside a bar.
 pub const INLINE_SEPARATOR: f32 = 16.0;
 /// Diameter of status and unsaved-change dots.
@@ -351,6 +351,10 @@ pub struct ThemeSpec {
     /// The accent as text (3xx, links, JSON keys) when the theme picks one;
     /// `None` derives it from `accent` (see [`Tokens::accent_text`]).
     pub accent_text: Option<Color>,
+    /// An optional secondary accent for active tabs, separate from the primary action.
+    indicator: Option<Color>,
+    /// JSON string, number and literal colors. Keys use the readable accent.
+    syntax: [Color; 3],
 }
 
 /// One color per HTTP method, tuned for a theme's canvas.
@@ -404,7 +408,7 @@ pub struct StatusColors {
     pub error: Color,
 }
 
-/// Shared by every dark theme. PUT, PATCH and DELETE are lighter than the
+/// Defaults for dark themes. PUT, PATCH and DELETE are lighter than the
 /// original constants so they clear 3:1 on Nord, Dracula and Solarized too.
 const DARK_METHODS: MethodColors = MethodColors {
     get: Color::from_rgb(0.133, 0.773, 0.478),    // #22c57a
@@ -438,6 +442,8 @@ const LIGHT_STATUS: StatusColors = StatusColors {
     error: Color::from_rgb(0.725, 0.110, 0.110),   // #b91c1c
 };
 
+// Sessions store an index. Keep the original eight entries in their existing order.
+pub const ORIGINAL_THEME_COUNT: usize = 8;
 pub const THEMES: &[ThemeSpec] = &[
     ThemeSpec {
         name: "Violet",
@@ -455,6 +461,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.541, 0.478, 1.000),
         hover: Color::from_rgb(0.102, 0.110, 0.161),
         chrome: Color::from_rgb(0.031, 0.035, 0.055),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -476,6 +484,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.988, 0.580, 0.110),
         hover: Color::from_rgb(0.145, 0.135, 0.125),
         chrome: Color::from_rgb(0.050, 0.047, 0.043),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -497,6 +507,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.557, 0.420, 0.965),
         hover: Color::from_rgb(0.125, 0.133, 0.160),
         chrome: Color::from_rgb(0.040, 0.043, 0.053),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -518,6 +530,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.533, 0.753, 0.816),
         hover: Color::from_rgb(0.200, 0.224, 0.263),
         chrome: Color::from_rgb(0.122, 0.137, 0.163),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -539,6 +553,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(1.000, 0.475, 0.776),
         hover: Color::from_rgb(0.220, 0.230, 0.290),
         chrome: Color::from_rgb(0.125, 0.133, 0.173),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -560,6 +576,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.494, 0.612, 0.847),
         hover: Color::from_rgb(0.133, 0.196, 0.286),
         chrome: Color::from_rgb(0.086, 0.086, 0.114),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -581,6 +599,8 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.149, 0.545, 0.824),
         hover: Color::from_rgb(0.055, 0.230, 0.275),
         chrome: Color::from_rgb(0.000, 0.130, 0.165),
+        indicator: None,
+        syntax: DARK_SYNTAX,
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
@@ -602,26 +622,208 @@ pub const THEMES: &[ThemeSpec] = &[
         accent: Color::from_rgb(0.557, 0.420, 0.965),
         hover: Color::from_rgb(0.939, 0.950, 0.969),
         chrome: Color::from_rgb(0.925, 0.940, 0.963),
+        indicator: None,
+        syntax: LIGHT_SYNTAX,
         methods: LIGHT_METHODS,
         status: LIGHT_STATUS,
         accent_text: Some(Color::from_rgb(0.427, 0.157, 0.851)), // #6d28d9
         syntax_theme: Some("InspiredGitHub"),
     },
+    ThemeSpec {
+        name: "Apipost Light",
+        dark: false,
+        background: color!(0xf4f6fd),
+        surface: color!(0xffffff),
+        surface_high: color!(0xf2f5fd),
+        surface_raised: color!(0xe9edfb),
+        row_odd: color!(0xf8faff),
+        border: color!(0xb4bedc),
+        border_subtle: color!(0xdee4f3),
+        text: color!(0x202744),
+        text_muted: color!(0x525d78),
+        text_subtle: color!(0x788299),
+        accent: color!(0x4b55e7),
+        hover: color!(0xeef0ff),
+        chrome: color!(0xe1e7fa),
+        accent_text: Some(color!(0x4145c9)),
+        indicator: None,
+        syntax: [color!(0x087555), color!(0xba4800), color!(0x853fa5)],
+        methods: MethodColors {
+            get: color!(0x097c56),
+            post: color!(0xb54d02),
+            put: color!(0x1b67cf),
+            patch: color!(0x8b39ae),
+            delete: color!(0xcc3344),
+            ..LIGHT_METHODS
+        },
+        status: LIGHT_STATUS,
+        syntax_theme: Some("InspiredGitHub"),
+    },
+    ThemeSpec {
+        name: "Postman Light",
+        dark: false,
+        background: color!(0xf7f7f7),
+        surface: color!(0xffffff),
+        surface_high: color!(0xf3f3f3),
+        surface_raised: color!(0xececec),
+        row_odd: color!(0xfafafa),
+        border: color!(0xbbbbbb),
+        border_subtle: color!(0xe4e4e4),
+        text: color!(0x212121),
+        text_muted: color!(0x616161),
+        text_subtle: color!(0x858585),
+        accent: color!(0x0967d2),
+        hover: color!(0xf0f0f0),
+        chrome: color!(0xeaeaea),
+        accent_text: Some(color!(0x095cad)),
+        indicator: Some(color!(0xe65420)),
+        syntax: [color!(0xa33127), color!(0x0960bb), color!(0x763ab4)],
+        methods: MethodColors {
+            get: color!(0x087b53),
+            post: color!(0x955700),
+            put: color!(0x0967c6),
+            patch: color!(0x7445bd),
+            delete: color!(0xc32e46),
+            ..LIGHT_METHODS
+        },
+        status: LIGHT_STATUS,
+        syntax_theme: Some("InspiredGitHub"),
+    },
+    ThemeSpec {
+        name: "Reqable Light",
+        dark: false,
+        background: color!(0xf3f7f7),
+        surface: color!(0xfcfffe),
+        surface_high: color!(0xedf4f3),
+        surface_raised: color!(0xe5eeed),
+        row_odd: color!(0xf6faf9),
+        border: color!(0xaabebd),
+        border_subtle: color!(0xd9e6e3),
+        text: color!(0x162f33),
+        text_muted: color!(0x4b6367),
+        text_subtle: color!(0x748887),
+        accent: color!(0xdb5407),
+        hover: color!(0xe6f3f0),
+        chrome: color!(0xd7e8e5),
+        accent_text: Some(color!(0x006e70)),
+        indicator: None,
+        syntax: [color!(0xa04406), color!(0x305ca9), color!(0x8c3699)],
+        methods: MethodColors {
+            get: color!(0x007966),
+            post: color!(0x9f5400),
+            put: color!(0x275fbd),
+            patch: color!(0x9946a0),
+            delete: color!(0xc3344d),
+            ..LIGHT_METHODS
+        },
+        status: LIGHT_STATUS,
+        syntax_theme: Some("InspiredGitHub"),
+    },
+    ThemeSpec {
+        name: "Apipost Dark",
+        dark: true,
+        background: color!(0x151724),
+        surface: color!(0x1d2030),
+        surface_high: color!(0x292d41),
+        surface_raised: color!(0x30354b),
+        row_odd: color!(0x222537),
+        border: color!(0x515874),
+        border_subtle: color!(0x363b54),
+        text: color!(0xeff1ff),
+        text_muted: color!(0xaab3d0),
+        text_subtle: color!(0x818aa9),
+        accent: color!(0x5865ec),
+        hover: color!(0x2b3050),
+        chrome: color!(0x0c0e1c),
+        accent_text: Some(color!(0xadb4ff)),
+        indicator: None,
+        syntax: [color!(0x89dfbc), color!(0xffad63), color!(0xd4a5fa)],
+        methods: MethodColors {
+            get: color!(0x43d6a0),
+            post: color!(0xffaa4d),
+            put: color!(0x6eb3ff),
+            patch: color!(0xc397ff),
+            delete: color!(0xff7c8f),
+            ..DARK_METHODS
+        },
+        status: DARK_STATUS,
+        syntax_theme: Some("base16-ocean.dark"),
+    },
+    ThemeSpec {
+        name: "Postman Dark",
+        dark: true,
+        background: color!(0x191919),
+        surface: color!(0x212121),
+        surface_high: color!(0x303030),
+        surface_raised: color!(0x353535),
+        row_odd: color!(0x262626),
+        border: color!(0x565656),
+        border_subtle: color!(0x393939),
+        text: color!(0xf2f2f2),
+        text_muted: color!(0xafafaf),
+        text_subtle: color!(0x898989),
+        accent: color!(0x0967d2),
+        hover: color!(0x303030),
+        chrome: color!(0x101010),
+        accent_text: Some(color!(0x83bbff)),
+        indicator: Some(color!(0xff7849)),
+        syntax: [color!(0xffad91), color!(0x92d596), color!(0xc7a1fd)],
+        methods: MethodColors {
+            get: color!(0x56d398),
+            post: color!(0xf7bb52),
+            put: color!(0x75b7ff),
+            patch: color!(0xbc9bfd),
+            delete: color!(0xff808e),
+            ..DARK_METHODS
+        },
+        status: DARK_STATUS,
+        syntax_theme: Some("base16-ocean.dark"),
+    },
+    ThemeSpec {
+        name: "Reqable Dark",
+        dark: true,
+        background: color!(0x10191b),
+        surface: color!(0x182325),
+        surface_high: color!(0x223235),
+        surface_raised: color!(0x2a393c),
+        row_odd: color!(0x1e2b2e),
+        border: color!(0x415e61),
+        border_subtle: color!(0x304447),
+        text: color!(0xe4f2f1),
+        text_muted: color!(0x9fb7b8),
+        text_subtle: color!(0x799597),
+        accent: color!(0xff8b42),
+        hover: color!(0x253b3d),
+        chrome: color!(0x081113),
+        accent_text: Some(color!(0x60d8cf)),
+        indicator: None,
+        syntax: [color!(0xffb27d), color!(0x94c9ff), color!(0xe1acfa)],
+        methods: MethodColors {
+            get: color!(0x42d8b6),
+            post: color!(0xffaf55),
+            put: color!(0x86bbff),
+            patch: color!(0xd1a2fe),
+            delete: color!(0xff7d86),
+            ..DARK_METHODS
+        },
+        status: DARK_STATUS,
+        syntax_theme: Some("base16-ocean.dark"),
+    },
 ];
 
 /// The resolved design tokens of one theme: every color a view needs, by role.
 ///
-/// Three surfaces and nothing in between: `canvas` is the one flat color the
-/// whole window sits on (rail, sidebar, tab strip, URL row, both panes,
-/// status bar), `surface` fills controls that hold a value (fields, the URL
-/// bar, cards), and `raised` is for things that float (menus, tooltips,
-/// dialogs, the palette). Panes are separated by `border` hairlines, never
-/// by a darker band.
+/// Navigation steps back from the editing canvas. Fields use `surface`,
+/// floating menus and dialogs use `raised`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tokens {
     language: crate::ui::i18n::Language,
     pub dark: bool,
+    pub rail: Color,
+    pub sidebar: Color,
     pub canvas: Color,
+    /// Quieter than a pane divider so repeated grid lines recede.
+    pub table_rule: Color,
     pub surface: Color,
     pub raised: Color,
     /// Fill under a hovered row or ghost button.
@@ -633,7 +835,9 @@ pub struct Tokens {
     pub text: Color,
     pub text_muted: Color,
     pub text_subtle: Color,
-    /// Fills and indicators: Send, the active-tab underline, focus rings.
+    /// The marker on the active request, request pane and response pane.
+    pub tab_indicator: Color,
+    /// Fills and focus rings.
     pub accent: Color,
     /// The accent when it is used *as text* (3xx status, links, JSON keys):
     /// the raw accent is under 4.5:1 on Light and Solarized.
@@ -732,7 +936,10 @@ impl Tokens {
         Tokens {
             language: crate::ui::i18n::Language::English,
             dark: spec.dark,
+            rail: mix(canvas, spec.chrome, 0.68),
+            sidebar: mix(canvas, spec.chrome, 0.34),
             canvas,
+            table_rule: mix(canvas, spec.border_subtle, 0.55),
             surface: spec.surface_high,
             raised,
             hover: spec.hover,
@@ -741,6 +948,7 @@ impl Tokens {
             text: spec.text,
             text_muted: spec.text_muted,
             text_subtle: spec.text_subtle,
+            tab_indicator: spec.indicator.unwrap_or(spec.accent),
             accent: spec.accent,
             accent_text,
             accent_soft: soft(spec.accent, spec.dark),
@@ -815,7 +1023,7 @@ const LIGHT_SYNTAX: [Color; 3] = [
 ];
 
 fn syntax_colors(spec: &ThemeSpec, accent_text: Color) -> SyntaxColors {
-    let [string, number, literal] = if spec.dark { DARK_SYNTAX } else { LIGHT_SYNTAX };
+    let [string, number, literal] = spec.syntax;
     SyntaxColors {
         key: accent_text,
         string,
@@ -1156,6 +1364,22 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 mod contrast_tests {
     use super::*;
 
+    #[test]
+    fn client_palettes_keep_their_saved_indices_and_visible_tab_markers() {
+        let clients = &THEMES[ORIGINAL_THEME_COUNT..];
+        for (i, name) in ["Apipost", "Postman", "Reqable"].into_iter().enumerate() {
+            for (offset, mode) in [(0, "Light"), (3, "Dark")] {
+                let idx = i + offset;
+                assert_eq!(clients[idx].name, format!("{name} {mode}"));
+                let t = Tokens::for_theme(ORIGINAL_THEME_COUNT + idx);
+                assert_eq!(t.dark, mode == "Dark");
+                for bg in [t.canvas, t.rail] {
+                    assert!(contrast(t.tab_indicator, bg) >= 3.0, "{name} {mode}");
+                }
+            }
+        }
+    }
+
     /// A white label on a danger button, at rest and hovered over the
     /// raised surface, in every theme; the fill must still read as red.
     #[test]
@@ -1209,9 +1433,11 @@ mod contrast_tests {
     /// Body text has to read on every surface it can land on: the canvas,
     /// a field or card, and a menu or dialog.
     #[test]
-    fn body_text_clears_4_5_on_all_three_surfaces() {
+    fn body_text_clears_4_5_on_all_surfaces() {
         for (name, t) in tokens() {
             for (surface, bg) in [
+                ("rail", t.rail),
+                ("sidebar", t.sidebar),
                 ("canvas", t.canvas),
                 ("surface", t.surface),
                 ("raised", t.raised),
@@ -1219,7 +1445,12 @@ mod contrast_tests {
                 let ratio = contrast(t.text, bg);
                 assert!(ratio >= 4.5, "{name}: text on {surface} {ratio:.2}:1");
             }
-            for (surface, bg) in [("canvas", t.canvas), ("surface", t.surface)] {
+            for (surface, bg) in [
+                ("sidebar", t.sidebar),
+                ("rail", t.rail),
+                ("canvas", t.canvas),
+                ("surface", t.surface),
+            ] {
                 let ratio = contrast(t.text_muted, bg);
                 assert!(ratio >= 4.5, "{name}: text_muted on {surface} {ratio:.2}:1");
             }
@@ -1235,7 +1466,12 @@ mod contrast_tests {
     fn method_tags_clear_3_to_1_on_canvas_and_fields() {
         for (name, t) in tokens() {
             for (method, color) in t.methods.all() {
-                for (surface, bg) in [("canvas", t.canvas), ("surface", t.surface)] {
+                for (surface, bg) in [
+                    ("sidebar", t.sidebar),
+                    ("rail", t.rail),
+                    ("canvas", t.canvas),
+                    ("surface", t.surface),
+                ] {
                     let ratio = contrast(color, bg);
                     assert!(ratio >= 3.0, "{name}: {method} on {surface} {ratio:.2}:1");
                 }

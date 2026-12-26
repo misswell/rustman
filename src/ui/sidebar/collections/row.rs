@@ -14,8 +14,8 @@ use crate::ui::components::menu::{self, Align};
 use crate::ui::components::{Surface, button, field, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_LG, ICON_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS, TAB_INDICATOR,
-    Tokens, line, line_md, text_caption, text_md,
+    CONTROL_SM, ICON_LG, ICON_MD, ICON_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS,
+    TAB_INDICATOR, Tokens, line, line_md, text_caption, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
@@ -28,8 +28,9 @@ use super::short_method;
 
 /// The chevron box in front of collection and folder names.
 const DISCLOSURE: f32 = ICON_LG;
-/// One level of nesting: children start under their parent's name.
-const INDENT: f32 = DISCLOSURE + SPACE_XS;
+/// Keep nested requests readable in a narrow sidebar.
+const INDENT: f32 = ICON_LG;
+const FOLDER_LEAD: f32 = DISCLOSURE + SPACE_XS + ICON_MD + SPACE_MD;
 /// Room kept free at the right for the "…" button.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
 const RENAME_PADDING: f32 = SPACE_XS + 2.0;
@@ -248,6 +249,14 @@ fn drop_slots(
     (zones != DropZones::default()).then_some((zones, !open))
 }
 
+pub fn label_size(row: &Row) -> f32 {
+    if matches!(row.kind, RowKind::Collection { .. }) {
+        text_md()
+    } else {
+        text_sm()
+    }
+}
+
 /// The label face: collections stand out in medium weight.
 pub fn face(row: &Row) -> Face {
     if matches!(row.kind, RowKind::Collection { .. }) {
@@ -275,7 +284,7 @@ fn actions_width(row: &Row) -> f32 {
 fn lead_width(row: &Row) -> f32 {
     match row.kind {
         RowKind::Request { .. } => method_column(),
-        _ => INDENT,
+        _ => FOLDER_LEAD,
     }
 }
 
@@ -289,7 +298,7 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                     .color(t.method_color(method.as_str()))
                     .width(method_label_width())
                     .wrapping(Wrapping::None),
-                baseline_shift(text_md(), Face::Regular, text_caption(), Face::Mono),
+                baseline_shift(text_sm(), Face::Regular, text_caption(), Face::Mono),
             ),
             METHOD_GAP,
         ),
@@ -299,14 +308,26 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             } else {
                 icons::chevron_right()
             };
+            let is_collection = matches!(line.row.kind, RowKind::Collection { .. });
+            let icon = if is_collection {
+                icons::collections()
+            } else {
+                icons::folder()
+            };
             let lead: Element<'static, Message> = row![
                 container(chevron.size(ICON_SM).color(t.text_muted))
                     .center_x(DISCLOSURE)
                     .center_y(DISCLOSURE),
-                Space::new().width(INDENT - DISCLOSURE),
+                icon.size(ICON_MD).color(if is_collection && *expanded {
+                    t.accent_text
+                } else {
+                    t.text_muted
+                }),
             ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center)
             .into();
-            (lead, 0.0)
+            (lead, SPACE_MD)
         }
         RowKind::Empty { .. } => (Space::new().into(), 0.0),
     };
@@ -377,7 +398,7 @@ fn rename_row<'a>(
             .on_action(|action| Message::Sidebar(SidebarMsg::RenameEditorAction(action)))
             .key_binding(rename_key_binding)
             .font(face(row).font())
-            .size(text_md())
+            .size(label_size(row))
             .line_height(line(line_md()))
             .height(height - 4.0)
             .padding([2.0, RENAME_PADDING])
@@ -444,7 +465,7 @@ fn empty_row(
 ) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_SM),
-        text(t.tr("Add a request", "添加请求")).size(text_md()),
+        text(t.tr("Add a request", "添加请求")).size(text_sm()),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -559,7 +580,7 @@ mod tests {
                     method: HttpMethod::Options,
                 },
             },
-            label: Measured::new("New Request", text_md(), Face::Regular),
+            label: Measured::new("New Request", text_sm(), Face::Regular),
             fitted: None,
         };
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
@@ -578,11 +599,9 @@ mod tests {
         ui.operate(&renderer, &mut texts);
         let method = find(&texts.0, "OPT");
         let name = find(&texts.0, "New Request");
-        // Inter (14 px) ascends 13.56 px; JetBrains Mono (12 px) ascends
-        // 12.24 px inside its shorter line box, which centering places at
-        // y = 1.3. Both baselines land at ~13.56 from the row top.
-        let method_baseline = method.y + 12.0 * 1.02;
-        let name_baseline = name.y + 14.0 * 0.968_75;
+        // The two fonts have different ascenders even at the same size.
+        let method_baseline = method.y + text_caption() * 1.02;
+        let name_baseline = name.y + text_sm() * 0.968_75;
         assert!(
             (method_baseline - name_baseline).abs() < 0.5,
             "method at {method:?}, name at {name:?}"
