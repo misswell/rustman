@@ -206,7 +206,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         divider,
         column![
             head,
-            scroll::hidden(
+            scroll::vertical(
                 t,
                 container(content).padding(Padding {
                     bottom: SPACE_XL,

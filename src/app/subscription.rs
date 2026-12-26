@@ -57,6 +57,10 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // `update::shift_click_extends_selection`.
     let mut all = vec![kbd, event::listen_with(modifier_changes)];
 
+    if state.follow_system {
+        all.push(iced::system::theme_changes().map(Message::SystemThemeChanged));
+    }
+
     // Autosave only while there is actually something new to save.
     //
     // This timer used to run unconditionally and `persist_session` re-serialised

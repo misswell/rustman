@@ -58,6 +58,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         sidebar_width: state.sidebar_width,
         sidebar_collapsed: state.sidebar.collapsed,
         theme_idx: state.theme_idx,
+        follow_system: state.follow_system,
+        last_dark_theme: state.last_dark_theme,
+        density: state.density,
         language: state.language,
         horizontal_layout: state.horizontal_layout,
         panel_split: state.panel_split,
@@ -105,7 +108,11 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
 /// ranges their controls allow, so a hand-edited or corrupt session can't
 /// boot into an unusable layout.
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
-    state.theme_idx = sess.theme_idx;
+    state.theme_idx = sess.theme_idx.min(crate::ui::theme::THEMES.len() - 1);
+    state.follow_system = sess.follow_system;
+    state.last_dark_theme = sess.last_dark_theme;
+    state.density = sess.density;
+    crate::ui::theme::set_density(state.density);
     state.language = sess.language;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
@@ -258,6 +265,16 @@ mod round_trip_tests {
         };
 
         send(&mut state, Message::Settings(SettingsMsg::ThemeChanged(2)));
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::ThemeModeChanged(iced::theme::Mode::None)),
+        );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::DensityChanged(
+                crate::ui::theme::Density::Spacious,
+            )),
+        );
         let language_change = Message::Settings(SettingsMsg::LanguageChanged(
             crate::ui::i18n::Language::SimplifiedChinese,
         ));
@@ -383,6 +400,10 @@ mod round_trip_tests {
         crate::ui::theme::Palette::set_theme_idx(0);
 
         assert_eq!(restored.theme_idx, 2);
+        assert!(restored.follow_system);
+        assert_eq!(restored.density, crate::ui::theme::Density::Spacious);
+        assert_eq!(crate::ui::theme::row_height(), 36.0);
+        crate::ui::theme::set_density(Default::default());
         assert_eq!(
             restored.language,
             crate::ui::i18n::Language::SimplifiedChinese

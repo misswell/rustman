@@ -6,7 +6,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 use crate::message::{GitMsg, Message};
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::hairline;
-use crate::ui::theme::{HAIRLINE, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, Tokens, text_sm};
+use crate::ui::theme::{HAIRLINE, SPACE_LG, SPACE_MD, Tokens, table_row_height, text_sm};
 
 /// One table row high, the notice offers to take Git's version or keep the
 /// edits in the tab.
@@ -38,7 +38,7 @@ pub fn view<'a>(tab_id: &'a str, t: &'a Tokens) -> Element<'a, Message> {
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
-    .height(TABLE_ROW_HEIGHT - HAIRLINE)
+    .height(table_row_height() - HAIRLINE)
     .padding(Padding {
         left: SPACE_LG,
         right: SPACE_LG,

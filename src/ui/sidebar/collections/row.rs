@@ -14,8 +14,8 @@ use crate::ui::components::menu::{self, Align};
 use crate::ui::components::{Surface, button, field, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_LG, ICON_MD, ICON_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_MD, SPACE_XS,
-    TAB_INDICATOR, Tokens, line, line_md, text_caption, text_md, text_sm,
+    CONTROL_SM, ICON_LG, ICON_MD, ICON_SM, MONO, RADIUS_SM, SPACE_MD, SPACE_XS, TAB_INDICATOR,
+    Tokens, line, line_md, row_height, text_caption, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding};
@@ -191,7 +191,7 @@ fn draggable(
     };
     let content = container(inner)
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .style(move |_| container::Style {
             background: fill.map(Background::Color),
             ..Default::default()
@@ -363,7 +363,7 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
     }
     container(buttons.push(more))
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .align_x(Alignment::End)
         .align_y(Alignment::Center)
         .padding(Padding {
@@ -378,7 +378,7 @@ pub fn rename_height(line: &Line, width: f32) -> f32 {
     if line.label.width() + 2.0 > inner_width || line.row.name.contains(['\r', '\n']) {
         rename_long_height()
     } else {
-        ROW_HEIGHT
+        row_height()
     }
 }
 
@@ -485,7 +485,7 @@ fn empty_row(
             left: SPACE_MD + depth as f32 * INDENT - SPACE_XS,
             ..Padding::ZERO
         })
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .align_y(Alignment::Center)
         .width(Length::Fill)
         .into()

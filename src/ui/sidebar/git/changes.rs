@@ -11,7 +11,7 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, text_caption,
+    CONTROL_SM, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, row_height, text_caption,
     text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, Measured, baseline_shift, on_baseline};
@@ -86,7 +86,7 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
                 ]
                 .align_y(Alignment::Center),
             )
-            .height(ROW_HEIGHT)
+            .height(row_height())
             .padding([0.0, SPACE_LG])
             .align_y(Alignment::Center),
         );
@@ -217,7 +217,7 @@ fn commit_row<'a>(
         .spacing(SPACE_MD)
         .align_y(Alignment::Center),
     )
-    .height(ROW_HEIGHT)
+    .height(row_height())
     .padding(Padding {
         left: SPACE_LG,
         right: SPACE_MD,
@@ -234,7 +234,7 @@ fn commit_row<'a>(
         None,
     ))
     .width(Length::Fill)
-    .height(ROW_HEIGHT)
+    .height(row_height())
     .align_x(Alignment::End)
     .align_y(Alignment::Center)
     .padding(Padding {
@@ -250,7 +250,7 @@ fn commit_row<'a>(
 
 fn note<'a>(t: &'static Tokens, message: &'static str) -> Element<'a, Message> {
     container(text(message).size(text_sm()).color(t.text_muted))
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .padding([0.0, SPACE_LG])
         .align_y(Alignment::Center)
         .into()

@@ -13,9 +13,8 @@ use crate::ui::components::{hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::{METHOD_GAP, method_label};
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, text_caption, text_lg,
-    text_md, text_sm,
+    CONTROL_SM, HAIRLINE, MONO, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT, Tokens,
+    UI_FONT_MEDIUM, line, line_md, line_sm, row_height, text_caption, text_lg, text_md, text_sm,
 };
 
 pub use model::{HistoryCache, split_url};
@@ -126,7 +125,7 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
             entry.id.clone(),
         )))
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .padding(0)
         .style(move |_, status| {
             use iced::widget::button::Status;

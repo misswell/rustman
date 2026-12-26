@@ -12,12 +12,13 @@ use iced::{Background, Border, Color, Element, Shadow, Theme};
 
 use crate::ui::theme::Tokens;
 
-/// Width of the scroller, and of the strip it captures the pointer in.
-pub const SCROLLER_WIDTH: f32 = 4.0;
+/// Keep the pointer target wider than the painted thumb.
+const RAIL_WIDTH: f32 = 6.0;
+const SCROLLER_WIDTH: f32 = 3.0;
 /// Gap between the scroller and the scrollable's edge.
-const INSET: f32 = 2.0;
+const INSET: f32 = 1.0;
 /// Opacity of the scroller while the pointer is over the area.
-const AREA_HOVER_ALPHA: f32 = 0.6;
+const AREA_HOVER_ALPHA: f32 = 0.35;
 
 pub fn vertical<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
     styled(t, content, Direction::Vertical(bar()))
@@ -58,7 +59,7 @@ fn styled<'a, M: 'a>(
 
 fn bar() -> Scrollbar {
     Scrollbar::new()
-        .width(SCROLLER_WIDTH)
+        .width(RAIL_WIDTH)
         .scroller_width(SCROLLER_WIDTH)
         .margin(INSET)
 }
@@ -87,8 +88,8 @@ pub fn style(t: &Tokens, status: Status) -> scrollable::Style {
     };
     scrollable::Style {
         container: iced::widget::container::Style::default(),
-        vertical_rail: rail(t.border_strong.scale_alpha(vertical)),
-        horizontal_rail: rail(t.border_strong.scale_alpha(horizontal)),
+        vertical_rail: rail(t.text_subtle.scale_alpha(vertical)),
+        horizontal_rail: rail(t.text_subtle.scale_alpha(horizontal)),
         gap: None,
         auto_scroll: AutoScroll {
             background: Background::Color(Color::TRANSPARENT),

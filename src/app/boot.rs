@@ -57,6 +57,11 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
     let update_check = Task::none();
     let boot_task = Task::batch([
         update_check,
+        if state.follow_system {
+            iced::system::theme().map(Message::SystemThemeChanged)
+        } else {
+            Task::none()
+        },
         crate::app::update::git_branch_task(&state),
         crate::app::update::git_default_identity_task(),
     ]);
@@ -221,6 +226,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
             )
         },
     );
+    crate::ui::theme::set_density(session.as_ref().map(|s| s.density).unwrap_or_default());
     crate::ui::theme::set_font_scale(initial_font_scale);
     crate::ui::theme::set_ui_font(initial_ui_font);
     if let Some(sess) = &session {
@@ -323,6 +329,9 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         // Defaults for a first launch; `restore_settings` below overwrites
         // every one of them from a saved session.
         theme_idx: 0,
+        follow_system: false,
+        last_dark_theme: 0,
+        density: Default::default(),
         language: crate::ui::i18n::Language::default(),
         panel_split: crate::state::session::default_panel_split(),
         sidebar_width: crate::state::session::default_sidebar_width(),

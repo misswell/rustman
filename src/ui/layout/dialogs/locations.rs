@@ -13,8 +13,8 @@ use crate::ui::components::Surface;
 use crate::ui::components::{field, scroll};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD,
-    SPACE_XL, SPACE_XS, TAB_INDICATOR, Tokens, line, line_md, text_caption, text_md, text_sm,
+    CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, MONO, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TAB_INDICATOR, Tokens, line, line_md, row_height, text_caption, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift_in, on_baseline};
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -330,7 +330,7 @@ fn location<'a>(
         content = content
             .push(container(icons::check().size(ICON_MD).color(t.accent_text)).center_x(ICON_LG));
     }
-    location_button(t, content, depth, checked, ROW_HEIGHT, on_press)
+    location_button(t, content, depth, checked, row_height(), on_press)
 }
 
 fn location_button<'a>(

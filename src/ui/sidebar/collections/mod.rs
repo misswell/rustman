@@ -36,8 +36,8 @@ use crate::ui::components::{
 };
 use crate::ui::icons;
 use crate::ui::theme::{
-    HAIRLINE, ICON_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT,
-    Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, scaled_px, text_md, text_sm,
+    HAIRLINE, ICON_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT, Tokens,
+    UI_FONT_MEDIUM, line, line_md, line_sm, row_height, scaled_px, text_md, text_sm,
 };
 
 use row::{Context, Drag};
@@ -174,7 +174,7 @@ fn blocks<'a>(
             .iter()
             .position(|line| line.row.id == rename.target.id())
     });
-    let rename_height = rename_index.map_or(ROW_HEIGHT, |i| {
+    let rename_height = rename_index.map_or(row_height(), |i| {
         row::rename_height(&lines[i], viewport.width)
     });
     let cx = Context {
@@ -198,7 +198,7 @@ fn blocks<'a>(
         .map(|i| i / BLOCK)
         .collect();
     let rename_block = rename_index.map(|i| i / BLOCK);
-    let expanded = rename_index.map(|i| (i, rename_height - ROW_HEIGHT));
+    let expanded = rename_index.map(|i| (i, rename_height - row_height()));
     let near = blocks_near(
         state.sidebar.tree_scroll,
         viewport.height,
@@ -217,7 +217,9 @@ fn blocks<'a>(
                 )
                 .into()
             } else {
-                Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
+                Space::new()
+                    .height(chunk.len() as f32 * row_height())
+                    .into()
             }
         });
     scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
@@ -236,15 +238,15 @@ fn blocks_near(
     expanded: Option<(usize, f32)>,
 ) -> Range<usize> {
     let extra = expanded.map_or(0.0, |(_, extra)| extra);
-    let content = rows as f32 * ROW_HEIGHT + 2.0 * SPACE_XS + extra;
+    let content = rows as f32 * row_height() + 2.0 * SPACE_XS + extra;
     let top = scroll.min(content - viewport).max(0.0) - SPACE_XS;
     // Collapse the extra editor height before mapping positions to fixed-size blocks.
     let collapse = |y: f32| match expanded {
-        Some((index, extra)) => y - (y - (index + 1) as f32 * ROW_HEIGHT).clamp(0.0, extra),
+        Some((index, extra)) => y - (y - (index + 1) as f32 * row_height()).clamp(0.0, extra),
         None => y,
     };
-    let first = (collapse(top) / ROW_HEIGHT - OVERSCAN).max(0.0) as usize;
-    let last = ((collapse(top + viewport) / ROW_HEIGHT).ceil() + OVERSCAN).max(0.0) as usize;
+    let first = (collapse(top) / row_height() - OVERSCAN).max(0.0) as usize;
+    let last = ((collapse(top + viewport) / row_height()).ceil() + OVERSCAN).max(0.0) as usize;
     first / BLOCK..last.min(rows).div_ceil(BLOCK)
 }
 
@@ -425,11 +427,34 @@ mod tests {
     }
 
     #[test]
+    fn changing_density_keeps_virtual_rows_aligned() {
+        use crate::ui::theme::{Density, set_density};
+        let dir = TempDir::new("tree-density");
+        let mut state = big_tree(&dir);
+        for (density, height) in [
+            (Density::Compact, 26.0),
+            (Density::Spacious, 36.0),
+            (Density::Standard, 30.0),
+        ] {
+            set_density(density);
+            state.sidebar.tree_scroll = 1000.0 * height;
+            let middle = frame(&state);
+            let shown = requests_shown(&middle);
+            assert!(shown.contains(&"Request 1000") && shown.len() < 100);
+            assert!(
+                middle
+                    .extents
+                    .contains(&((REQUESTS + 1) as f32 * height + 2.0 * SPACE_XS))
+            );
+        }
+    }
+
+    #[test]
     fn only_rows_near_the_viewport_are_built() {
         let dir = TempDir::new("tree-window");
         let mut state = big_tree(&dir);
         let rows = REQUESTS + 1;
-        let extent = rows as f32 * ROW_HEIGHT + 2.0 * SPACE_XS;
+        let extent = rows as f32 * row_height() + 2.0 * SPACE_XS;
 
         let top = frame(&state);
         let shown = requests_shown(&top);
@@ -440,7 +465,7 @@ mod tests {
             "the tree scrolls as far as all {rows} rows"
         );
 
-        state.sidebar.tree_scroll = 1_000.0 * ROW_HEIGHT;
+        state.sidebar.tree_scroll = 1_000.0 * row_height();
         let middle = frame(&state);
         let shown = requests_shown(&middle);
         assert!(
@@ -539,7 +564,7 @@ mod tests {
 
         for at in [
             Point::new(1_200.0, 700.0),
-            Point::new(field.x + 10.0, field.y + 3.0 * ROW_HEIGHT),
+            Point::new(field.x + 10.0, field.y + 3.0 * row_height()),
         ] {
             assert!(
                 commits(&press_at(&state, at)),
@@ -568,17 +593,17 @@ mod tests {
         let long = rename_field(&state);
         assert!(long.height >= 2.0 * short.height, "{short:?} -> {long:?}");
         let expected =
-            (REQUESTS + 1) as f32 * ROW_HEIGHT + 2.0 * SPACE_XS + long.height - short.height;
+            (REQUESTS + 1) as f32 * row_height() + 2.0 * SPACE_XS + long.height - short.height;
         assert!(frame(&state).extents.contains(&expected));
     }
 
     #[test]
     fn the_built_blocks_follow_the_scroll() {
-        let viewport = 20.0 * ROW_HEIGHT;
+        let viewport = 20.0 * row_height();
         assert_eq!(blocks_near(0.0, viewport, 5, None), 0..1);
         assert_eq!(blocks_near(0.0, viewport, 2_000, None), 0..2);
         assert_eq!(
-            blocks_near(1_000.0 * ROW_HEIGHT, viewport, 2_000, None),
+            blocks_near(1_000.0 * row_height(), viewport, 2_000, None),
             61..65
         );
         assert_eq!(
@@ -589,7 +614,7 @@ mod tests {
         assert_eq!(blocks_near(0.0, f32::INFINITY, 2_000, None), 0..125);
         assert_eq!(
             blocks_near(
-                1_000.0 * ROW_HEIGHT + 40.0,
+                1_000.0 * row_height() + 40.0,
                 viewport,
                 2_000,
                 Some((5, 40.0))

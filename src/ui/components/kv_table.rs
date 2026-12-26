@@ -21,8 +21,8 @@ use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS,
-    TABLE_ROW_HEIGHT, Tokens, UI_FONT, line, line_sm, text_sm,
+    CONTROL_LG, HAIRLINE, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XS, Tokens,
+    UI_FONT, line, line_sm, table_row_height, text_sm,
 };
 use crate::ui::widgets::focus_watch::focus_watch;
 use crate::ui::widgets::shortcut_guard::{editor_binding, guard_input};
@@ -626,7 +626,7 @@ fn columns<'a, M: Clone + 'a>(
     .align_y(align)
 }
 
-/// A 32 px row with its bottom hairline. An expanded row is as tall as the
+/// A density-sized row with its bottom hairline. An expanded row is as tall as the
 /// textarea it holds, with a little breathing room around the text.
 fn framed<'a, M: 'a>(
     t: &'a Tokens,
@@ -642,7 +642,7 @@ fn framed<'a, M: 'a>(
     }
     column![
         content
-            .height(TABLE_ROW_HEIGHT - HAIRLINE)
+            .height(table_row_height() - HAIRLINE)
             .align_y(Alignment::Center),
         super::line(t.table_rule, Length::Fill, HAIRLINE.into())
     ]

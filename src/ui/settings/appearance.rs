@@ -1,4 +1,5 @@
 use iced::border::Radius;
+use iced::theme::Mode;
 use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow};
 
@@ -7,16 +8,17 @@ use crate::message::{AppMsg, MenuId, Message, SettingsMsg};
 use crate::ui::components::menu::{self, Align, Item};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_MD, FONT_SCALE_LEVELS, HAIRLINE, ICON_SM, ORIGINAL_THEME_COUNT, RADIUS_SM,
-    SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, THEMES, Tokens, UiFont, text_sm,
+    CLIENT_COUNT, CONTROL_LG, CONTROL_MD, CONTROL_SM, Density, FONT_SCALE_LEVELS, HAIRLINE,
+    ICON_SM, ORIGINAL_THEME_COUNT, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, THEMES, Tokens, UiFont,
+    text_caption, text_sm, theme_variant,
 };
 
-use super::{rule, section, setting_row};
+use super::{body_text, hint, rule};
 
-const COLUMNS: usize = 4;
+// Three columns at the regular dialog width, fewer when zoomed in.
+const MAX_CELL_WIDTH: f32 = 286.0;
 const GAP: f32 = SPACE_LG;
-/// The preview fill; with the hairline under it the preview is 68 px.
-const PREVIEW_HEIGHT: f32 = 67.0;
+const PREVIEW_HEIGHT: f32 = 54.0;
 const PREVIEW_RAIL: f32 = 10.0;
 const PREVIEW_SIDEBAR: f32 = 34.0;
 const PREVIEW_URL: f32 = 12.0;
@@ -31,135 +33,208 @@ const FONT_FAMILY_MENU_WIDTH: f32 = 140.0;
 const FONT_SIZE_MENU_WIDTH: f32 = 170.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let mut cards = THEMES
-        .iter()
-        .enumerate()
-        .map(|(i, spec)| theme_card(t, i, spec.name, i == state.theme_idx));
-    // Each client occupies one column, light above dark.
-    let themes = column![
-        grid::<COLUMNS>(cards.by_ref().take(ORIGINAL_THEME_COUNT)),
-        grid::<3>(cards),
+    let mode = if state.follow_system {
+        Mode::None
+    } else if t.dark {
+        Mode::Dark
+    } else {
+        Mode::Light
+    };
+    let modes = [
+        (t.tr("Light", "亮色"), Mode::Light),
+        (t.tr("Dark", "暗色"), Mode::Dark),
+        (t.tr("System", "跟随系统"), Mode::None),
     ]
-    .spacing(GAP);
-    let layouts = grid::<COLUMNS>(vec![
-        layout_card(
-            t,
-            t.tr("Left / Right", "左右"),
-            true,
+    .map(|(label, value)| (label, mode == value, SettingsMsg::ThemeModeChanged(value)));
+    let densities = [
+        (t.tr("Compact", "紧凑"), Density::Compact),
+        (t.tr("Standard", "标准"), Density::Standard),
+        (t.tr("Spacious", "宽松"), Density::Spacious),
+    ]
+    .map(|(label, value)| {
+        (
+            label,
+            state.density == value,
+            SettingsMsg::DensityChanged(value),
+        )
+    });
+    let layouts = [
+        (
+            t.tr("Side by side", "左右排列"),
             state.horizontal_layout,
+            SettingsMsg::LayoutDirectionToggled,
         ),
-        layout_card(
-            t,
-            t.tr("Top / Bottom", "上下"),
-            false,
+        (
+            t.tr("Stacked", "上下排列"),
             !state.horizontal_layout,
+            SettingsMsg::LayoutDirectionToggled,
         ),
-    ]);
+    ];
+    let field = |label, control: Element<'a, Message>| {
+        column![hint(t, label), control]
+            .spacing(SPACE_XS)
+            .width(Length::Fill)
+    };
+    let clients = (ORIGINAL_THEME_COUNT..ORIGINAL_THEME_COUNT + CLIENT_COUNT)
+        .map(|index| theme_variant(index, 0, t.dark));
+    let originals = THEMES
+        .iter()
+        .take(ORIGINAL_THEME_COUNT)
+        .enumerate()
+        .filter_map(|(i, spec)| (spec.dark == t.dark).then_some(i));
+    let current = THEMES.get(state.theme_idx).map_or("", |spec| spec.name);
+    let title = match current.rsplit_once(' ') {
+        Some((family, "Light")) => format!("{family} {}", t.tr("Light", "亮色")),
+        Some((family, "Dark")) => format!("{family} {}", t.tr("Dark", "暗色")),
+        _ => current.to_owned(),
+    };
+    let cards = clients
+        .chain(originals)
+        .map(|index| theme_card(t, index, index == state.theme_idx));
     column![
-        section(
-            t,
-            t.tr("Theme", "主题"),
-            t.tr(
-                "Choose a palette to apply it to the workspace and editors.",
-                "选择配色后，工作区和代码编辑器会同步切换。"
+        choices(t, t.tr("Color mode", "颜色模式"), modes),
+        grid([
+            field(t.tr("Interface font", "界面字体"), font_family(state, t)).into(),
+            field(t.tr("Font size", "字号"), font_size(state, t)).into(),
+            field(t.tr("Interface zoom", "界面缩放"), zoom(state, t)).into(),
+        ]),
+        choices(t, t.tr("Density", "界面密度"), densities),
+        column![
+            choices(t, t.tr("Request and response", "请求与响应"), layouts),
+            hint(
+                t,
+                t.tr(
+                    "Narrow workspaces stack the panes automatically.",
+                    "工作区较窄时自动上下排列，变宽后恢复。"
+                )
             ),
-            themes
-        ),
-        Space::new().height(SPACE_2XL),
-        section(
-            t,
-            t.tr("Layout", "布局"),
-            t.tr(
-                "Side by side temporarily stacks the panes when space is limited.",
-                "选择左右布局时，空间不足会临时上下排列，变宽后自动恢复。"
-            ),
-            layouts
-        ),
-        Space::new().height(SPACE_2XL),
-        section(
-            t,
-            t.tr("Typography", "文字"),
-            t.tr(
-                "Interface font and text size. Code stays monospaced.",
-                "界面字体与文字大小，代码保持等宽字体。"
-            ),
-            column![
-                setting_row(
-                    t,
-                    t.tr("Interface font", "界面字体"),
-                    t.tr(
-                        "Applies to menus, labels and inputs.",
-                        "应用于菜单、标签和输入框。"
-                    ),
-                    font_family(state, t),
-                ),
-                Space::new().height(SPACE_XL),
-                rule(t),
-                Space::new().height(SPACE_XL),
-                setting_row(
-                    t,
-                    t.tr("Font size", "字号"),
-                    t.tr(
-                        "Scales interface and editor text; layout zoom is separate.",
-                        "调整界面与编辑器文字大小，不影响布局缩放。"
-                    ),
-                    font_size(state, t),
-                ),
-            ]
-            .spacing(0.0),
-        ),
-        Space::new().height(SPACE_2XL),
+        ]
+        .spacing(SPACE_XS),
         rule(t),
-        Space::new().height(SPACE_XL),
-        setting_row(
-            t,
-            t.tr("Interface zoom", "界面缩放"),
-            t.tr(
-                "Ctrl = and Ctrl − to change, Ctrl 0 to reset",
-                "使用 Ctrl = 和 Ctrl − 调整，Ctrl 0 重置"
-            ),
-            zoom(state, t)
-        ),
+        row![
+            body_text(t, t.tr("Theme", "主题")).font(crate::ui::theme::UI_FONT_MEDIUM),
+            Space::new().width(Length::Fill),
+            hint(t, title)
+        ]
+        .align_y(Alignment::Center),
+        grid(cards),
     ]
+    .spacing(SPACE_LG)
     .into()
 }
 
-/// Cards in rows of equal columns; a short last row keeps the
-/// same column widths.
-fn grid<'a, const N: usize>(
-    cards: impl IntoIterator<Item = Element<'a, Message>>,
+fn choices<'a, const N: usize>(
+    t: &'static Tokens,
+    title: &'static str,
+    items: [(&'static str, bool, SettingsMsg); N],
 ) -> Element<'a, Message> {
-    let mut rows = column![].spacing(GAP);
-    let mut cards = cards.into_iter().peekable();
-    while cards.peek().is_some() {
-        let mut line = row![].spacing(GAP);
-        let mut filled = 0;
-        for card in cards.by_ref().take(N) {
-            line = line.push(container(card).width(Length::FillPortion(1)));
-            filled += 1;
-        }
-        for _ in filled..N {
-            line = line.push(Space::new().width(Length::FillPortion(1)));
-        }
-        rows = rows.push(line);
+    let mut group = row![].spacing(2);
+    for (label, active, msg) in items {
+        group = group.push(choice(t, label, active, msg, false));
     }
-    rows.into()
+    let control = container(group)
+        .padding(2)
+        .width(Length::FillPortion(2))
+        .style(move |_| container::Style {
+            background: Some(t.surface.into()),
+            border: Border {
+                radius: RADIUS_SM.into(),
+                width: HAIRLINE,
+                color: t.on_raised.border,
+            },
+            ..Default::default()
+        });
+    row![body_text(t, title).width(Length::FillPortion(1)), control]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn choice<'a>(
+    t: &'static Tokens,
+    label: &'static str,
+    active: bool,
+    msg: SettingsMsg,
+    compact: bool,
+) -> Element<'a, Message> {
+    let label = text(label)
+        .size(if compact { text_caption() } else { text_sm() })
+        .wrapping(iced_core::text::Wrapping::None);
+    let width = if compact {
+        Length::Shrink
+    } else {
+        Length::Fill
+    };
+    iced::widget::button(container(label).center_x(width).center_y(Length::Fill))
+        .padding([0.0, if compact { SPACE_XS } else { SPACE_MD }])
+        .width(width)
+        .height(if compact { CONTROL_SM } else { CONTROL_MD })
+        .on_press(if active {
+            Message::App(AppMsg::Noop)
+        } else {
+            Message::Settings(msg)
+        })
+        .style(move |_, status| {
+            let hover = matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: if active {
+                    Some(t.accent_soft.into())
+                } else if hover {
+                    Some(t.on_raised.hover.into())
+                } else {
+                    None
+                },
+                text_color: if active {
+                    t.on_accent_soft
+                } else {
+                    t.on_raised.text_muted
+                },
+                border: Border {
+                    radius: SMALL_RADIUS.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+fn grid<'a>(cells: impl IntoIterator<Item = Element<'a, Message>>) -> Element<'a, Message> {
+    iced::widget::grid(cells)
+        .fluid(MAX_CELL_WIDTH)
+        .height(Length::Shrink)
+        .spacing(GAP)
+        .into()
 }
 
 /// A selectable card: a preview on top, its name and a check below.
 fn card<'a>(
     t: &'static Tokens,
     preview: Element<'a, Message>,
-    name: impl Into<String>,
+    name: &'static str,
+    index: usize,
     on: bool,
-    message: Message,
 ) -> Element<'a, Message> {
     let mut label = row![
-        text(name.into()).size(text_sm()).color(t.text),
+        text(name).size(text_sm()).color(t.text),
         Space::new().width(Length::Fill)
     ]
     .align_y(Alignment::Center);
-    if on {
+    if index >= ORIGINAL_THEME_COUNT {
+        for (text, dark) in [(t.tr("Light", "亮色"), false), (t.tr("Dark", "暗色"), true)] {
+            let variant = theme_variant(index, 0, dark);
+            label = label.push(choice(
+                t,
+                text,
+                on && variant == index,
+                SettingsMsg::ThemeChanged(variant),
+                true,
+            ));
+        }
+    } else if on {
         label = label.push(icons::check().size(ICON_SM).color(t.accent_text));
     }
     let label = container(label)
@@ -181,7 +256,7 @@ fn card<'a>(
         }
     });
     let button = iced::widget::button(column![preview, label])
-        .on_press(message)
+        .on_press(Message::Settings(SettingsMsg::ThemeChanged(index)))
         .width(Length::Fill)
         .padding(HAIRLINE)
         .style(move |_, status| {
@@ -233,18 +308,10 @@ fn preview_frame<'a>(
         .into()
 }
 
-fn theme_card<'a>(
-    t: &'static Tokens,
-    index: usize,
-    name: &'static str,
-    on: bool,
-) -> Element<'a, Message> {
+fn theme_card<'a>(t: &'static Tokens, index: usize, on: bool) -> Element<'a, Message> {
     let p = Tokens::for_theme(index);
-    let label = match name.rsplit_once(' ') {
-        Some((client, "Light")) => format!("{client} {}", t.tr("Light", "亮色")),
-        Some((client, "Dark")) => format!("{client} {}", t.tr("Dark", "暗色")),
-        _ => name.to_owned(),
-    };
+    let name = THEMES.get(index).map_or("", |theme| theme.name);
+    let label = name.rsplit_once(' ').map_or(name, |(family, _)| family);
     let bar = |width: f32, color: Color| -> Element<'a, Message> {
         container(Space::new().width(width).height(BAR))
             .style(move |_| container::Style {
@@ -307,8 +374,8 @@ fn theme_card<'a>(
         code(16.0, 14.0, p.syntax.number),
         code(26.0, 20.0, p.syntax.literal),
     ]
-    .spacing(SPACE_XS + 2.0)
-    .padding(SPACE_MD)
+    .spacing(SPACE_XS)
+    .padding([6.0, SPACE_MD])
     .width(Length::Fill);
     let preview = column![
         preview_frame(
@@ -326,53 +393,7 @@ fn theme_card<'a>(
         ),
         hline(t.on_raised.border),
     ];
-    card(
-        t,
-        preview.into(),
-        label,
-        on,
-        Message::Settings(SettingsMsg::ThemeChanged(index)),
-    )
-}
-
-fn layout_card<'a>(
-    t: &'static Tokens,
-    name: &'static str,
-    horizontal: bool,
-    on: bool,
-) -> Element<'a, Message> {
-    let pane = || -> Element<'a, Message> {
-        container(Space::new().width(Length::Fill).height(Length::Fill))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(t.surface)),
-                border: Border {
-                    color: t.border_strong,
-                    width: HAIRLINE,
-                    radius: SMALL_RADIUS.into(),
-                },
-                ..Default::default()
-            })
-            .into()
-    };
-    let panes: Element<'a, Message> = if horizontal {
-        row![pane(), pane()].spacing(SPACE_XS).into()
-    } else {
-        column![pane(), pane()].spacing(SPACE_XS).into()
-    };
-    let preview = column![
-        preview_frame(
-            t.canvas,
-            t.on_raised.border,
-            container(panes).padding(SPACE_MD)
-        ),
-        hline(t.on_raised.border),
-    ];
-    let message = if on {
-        Message::App(AppMsg::Noop)
-    } else {
-        Message::Settings(SettingsMsg::LayoutDirectionToggled)
-    };
-    card(t, preview.into(), name, on, message)
+    card(t, preview.into(), label, index, on)
 }
 
 fn selector<'a>(
@@ -385,7 +406,10 @@ fn selector<'a>(
 ) -> Element<'a, Message> {
     let open = state.chrome.open_menu == Some(menu_id);
     let label = row![
-        text(current).size(text_sm()).color(t.text),
+        text(current)
+            .size(text_sm())
+            .color(t.text)
+            .width(Length::Fill),
         icons::chevron_down()
             .size(ICON_SM)
             .color(t.on_raised.text_muted),
@@ -395,6 +419,7 @@ fn selector<'a>(
     let trigger = iced::widget::button(container(label).center_y(Length::Fill))
         .on_press(Message::App(AppMsg::MenuToggled(menu_id)))
         .height(CONTROL_MD)
+        .width(Length::Fill)
         .padding(Padding {
             left: SPACE_LG + HAIRLINE,
             right: SPACE_MD + HAIRLINE,

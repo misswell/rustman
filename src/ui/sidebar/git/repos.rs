@@ -9,7 +9,7 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, text_caption,
+    CONTROL_SM, ICON_SM, MONO, SPACE_LG, SPACE_MD, SPACE_XS, Tokens, row_height, text_caption,
     text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
@@ -151,7 +151,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 None,
             ))
             .width(Length::Fill)
-            .height(ROW_HEIGHT)
+            .height(row_height())
             .align_x(Alignment::End)
             .align_y(Alignment::Center)
             .padding(Padding {
@@ -203,7 +203,7 @@ fn selectable_row<'a>(
     iced::widget::button(container(content).center_y(Length::Fill))
         .on_press_maybe(on_press)
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .padding(Padding {
             left: SPACE_MD,
             right: SPACE_LG,

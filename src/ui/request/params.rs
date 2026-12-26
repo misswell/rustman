@@ -78,7 +78,7 @@ pub fn view<'a>(
 mod tests {
     use super::*;
     use crate::domain::request::KeyValue;
-    use crate::ui::theme::{TABLE_ROW_HEIGHT, UI_FONT, text_md};
+    use crate::ui::theme::{UI_FONT, table_row_height, text_md};
     use iced::advanced::renderer::Headless;
     use iced::advanced::widget::operation::{self, Operation, Outcome};
     use iced::{Pixels, Rectangle, Size};
@@ -145,7 +145,7 @@ mod tests {
             panic!("the expanded value editor is on screen");
         };
         assert!(
-            wrapped.height > TABLE_ROW_HEIGHT,
+            wrapped.height > table_row_height(),
             "a wrapped value needs more than one table row: {wrapped:?}"
         );
     }

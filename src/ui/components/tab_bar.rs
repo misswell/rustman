@@ -13,7 +13,7 @@ use iced::{Alignment, Color, Element, Event, Length, Padding, Rectangle, Size, w
 
 use crate::ui::components::{hairline, progress, status_dot};
 use crate::ui::theme::{
-    SPACE_LG, SPACE_MD, SPACE_XL, TAB_BAR_HEIGHT, TAB_INDICATOR, Tokens, text_caption, text_sm,
+    SPACE_LG, SPACE_MD, SPACE_XL, TAB_INDICATOR, Tokens, tab_bar_height, text_caption, text_sm,
 };
 use crate::ui::widgets::motion::Motion;
 
@@ -108,7 +108,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                 SPACE_XL
             })
             .align_y(Alignment::Center)
-            .height(TAB_BAR_HEIGHT)
+            .height(tab_bar_height())
             .padding(Padding {
                 left: SPACE_LG,
                 right: SPACE_MD,
@@ -120,7 +120,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         // Let long translations scroll without squeezing an action into two lines.
         let mut items = row![super::scroll::horizontal(t, items).width(Length::Fill)]
             .align_y(Alignment::Center)
-            .height(TAB_BAR_HEIGHT)
+            .height(tab_bar_height())
             .padding(Padding {
                 right: SPACE_MD,
                 ..Padding::ZERO
@@ -130,7 +130,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         }
         let bottom = |content: Element<'a, M>| {
             container(content)
-                .height(TAB_BAR_HEIGHT)
+                .height(tab_bar_height())
                 .width(Length::Fill)
                 .align_y(Alignment::End)
         };
@@ -174,7 +174,7 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
             .align_y(Alignment::End),
     ];
     button(content)
-        .height(TAB_BAR_HEIGHT)
+        .height(tab_bar_height())
         .padding(0)
         .on_press_maybe(tab.on_press)
         .style(move |_, status| style(t, status, active))

@@ -3,6 +3,7 @@ use tokio::sync::mpsc;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    SystemThemeChanged(iced::theme::Mode),
     Sidebar(SidebarMsg),
     Request(RequestMsg),
     Response(ResponseMsg),
@@ -962,6 +963,8 @@ pub enum SettingsMsg {
     PageSelected(crate::ui::settings::Page),
     Closed,
     ThemeChanged(usize),
+    ThemeModeChanged(iced::theme::Mode),
+    DensityChanged(crate::ui::theme::Density),
     LanguageChanged(crate::ui::i18n::Language),
     LayoutDirectionToggled,
     ZoomSelected(f64),

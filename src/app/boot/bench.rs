@@ -853,7 +853,7 @@ fn bench_everyday() {
     frames.frame(s, "2,000 rows visible: frame", &state);
     frames.frame(s, "2,000 rows visible: next frame", &state);
     let scrolled = Message::Sidebar(SidebarMsg::TreeScrolled(
-        1_000.0 * crate::ui::theme::ROW_HEIGHT,
+        1_000.0 * crate::ui::theme::row_height(),
     ));
     let _ = timed(s, "scroll to row 1,000: update", || {
         send(&mut state, scrolled)

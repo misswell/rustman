@@ -15,9 +15,9 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{Surface, field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, ICON_LG, ICON_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD,
-    SPACE_XL, SPACE_XS, TAB_INDICATOR, TAB_STRIP_HEIGHT, Tokens, UI_FONT, UI_FONT_MEDIUM, line,
-    line_md, line_sm, text_caption, text_lg, text_md, text_sm,
+    CONTROL_SM, HAIRLINE, ICON_LG, ICON_SM, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TAB_INDICATOR, TAB_STRIP_HEIGHT, Tokens, UI_FONT, UI_FONT_MEDIUM, line, line_md,
+    line_sm, row_height, text_caption, text_lg, text_md, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::{command_chord, guard_editor_binding, guard_input};
@@ -163,7 +163,7 @@ fn environment_row<'a>(
             env.id.clone(),
         )))
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .padding(0)
         .style(move |_, status| {
             use iced::widget::button::Status;
@@ -180,7 +180,7 @@ fn environment_row<'a>(
     );
     let actions = container(more)
         .width(Length::Fill)
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .align_x(Alignment::End)
         .align_y(Alignment::Center)
         .padding(Padding {
@@ -283,7 +283,7 @@ fn rename_row<'a>(t: &'static Tokens, editor: &'a text_editor::Content) -> Eleme
             right: SPACE_MD,
             ..Padding::ZERO
         })
-        .height(ROW_HEIGHT)
+        .height(row_height())
         .align_y(Alignment::Center)
         .width(Length::Fill)
         .into()
@@ -363,7 +363,7 @@ fn variables<'a>(
     table
         .push(
             container(add)
-                .height(ROW_HEIGHT)
+                .height(row_height())
                 .align_y(Alignment::Center)
                 .padding(Padding {
                     left: INSET - SPACE_XS,

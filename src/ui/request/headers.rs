@@ -201,7 +201,7 @@ fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'
 mod tests {
     use super::*;
     use crate::domain::request::KeyValue;
-    use crate::ui::theme::{TABLE_ROW_HEIGHT, UI_FONT, text_md};
+    use crate::ui::theme::{UI_FONT, table_row_height, text_md};
     use iced::advanced::renderer::Headless;
     use iced::advanced::widget::operation::{self, Operation, Outcome};
     use iced::{Pixels, Rectangle, Size};
@@ -385,7 +385,7 @@ mod tests {
         tab.header_value_editor = Some(crate::state::tabs::ValueEditor::open("h", &value));
         let wrapped = bounds_of(&tab, "h");
         assert!(
-            wrapped.height > TABLE_ROW_HEIGHT,
+            wrapped.height > table_row_height(),
             "a wrapped value needs more than one table row: {wrapped:?}"
         );
     }

@@ -302,6 +302,12 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Import(msg) => import::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
+        Message::SystemThemeChanged(mode) => {
+            if state.follow_system {
+                settings::apply_mode(state, mode);
+            }
+            Task::none()
+        }
         Message::Layout(msg) => handle_layout(state, msg),
         Message::Window(msg) => window::handle(state, msg),
         #[cfg(feature = "self-update")]

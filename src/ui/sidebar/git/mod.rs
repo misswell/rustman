@@ -15,8 +15,8 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
-    TAB_STRIP_HEIGHT, Tokens, UI_FONT_MEDIUM, text_caption, text_lg, text_sm,
+    CONTROL_SM, HAIRLINE, ICON_SM, MONO, SPACE_LG, SPACE_MD, SPACE_XS, TAB_STRIP_HEIGHT, Tokens,
+    UI_FONT_MEDIUM, row_height, text_caption, text_lg, text_sm,
 };
 use crate::ui::tree_label::{Face, baseline_shift, on_baseline};
 use crate::ui::widgets::shortcut_guard::guard_input;
@@ -139,7 +139,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
     container(
         column![
             container(title)
-                .height(ROW_HEIGHT)
+                .height(row_height())
                 .align_y(Alignment::Center),
             message,
             commit,

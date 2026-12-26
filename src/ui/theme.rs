@@ -15,6 +15,35 @@ pub const UI_FONT_MEDIUM: Font = Font {
     ..UI_FONT
 };
 
+/// Density changes workspace spacing independently of text size and window zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    Compact,
+    Spacious,
+    #[default]
+    #[serde(other)]
+    Standard,
+}
+
+impl Density {
+    pub fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+}
+
+pub fn set_density(value: Density) {
+    DENSITY.set(value);
+}
+
+fn density_offset() -> f32 {
+    match DENSITY.get() {
+        Density::Compact => -4.0,
+        Density::Standard => 0.0,
+        Density::Spacious => 6.0,
+    }
+}
+
 /// Interface font family choices. `Inter` is bundled; the others resolve to
 /// installed system families, with `Mono` preferring the bundled JetBrains
 /// Mono.
@@ -77,6 +106,7 @@ pub const MAX_FONT_SCALE: f32 = 1.25;
 thread_local! {
     // Thread-local so parallel tests cannot change each other's metrics; the
     // app's update and view run on the same UI thread.
+    static DENSITY: std::cell::Cell<Density> = const { std::cell::Cell::new(Density::Standard) };
     static FONT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
@@ -259,11 +289,17 @@ pub const SPACE_2XL: f32 = 24.0;
 /// The icon rail, including its hairline.
 pub const RAIL_WIDTH: f32 = 48.0;
 /// Tree rows.
-pub const ROW_HEIGHT: f32 = 30.0;
+pub fn row_height() -> f32 {
+    30.0 + density_offset()
+}
 /// Editable table rows (params, headers, cookies).
-pub const TABLE_ROW_HEIGHT: f32 = 32.0;
+pub fn table_row_height() -> f32 {
+    32.0 + density_offset()
+}
 /// Every per-pane tab bar (request tabs, response tabs).
-pub const TAB_BAR_HEIGHT: f32 = 34.0;
+pub fn tab_bar_height() -> f32 {
+    34.0 + density_offset()
+}
 /// The status bar, including its top hairline.
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 /// The open-request tab strip.
@@ -443,6 +479,25 @@ const LIGHT_STATUS: StatusColors = StatusColors {
 
 // Sessions store an index. Keep the original eight entries in their existing order.
 pub const ORIGINAL_THEME_COUNT: usize = 8;
+pub const CLIENT_COUNT: usize = 3;
+
+/// The original dark palettes share one light counterpart. Client palettes
+/// occupy two parallel rows in the persisted index order.
+pub fn theme_variant(index: usize, last_dark: usize, dark: bool) -> usize {
+    if (ORIGINAL_THEME_COUNT..THEMES.len()).contains(&index) {
+        let client = (index - ORIGINAL_THEME_COUNT) % CLIENT_COUNT;
+        ORIGINAL_THEME_COUNT + client + if dark { CLIENT_COUNT } else { 0 }
+    } else if !dark {
+        ORIGINAL_THEME_COUNT - 1
+    } else if index < ORIGINAL_THEME_COUNT - 1 {
+        index
+    } else if last_dark < ORIGINAL_THEME_COUNT - 1 {
+        last_dark
+    } else {
+        0
+    }
+}
+
 pub const THEMES: &[ThemeSpec] = &[
     ThemeSpec {
         name: "Violet",
@@ -1324,7 +1379,7 @@ impl Palette {
                 r: Self::text_subtle().r,
                 g: Self::text_subtle().g,
                 b: Self::text_subtle().b,
-                a: 0.32,
+                a: 0.20,
             },
             current_line_highlight: Color::TRANSPARENT,
             whitespace_color: Color {

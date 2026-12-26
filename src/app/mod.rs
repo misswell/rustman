@@ -181,6 +181,9 @@ pub struct AppState {
     pub git_user_email: String,
     pub git_history_search: String,
     pub theme_idx: usize,
+    pub follow_system: bool,
+    pub last_dark_theme: usize,
+    pub density: crate::ui::theme::Density,
     pub language: crate::ui::i18n::Language,
     /// Split ratio: request panel FillPortion (1-99). Response = 100 - panel_split.
     pub panel_split: u16,

@@ -8,6 +8,34 @@ use crate::state::session::ClientCertificateDraft;
 const MIN_ZOOM: f64 = 0.5;
 const MAX_ZOOM: f64 = 2.0;
 
+fn apply_theme(state: &mut AppState, index: usize) {
+    use crate::ui::theme::{ORIGINAL_THEME_COUNT, Palette, THEMES};
+    if index >= THEMES.len() || index == state.theme_idx {
+        return;
+    }
+    if state.theme_idx < ORIGINAL_THEME_COUNT - 1 {
+        state.last_dark_theme = state.theme_idx;
+    }
+    state.theme_idx = index;
+    Palette::set_theme_idx(index);
+    for tab in &mut state.tabs.tabs {
+        tab.sync_editor_themes();
+    }
+}
+
+pub(super) fn apply_mode(state: &mut AppState, mode: iced::theme::Mode) {
+    use iced::theme::Mode;
+    // Unknown system appearance leaves the last usable palette in place.
+    if mode != Mode::None {
+        let index = crate::ui::theme::theme_variant(
+            state.theme_idx,
+            state.last_dark_theme,
+            mode == Mode::Dark,
+        );
+        apply_theme(state, index);
+    }
+}
+
 pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
     match msg {
         SettingsMsg::PageSelected(page) => {
@@ -24,11 +52,25 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::OAuth(msg) => return super::oauth::handle(state, msg),
         SettingsMsg::ThemeChanged(idx) => {
-            state.theme_idx = idx;
-            crate::ui::theme::Palette::set_theme_idx(idx);
-            for tab in &mut state.tabs.tabs {
-                tab.sync_editor_themes();
+            // Picking another family preserves automatic switching. An explicit
+            // choice of its opposite variant takes precedence over the OS.
+            if let Some(theme) = crate::ui::theme::THEMES.get(idx) {
+                if state.tokens().dark != theme.dark {
+                    state.follow_system = false;
+                }
+                apply_theme(state, idx);
             }
+        }
+        SettingsMsg::ThemeModeChanged(mode) => {
+            state.follow_system = mode == iced::theme::Mode::None;
+            if state.follow_system {
+                return iced::system::theme().map(Message::SystemThemeChanged);
+            }
+            apply_mode(state, mode);
+        }
+        SettingsMsg::DensityChanged(density) => {
+            state.density = density;
+            crate::ui::theme::set_density(density);
         }
         SettingsMsg::LanguageChanged(language) => state.language = language,
         SettingsMsg::LayoutDirectionToggled => state.horizontal_layout = !state.horizontal_layout,
@@ -242,6 +284,36 @@ mod tests {
 
     fn send(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         crate::app::update::update(state, Message::Settings(msg))
+    }
+
+    #[test]
+    fn system_theme_tracks_the_selected_family_and_stale_events_are_ignored() {
+        use iced::theme::Mode;
+        let (mut state, _dir) = app();
+        let os = |s: &mut AppState, mode| {
+            let _ = crate::app::update::update(s, Message::SystemThemeChanged(mode));
+        };
+        let _ = send(&mut state, SettingsMsg::ThemeChanged(3));
+        let _ = send(&mut state, SettingsMsg::ThemeModeChanged(Mode::None));
+        os(&mut state, Mode::Light);
+        assert_eq!(state.theme_idx, 7);
+        os(&mut state, Mode::None);
+        assert_eq!(state.theme_idx, 7);
+        os(&mut state, Mode::Dark);
+        assert_eq!(state.theme_idx, 3);
+        for light in 8..11 {
+            let _ = send(&mut state, SettingsMsg::ThemeChanged(light + 3));
+            os(&mut state, Mode::Light);
+            assert_eq!(state.theme_idx, light);
+            os(&mut state, Mode::Dark);
+            assert_eq!(state.theme_idx, light + 3);
+        }
+        let _ = send(&mut state, SettingsMsg::ThemeChanged(10));
+        assert!(!state.follow_system);
+        os(&mut state, Mode::Dark);
+        assert_eq!(state.theme_idx, 10);
+        let _ = send(&mut state, SettingsMsg::ThemeModeChanged(Mode::Dark));
+        assert_eq!(state.theme_idx, 13);
     }
 
     #[test]

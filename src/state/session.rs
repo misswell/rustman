@@ -30,6 +30,15 @@ pub struct AppSession {
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub theme_idx: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_system: bool,
+    #[serde(default, skip_serializing_if = "is_zero_index")]
+    pub last_dark_theme: usize,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::ui::theme::Density::is_standard"
+    )]
+    pub density: crate::ui::theme::Density,
     #[serde(default, skip_serializing_if = "crate::ui::i18n::Language::is_english")]
     pub language: crate::ui::i18n::Language,
     /// Request/response arrangement: false = stacked, true = side by side
@@ -206,6 +215,10 @@ fn legacy_sidebar_width() -> f32 {
 
 pub(crate) fn default_panel_split() -> u16 {
     50
+}
+
+fn is_zero_index(value: &usize) -> bool {
+    *value == 0
 }
 
 pub(crate) fn default_ui_scale() -> f64 {
