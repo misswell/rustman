@@ -16,7 +16,7 @@ const GRAB: f32 = 3.0;
 pub fn sidebar_splitter<'a, M: Clone + 'a>(
     t: &'a Tokens,
     width: f32,
-    on_resize: fn(f32) -> M,
+    on_resize: impl Fn(f32) -> M + 'a,
 ) -> Element<'a, M> {
     Element::new(SidebarSplitter {
         tokens: t,
@@ -25,10 +25,10 @@ pub fn sidebar_splitter<'a, M: Clone + 'a>(
     })
 }
 
-struct SidebarSplitter<'a, M> {
+struct SidebarSplitter<'a, F> {
     tokens: &'a Tokens,
     width: f32,
-    on_resize: fn(f32) -> M,
+    on_resize: F,
 }
 
 #[derive(Default)]
@@ -45,8 +45,8 @@ fn grab_zone(bounds: Rectangle) -> Rectangle {
     }
 }
 
-impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
-    for SidebarSplitter<'_, M>
+impl<M: Clone, Theme, Renderer: renderer::Renderer, F: Fn(f32) -> M> Widget<M, Theme, Renderer>
+    for SidebarSplitter<'_, F>
 {
     fn tag(&self) -> widget::tree::Tag {
         widget::tree::Tag::of::<State>()

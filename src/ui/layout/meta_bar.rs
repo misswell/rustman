@@ -476,7 +476,7 @@ mod tests {
     use crate::test_support::TempDir;
     use crate::ui::layout::tab_bar::TAB_STRIP_ID;
     use crate::ui::request::url_bar::URL_EDITOR_ID;
-    use crate::ui::theme::{TAB_STRIP_HEIGHT, UI_FONT};
+    use crate::ui::theme::UI_FONT;
 
     #[derive(Default)]
     struct ById {
@@ -643,8 +643,8 @@ mod tests {
     }
 
     #[test]
-    fn the_meta_row_is_half_the_tab_strip() {
-        assert_eq!(META_ROW_HEIGHT, TAB_STRIP_HEIGHT / 2.0);
+    fn the_meta_row_fits_compact_controls() {
+        assert_eq!(META_ROW_HEIGHT, crate::ui::theme::CONTROL_SM);
         assert_eq!(IconSize::Compact.side(), META_ROW_HEIGHT);
     }
 

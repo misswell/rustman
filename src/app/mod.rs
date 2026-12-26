@@ -39,6 +39,8 @@ pub struct Chrome {
     pub window: Option<iced::Size>,
     /// The tab strip's horizontal scroll, for its edge fades.
     pub strip: StripScroll,
+    /// Width of the name column in request tables, as a percentage.
+    pub key_percent: Option<u16>,
     /// Copy as cURL keeps `{{variables}}` instead of filling them in.
     pub curl_keep_variables: bool,
     /// The request title being edited in the meta row, if any.
@@ -72,14 +74,9 @@ pub struct WindowPrefs {
 }
 
 impl WindowPrefs {
-    /// A fresh install: the default geometry, set explicitly so every saved
-    /// session carries the sizes and a missing one means a legacy session.
+    /// No explicit sizes until the user drags a splitter.
     pub fn fresh() -> Self {
-        WindowPrefs {
-            system_title_bar: false,
-            request_width: Some(crate::ui::theme::REQUEST_PANE.width),
-            request_height: Some(crate::ui::theme::REQUEST_PANE.height),
-        }
+        Self::default()
     }
 }
 

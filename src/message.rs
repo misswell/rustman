@@ -500,6 +500,7 @@ pub enum MenuId {
     BodyType,
     Method,
     UrlActions,
+    ResponseDisplay,
     Environment,
     OpenTabs,
     /// The collections sidebar's "New" menu.
@@ -817,7 +818,9 @@ pub enum LayoutMsg {
     SidebarWidthChanged(f32),
     /// Drag on the request/response splitter: the request pane's new width
     /// (side by side) or height (stacked), in px.
-    RequestPaneResized(f32),
+    RequestWidthChanged(f32),
+    RequestHeightChanged(f32),
+    KeyPercentChanged(u16),
 }
 
 /// The custom title row and window frame.

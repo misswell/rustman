@@ -364,6 +364,11 @@ fn inspect(
 ) -> Task<Message> {
     use crate::state::response_view::inspect::Action;
 
+    if state.chrome.open_menu == Some(crate::message::MenuId::ResponseDisplay)
+        && !matches!(action, Action::Ready { .. })
+    {
+        state.chrome.open_menu = None;
+    }
     if matches!(action, Action::ToggleMaximize) {
         let tab = state.tabs.active_tab_mut();
         tab.inspector.maximized = !tab.inspector.maximized;

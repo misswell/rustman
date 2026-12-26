@@ -1,5 +1,5 @@
-//! Key-value tables (params, headers): 32 px rows, a checkbox column, the
-//! key at 35 %, the value after a hairline, delete on hover, and a trailing
+//! Key-value tables (params, headers): 32 px rows, a checkbox column, a
+//! resizable name column, the value after a hairline, delete on hover, and a trailing
 //! placeholder row that turns into a real row as soon as it is typed in. A
 //! row whose value is open as a textarea grows to the text instead.
 
@@ -30,6 +30,34 @@ use crate::ui::widgets::text_area;
 
 /// Percent of the width up to the value column's hairline.
 const KEY_PORTION: u16 = 35;
+
+#[derive(Clone, Copy)]
+pub struct TableLayout {
+    width: f32,
+    percent: u16,
+}
+
+impl TableLayout {
+    pub fn new(width: f32, saved: Option<u16>) -> Self {
+        let width = width.max(1.0);
+        // Allow a standard header such as "Accept-Language" to fit at larger text sizes.
+        let name = EDGE_CELL + 2.0 * SPACE_MD + 9.0 * text_sm();
+        let auto = ((100.0 * name / width).ceil() as u16).clamp(KEY_PORTION, 46);
+        Self {
+            width,
+            percent: saved.unwrap_or(auto).clamp(
+                ((EDGE_CELL + SPACE_MD + 4.0 * text_sm()) * 100.0 / width)
+                    .ceil()
+                    .clamp(20.0, 46.0) as u16,
+                70,
+            ),
+        }
+    }
+    fn split(self) -> f32 {
+        self.width * f32::from(self.percent) / 100.0
+    }
+}
+
 /// Side of the checkbox and delete cells.
 const EDGE_CELL: f32 = CONTROL_LG;
 const CHECKBOX: f32 = 14.0;
@@ -65,6 +93,7 @@ pub fn input_id(row_id: &str, field: KvField) -> iced::widget::Id {
 
 /// What each part of a row publishes; `append` comes from the placeholder row.
 pub struct Actions<M> {
+    pub resize: fn(u16) -> M,
     pub toggle: fn(String) -> M,
     pub key: fn(String, String) -> M,
     pub value: fn(String, String) -> M,
@@ -88,16 +117,18 @@ impl<M> Copy for Actions<M> {}
 pub fn kv_table<'a, M: Clone + 'a>(
     t: &'a Tokens,
     rows: Vec<Row<'a, M>>,
+    layout: TableLayout,
     actions: Actions<M>,
     placeholder: &'a str,
     help: Option<&'a str>,
 ) -> Element<'a, M> {
+    let percent = layout.percent;
     let empty = rows.is_empty();
     let mut table = column![];
     for r in rows {
-        table = table.push(data_row(t, r, actions));
+        table = table.push(data_row(t, r, actions, layout));
     }
-    table = table.push(placeholder_row(t, actions, placeholder));
+    table = table.push(placeholder_row(t, actions, placeholder, percent));
     let mut content = column![table];
     if let (true, Some(help)) = (empty, help) {
         content = content.push(
@@ -110,7 +141,47 @@ pub fn kv_table<'a, M: Clone + 'a>(
             .padding(SPACE_LG),
         );
     }
-    content.into()
+    // Keep the grip reachable even after scrolling down a long list.
+    let header = {
+        let width = layout.width;
+        let split = layout.split();
+        let label = |name| {
+            text(name)
+                .size(crate::ui::theme::text_caption())
+                .color(t.text_muted)
+        };
+        let grip = crate::ui::widgets::sidebar_splitter::sidebar_splitter(t, split, move |x| {
+            (actions.resize)((x / width * 100.0).round() as u16)
+        });
+        container(
+            row![
+                container(label(t.tr("Name", "名称")))
+                    .padding(Padding {
+                        left: EDGE_CELL + SPACE_MD,
+                        ..Padding::ZERO
+                    })
+                    .width(split),
+                grip,
+                container(label(t.tr("Value", "值"))).padding([0.0, SPACE_MD]),
+            ]
+            .align_y(Alignment::Center)
+            .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.sidebar)),
+            ..Default::default()
+        })
+    }
+    .height(crate::ui::theme::CONTROL_SM);
+    column![
+        header,
+        super::hairline(t),
+        container(super::scroll::vertical(t, content))
+            .clip(true)
+            .height(Length::Fill)
+    ]
+    .into()
 }
 
 /// Widget id of a row's expanded value editor, so the click that opens it can
@@ -333,7 +404,52 @@ where
     }
 }
 
-fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
+/// Keep the real input in the same position in the widget tree across edits.
+/// A capped hint beside it must never become the value that is sent.
+fn with_overflow<'a, M: 'a>(
+    t: &'a Tokens,
+    input: Element<'a, M>,
+    value: &str,
+    width: f32,
+    value_key: Option<&str>,
+) -> Element<'a, M> {
+    use crate::ui::tree_label::Face;
+    let mut line = row![input].align_y(Alignment::Center);
+    let budget = width - 2.0 * SPACE_MD;
+    if value.len() as f32 * text_sm() > budget && crate::ui::request::cell::is_inline(value) {
+        let mut remaining = budget;
+        if value.chars().any(|c| {
+            remaining -= Face::Mono.advance(c, text_sm());
+            remaining < 0.0
+        }) {
+            let marker = text("…").size(text_sm()).color(t.text_muted);
+            let hint = if value_key.is_some_and(rustman_core::secrets::is_credential_name) {
+                t.tr("Click to edit", "点击编辑").to_owned()
+            } else {
+                let head = rustman_core::text::head_capped(value, crate::consts::HOVER_TIP_BYTES);
+                if head.len() < value.len() {
+                    format!("{head}…")
+                } else {
+                    head.to_owned()
+                }
+            };
+            line = line.push(tooltip(
+                t,
+                container(marker).padding([0.0, SPACE_XS]),
+                hint,
+                None,
+            ));
+        }
+    }
+    line.into()
+}
+
+fn data_row<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    r: Row<'a, M>,
+    a: Actions<M>,
+    layout: TableLayout,
+) -> Element<'a, M> {
     let id = r.id;
     let key = cell(
         t,
@@ -344,6 +460,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         move |s| (a.key)(id.to_owned(), s),
         a.paste,
     );
+    let key = with_overflow(t, key, &r.key, layout.split() - EDGE_CELL, None);
     let expanded = r.value_editor.is_some();
     let value: Element<'a, M> = match r.value_editor {
         Some(editor) => editor,
@@ -357,6 +474,13 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
                 move |s| (a.value)(id.to_owned(), s),
                 a.paste,
             );
+            let suffix = if r.suffix.is_some() {
+                IconSize::Small.side()
+            } else {
+                0.0
+            };
+            let width = layout.width - layout.split() - EDGE_CELL - HAIRLINE - suffix;
+            let input = with_overflow(t, input, &r.value, width, Some(&r.key));
             // A press opens the expanded textarea instead of placing a caret
             // in the one-line input: `PressArea` captures the press before the
             // input sees it, so the input never takes the focus the textarea
@@ -381,10 +505,13 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         .size(CHECKBOX)
         .spacing(0)
         .style(move |_, status| checkbox_style(t, status));
-    let check = container(check).width(EDGE_CELL).padding(Padding {
-        left: SPACE_LG,
-        ..Padding::ZERO
-    });
+    // Cull the tick glyph when only a sliver of its row is on screen.
+    let check = container(container(check).clip(true))
+        .width(EDGE_CELL)
+        .padding(Padding {
+            left: SPACE_LG,
+            ..Padding::ZERO
+        });
     // The label column ends once the checkbox is drawn, not on the row's
     // midline: an expanded value must not drag the checkbox down with it.
     let check = if expanded {
@@ -394,7 +521,14 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
     };
     let base = framed(
         t,
-        columns(t, check.into(), key, value_cell.into(), expanded),
+        columns(
+            t,
+            layout.percent,
+            check.into(),
+            key,
+            value_cell.into(),
+            expanded,
+        ),
         expanded,
     );
     let remove = icon_button(t, icons::close().size(text_sm()), IconSize::Small)
@@ -417,11 +551,13 @@ fn placeholder_row<'a, M: Clone + 'a>(
     t: &'a Tokens,
     a: Actions<M>,
     placeholder: &'a str,
+    percent: u16,
 ) -> Element<'a, M> {
     framed(
         t,
         columns(
             t,
+            percent,
             Space::new().width(EDGE_CELL).into(),
             cell(
                 t,
@@ -447,10 +583,10 @@ fn placeholder_row<'a, M: Clone + 'a>(
     )
 }
 
-/// The mockup's grid: checkbox and key take 35 %, the value (after its
-/// hairline) and the delete slot take the rest.
+/// Use the same proportion for data, editor and placeholder rows.
 fn columns<'a, M: Clone + 'a>(
     t: &'a Tokens,
+    percent: u16,
     lead: Element<'a, M>,
     key: Element<'a, M>,
     value: Element<'a, M>,
@@ -477,14 +613,14 @@ fn columns<'a, M: Clone + 'a>(
     };
     row![
         row![lead, key]
-            .width(Length::FillPortion(KEY_PORTION))
+            .width(Length::FillPortion(percent))
             .align_y(align),
         row![
             super::line(t.table_rule, HAIRLINE.into(), Length::Fill),
             value,
             Space::new().width(EDGE_CELL),
         ]
-        .width(Length::FillPortion(100 - KEY_PORTION))
+        .width(Length::FillPortion(100 - percent))
         .align_y(align),
     ]
     .align_y(align)
@@ -553,15 +689,15 @@ pub(crate) fn checkbox_style(
             | Status::Disabled { is_checked: true }
     );
     iced::widget::checkbox::Style {
-        background: Background::Color(if checked { t.accent_fill } else { t.surface }),
-        icon_color: t.on_accent,
+        background: Background::Color(if checked { t.accent_soft } else { t.surface }),
+        icon_color: t.on_accent_soft,
         border: Border {
             color: if checked {
-                t.accent_fill
+                t.accent_text
             } else {
                 t.border_strong
             },
-            width: if checked { 0.0 } else { HAIRLINE },
+            width: HAIRLINE,
             radius: RADIUS_XS.into(),
         },
         text_color: None,
@@ -574,10 +710,11 @@ mod tests {
     use iced::widget::checkbox::Status;
 
     #[test]
-    fn checked_boxes_use_the_primary_fill() {
+    fn checked_boxes_use_a_quiet_fill_and_a_visible_tick() {
         let t = Tokens::for_theme(0);
         let on = checkbox_style(t, Status::Active { is_checked: true });
-        assert_eq!(on.background, Background::Color(t.accent_fill));
+        assert_eq!(on.background, Background::Color(t.accent_soft));
+        assert_eq!(on.icon_color, t.on_accent_soft);
         let off = checkbox_style(t, Status::Active { is_checked: false });
         assert_eq!(off.border.color, t.border_strong);
     }

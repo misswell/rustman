@@ -17,7 +17,11 @@ use crate::{
     },
 };
 
-pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+pub fn view<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+    display_menu: bool,
+) -> Element<'a, Message> {
     let Some(resp) = tab.response.as_ref() else {
         return Space::new().into();
     };
@@ -48,13 +52,14 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         return simple_html_view(tab, !resp.body_stored);
     }
 
-    text_body(tab, resp, t)
+    text_body(tab, resp, t, display_menu)
 }
 
 fn text_body<'a>(
     tab: &'a RequestTabState,
     resp: &'a HttpResponse,
     t: &'a Tokens,
+    display_menu: bool,
 ) -> Element<'a, Message> {
     let body: Element<Message> = if tab.viewer_processing {
         container(
@@ -75,7 +80,7 @@ fn text_body<'a>(
     };
     let mut panel = column![].height(Length::Fill);
     if !tab.viewer_processing && matches!(tab.viewer_full_syntax, "json" | "xml") {
-        panel = panel.push(inspect_bar(tab, t));
+        panel = panel.push(inspect_bar(tab, t, display_menu));
     }
     if let Some(bar) = paging_bar(tab, resp) {
         panel = panel.push(bar);
@@ -94,59 +99,136 @@ fn text_body<'a>(
     panel.push(content).into()
 }
 
-fn inspect_bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+fn inspect_bar<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> Element<'a, Message> {
+    use crate::message::{AppMsg, MenuId};
     use crate::state::response_view::inspect::Action;
+    use crate::ui::components::{
+        icon_button::{IconSize, icon_button_toggled},
+        menu::{self, Align, Item},
+        tooltip,
+    };
+    use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_MD};
 
     let json = tab.viewer_full_syntax == "json";
-    let raw = tab.inspector.raw;
     let preview = tab.inspector.json;
-    let action = |label, msg| {
+    let panel = tab.inspector.panel.as_ref();
+    let raw = tab.inspector.raw && panel.is_none();
+    let action = |label, msg, active| {
         button(
             text(label)
                 .size(text_caption())
                 .wrapping(iced_core::text::Wrapping::None),
         )
-        .style(crate::ui::styles::ghost_button)
+        .padding([2.0, SPACE_MD])
+        .height(CONTROL_SM)
+        .style(move |_, status| {
+            let mut style = crate::ui::components::button::style(
+                t,
+                crate::ui::components::button::Variant::Ghost,
+                status,
+            );
+            if active {
+                style.background = Some(Background::Color(t.accent_soft));
+                style.text_color = t.on_accent_soft;
+            }
+            style.border.radius = RADIUS_XS.into();
+            style
+        })
         .on_press(Message::Response(ResponseMsg::Inspect(msg)))
     };
-    let label = if raw {
-        t.tr("Formatted", "格式化")
-    } else if preview.has_secrets {
+    let raw_label = if preview.has_secrets {
         t.tr("Raw (unmasked)", "原文（含敏感值）")
     } else {
         t.tr("Raw", "原文")
     };
-    let mut bar = row![action(label, Action::Raw(!raw))].spacing(2.0);
-    if json {
-        bar = bar
-            .push(action(t.tr("Tree", "树形"), Action::Tree))
-            .push(action(t.tr("Diff", "对比"), Action::Diff));
-    }
-    if tab.inspector.panel.is_some() {
-        bar = bar.push(action(
-            t.tr("Close inspector", "关闭检查器"),
+    let mut modes = row![
+        action(
+            t.tr("Formatted", "格式化"),
             Action::Raw(false),
-        ));
-    } else if json && !raw {
-        if preview.has_long_text {
-            let label = if preview.expanded {
-                t.tr("Fold strings", "折叠长文本")
-            } else {
-                t.tr("Expand strings", "展开长文本")
-            };
-            bar = bar.push(action(label, Action::ToggleLongText));
-        }
-        if preview.has_secrets {
-            let label = if preview.reveal {
-                t.tr("Hide secrets", "隐藏敏感值")
-            } else {
-                t.tr("Show secrets", "显示敏感值")
-            };
-            bar = bar.push(action(label, Action::ToggleSecrets));
-        }
+            !raw && panel.is_none()
+        ),
+        action(raw_label, Action::Raw(true), raw),
+    ]
+    .spacing(2.0);
+    if json {
+        modes = modes
+            .push(action(
+                t.tr("Tree", "树形"),
+                Action::Tree,
+                panel.is_some_and(|p| p.choices.is_none()),
+            ))
+            .push(action(
+                t.tr("Diff", "对比"),
+                Action::Diff,
+                panel.is_some_and(|p| p.choices.is_some()),
+            ));
     }
-    container(crate::ui::components::scroll::horizontal(t, bar))
-        .padding([2.0, SPACE_XS])
+    let mut bar = row![crate::ui::components::scroll::horizontal(t, modes).width(Length::Fill)]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center);
+    if json && !raw && panel.is_none() && (preview.has_long_text || preview.has_secrets) {
+        let trigger = icon_button_toggled(
+            t,
+            if preview.reveal {
+                icons::eye()
+            } else {
+                icons::ellipsis()
+            },
+            IconSize::Small,
+            open || preview.reveal,
+        )
+        .on_press(Message::App(AppMsg::MenuToggled(MenuId::ResponseDisplay)));
+        let options = open.then(|| {
+            let mut entries = Vec::new();
+            if preview.has_long_text {
+                let label = if preview.expanded {
+                    t.tr("Fold strings", "折叠长文本")
+                } else {
+                    t.tr("Expand strings", "展开长文本")
+                };
+                entries.push(
+                    Item::new(
+                        label,
+                        Message::Response(ResponseMsg::Inspect(Action::ToggleLongText)),
+                    )
+                    .into(),
+                );
+            }
+            if preview.has_secrets {
+                let label = if preview.reveal {
+                    t.tr("Hide secrets", "隐藏敏感值")
+                } else {
+                    t.tr("Show secrets", "显示敏感值")
+                };
+                entries.push(
+                    Item::new(
+                        label,
+                        Message::Response(ResponseMsg::Inspect(Action::ToggleSecrets)),
+                    )
+                    .into(),
+                );
+            }
+            menu::panel(t, entries, crate::ui::theme::scaled_px(192.0))
+        });
+        let hint = if preview.reveal {
+            t.tr("Sensitive values visible", "敏感值已显示")
+        } else {
+            t.tr("Display options", "显示选项")
+        };
+        bar = bar.push(tooltip(
+            t,
+            menu::popover(
+                trigger,
+                options,
+                Align::End,
+                Message::App(AppMsg::MenuDismissed),
+            ),
+            hint,
+            None,
+        ));
+    }
+    container(bar)
+        .padding([2.0, SPACE_MD])
         .width(Length::Fill)
         .into()
 }

@@ -62,6 +62,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         horizontal_layout: state.horizontal_layout,
         panel_split: state.panel_split,
         system_title_bar: state.window_prefs.system_title_bar,
+        adaptive_panes: true,
         request_width: state.window_prefs.request_width,
         request_height: state.window_prefs.request_height,
         ui_scale: state.ui_scale,
@@ -205,22 +206,33 @@ fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
     }
 }
 
-/// The window preferences in `sess`. A session saved before the px fields
-/// carries only `panel_split`, so its split ratio becomes a size against
-/// the reference window and the user keeps the split they had. Sessions
-/// saved since always carry both sizes (see `WindowPrefs::fresh`).
+/// Pre-adaptive releases always saved both default dimensions, even if
+/// untouched. Only interpret those numbers during migration so a new drag
+/// to exactly 520 or 320 px will still stick.
 fn window_prefs(sess: &AppSession) -> crate::app::WindowPrefs {
-    let migrated = |reference: f32| Some((reference * f32::from(sess.panel_split) / 100.0).round());
+    use crate::ui::theme::{REFERENCE_PANES, REQUEST_PANE};
+    let restore = |saved: Option<f32>, old_default: f32, reference: f32| {
+        let saved = saved.filter(|px| px.is_finite());
+        if sess.adaptive_panes {
+            saved
+        } else if let Some(px) = saved {
+            (px != old_default).then_some(px)
+        } else {
+            Some((reference * f32::from(sess.panel_split) / 100.0).round())
+        }
+    };
     crate::app::WindowPrefs {
         system_title_bar: sess.system_title_bar,
-        request_width: sess
-            .request_width
-            .filter(|w| w.is_finite())
-            .or_else(|| migrated(crate::ui::theme::REFERENCE_PANES.width)),
-        request_height: sess
-            .request_height
-            .filter(|h| h.is_finite())
-            .or_else(|| migrated(crate::ui::theme::REFERENCE_PANES.height)),
+        request_width: restore(
+            sess.request_width,
+            REQUEST_PANE.width,
+            REFERENCE_PANES.width,
+        ),
+        request_height: restore(
+            sess.request_height,
+            REQUEST_PANE.height,
+            REFERENCE_PANES.height,
+        ),
     }
 }
 
@@ -326,7 +338,7 @@ mod round_trip_tests {
         send(&mut state, Message::Layout(LayoutMsg::ZoomIn));
         send(
             &mut state,
-            Message::Layout(LayoutMsg::RequestPaneResized(600.0)),
+            Message::Layout(LayoutMsg::RequestHeightChanged(600.0)),
         );
         send(
             &mut state,
@@ -479,6 +491,20 @@ mod round_trip_tests {
         };
         let json = serde_json::to_string(&sess).unwrap();
         assert_eq!(restored(&serde_json::from_str(&json).unwrap()), saved);
+    }
+
+    #[test]
+    fn only_legacy_default_sizes_are_migrated() {
+        let mut sess = AppSession {
+            request_width: Some(520.0),
+            request_height: Some(320.0),
+            ..AppSession::default()
+        };
+        assert_eq!(window_prefs(&sess), crate::app::WindowPrefs::fresh());
+        sess.adaptive_panes = true;
+        let restored = window_prefs(&sess);
+        assert_eq!(restored.request_width, Some(520.0));
+        assert_eq!(restored.request_height, Some(320.0));
     }
 
     #[test]

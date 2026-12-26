@@ -42,6 +42,9 @@ pub struct AppSession {
     /// Native decorations instead of the custom title row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub system_title_bar: bool,
+    /// Missing dimensions now use available space. Older sessions stored a ratio instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adaptive_panes: bool,
     /// Request pane width side by side, in px; absent means the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_width: Option<f32>,
@@ -193,7 +196,7 @@ fn is_default_mcp_port(value: &u16) -> bool {
 
 /// Sidebar width on a fresh install.
 pub(crate) fn default_sidebar_width() -> f32 {
-    255.0
+    232.0
 }
 
 /// Sidebar width a saved session without the field was shown at.

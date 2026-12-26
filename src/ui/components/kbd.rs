@@ -23,12 +23,17 @@ pub fn kbd<'a, M: 'a>(t: &'a Tokens, keys: KeyCap<'a>, surface: Surface) -> Elem
         KeyCap::Text(s) => text(s),
         KeyCap::Icon(c) => text(c).font(crate::ui::icons::ICON_FONT),
     };
-    container(label.size(text_caption()).color(surface.text_muted(t)))
-        .height(HEIGHT)
-        .center_y(Length::Fixed(HEIGHT))
-        .padding(Padding::from([0.0, SPACE_XS + 2.0]))
-        .style(move |_| style(t, surface))
-        .into()
+    container(
+        label
+            .wrapping(iced_core::text::Wrapping::None)
+            .size(text_caption())
+            .color(surface.text_muted(t)),
+    )
+    .height(HEIGHT)
+    .center_y(Length::Fixed(HEIGHT))
+    .padding(Padding::from([0.0, SPACE_XS + 2.0]))
+    .style(move |_| style(t, surface))
+    .into()
 }
 
 fn style(t: &Tokens, surface: Surface) -> container::Style {

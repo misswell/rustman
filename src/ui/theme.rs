@@ -259,7 +259,7 @@ pub const SPACE_2XL: f32 = 24.0;
 /// The icon rail, including its hairline.
 pub const RAIL_WIDTH: f32 = 48.0;
 /// Tree rows.
-pub const ROW_HEIGHT: f32 = 28.0;
+pub const ROW_HEIGHT: f32 = 30.0;
 /// Editable table rows (params, headers, cookies).
 pub const TABLE_ROW_HEIGHT: f32 = 32.0;
 /// Every per-pane tab bar (request tabs, response tabs).
@@ -268,12 +268,11 @@ pub const TAB_BAR_HEIGHT: f32 = 34.0;
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 /// The open-request tab strip.
 pub const TAB_STRIP_HEIGHT: f32 = 36.0;
-/// The request meta row between the tab strip and the URL row: half as tall
-/// as the strip, holding the request name, environment and row actions.
-pub const META_ROW_HEIGHT: f32 = TAB_STRIP_HEIGHT / 2.0;
+/// Give the environment selector and adjacent actions a full compact target.
+pub const META_ROW_HEIGHT: f32 = CONTROL_SM;
 /// From this window width a fresh install lays the panes out side by side.
 pub const SIDE_BY_SIDE_MIN_WIDTH: f32 = 1280.0;
-/// Default request pane size: its width side by side, its height stacked.
+/// The original default sizes stored in sessions before adaptive sizing.
 pub const REQUEST_PANE: iced::Size = iced::Size::new(520.0, 320.0);
 /// Neither pane can be dragged smaller than this.
 pub const MIN_PANE: f32 = 160.0;
@@ -817,7 +816,7 @@ pub const THEMES: &[ThemeSpec] = &[
 /// floating menus and dialogs use `raised`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tokens {
-    language: crate::ui::i18n::Language,
+    pub(super) language: crate::ui::i18n::Language,
     pub dark: bool,
     pub rail: Color,
     pub sidebar: Color,
@@ -844,6 +843,7 @@ pub struct Tokens {
     pub accent_text: Color,
     /// Selected rows and toggled ghost buttons.
     pub accent_soft: Color,
+    pub on_accent_soft: Color,
     /// Text and icons drawn on an `accent` fill.
     pub on_accent: Color,
     pub methods: MethodColors,
@@ -851,6 +851,7 @@ pub struct Tokens {
     /// Fill of primary buttons: the accent deepened until a white label
     /// reaches 4.5:1 (light accents keep their dark label instead).
     pub accent_fill: Color,
+    pub accent_hover: Color,
     /// Fill of danger buttons, under a white label: the error color made
     /// deep enough for 5.5:1, so the translucent hover still clears 4.5:1.
     pub error_fill: Color,
@@ -933,13 +934,15 @@ impl Tokens {
         let accent_text = spec
             .accent_text
             .unwrap_or_else(|| readable(spec.accent, canvas, 4.5));
+        let accent_soft = soft(spec.accent, spec.dark);
+        let accent_fill = accent_fill(spec);
         Tokens {
             language: crate::ui::i18n::Language::English,
             dark: spec.dark,
-            rail: mix(canvas, spec.chrome, 0.68),
-            sidebar: mix(canvas, spec.chrome, 0.34),
+            rail: mix(canvas, spec.chrome, 0.82),
+            sidebar: mix(canvas, spec.chrome, 0.42),
             canvas,
-            table_rule: mix(canvas, spec.border_subtle, 0.55),
+            table_rule: mix(canvas, spec.border_subtle, 0.46),
             surface: spec.surface_high,
             raised,
             hover: spec.hover,
@@ -951,7 +954,8 @@ impl Tokens {
             tab_indicator: spec.indicator.unwrap_or(spec.accent),
             accent: spec.accent,
             accent_text,
-            accent_soft: soft(spec.accent, spec.dark),
+            accent_soft,
+            on_accent_soft: readable(accent_text, accent_soft, 4.5),
             on_accent: if contrast(Color::WHITE, spec.accent) >= 3.0 {
                 Color::WHITE
             } else {
@@ -959,7 +963,14 @@ impl Tokens {
             },
             methods: spec.methods,
             status: spec.status,
-            accent_fill: accent_fill(spec),
+            accent_fill,
+            // Move the fill away from the label color even on themes where
+            // the raw accent is too bright for white text.
+            accent_hover: if contrast(Color::WHITE, spec.accent) >= 3.0 {
+                mix(accent_fill, Color::BLACK, 0.09)
+            } else {
+                mix(spec.accent, Color::WHITE, 0.12)
+            },
             error_fill: error_fill(spec),
             error_soft: soft(spec.status.error, spec.dark),
             surface_hover: mix(
@@ -1131,7 +1142,7 @@ fn raised_tokens(spec: &ThemeSpec, raised: Color) -> RaisedTokens {
 }
 
 /// `a` moved toward `b` by `t` (0 = a, 1 = b).
-fn mix(a: Color, b: Color, t: f32) -> Color {
+pub(crate) fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::from_rgb(
         a.r + (b.r - a.r) * t,
         a.g + (b.g - a.g) * t,
@@ -1157,7 +1168,7 @@ fn soft(color: Color, dark: bool) -> Color {
 /// small steps until it reaches `min` contrast against `bg`. Colors that
 /// already pass come back unchanged, so this only touches the few theme
 /// accents that are too close to their own background to be read as text.
-fn readable(fg: Color, bg: Color, min: f32) -> Color {
+pub(crate) fn readable(fg: Color, bg: Color, min: f32) -> Color {
     let target = if luminance(bg) < 0.5 {
         Color::WHITE
     } else {
@@ -1313,7 +1324,7 @@ impl Palette {
                 r: Self::text_subtle().r,
                 g: Self::text_subtle().g,
                 b: Self::text_subtle().b,
-                a: 0.5,
+                a: 0.32,
             },
             current_line_highlight: Color::TRANSPARENT,
             whitespace_color: Color {
@@ -1570,6 +1581,10 @@ mod contrast_tests {
     #[test]
     fn primary_button_labels_clear_4_5() {
         for (name, t) in tokens() {
+            assert!(
+                contrast(t.on_accent_soft, t.accent_soft) >= 4.5,
+                "{name}: selected label"
+            );
             let ratio = contrast(t.on_accent, t.accent_fill);
             assert!(
                 ratio >= 4.5,

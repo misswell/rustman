@@ -10,8 +10,8 @@ use crate::{
         components::{hairline, vhairline},
         icons, request, response, sidebar,
         styles::tip_at,
-        theme::{HAIRLINE, ICON_LG, Palette, RADIUS_SM, RAIL_WIDTH, REQUEST_PANE, Tokens},
-        widgets::panel_splitter::{Orientation, pane_extent, panel_splitter},
+        theme::{HAIRLINE, ICON_LG, Palette, RADIUS_SM, RAIL_WIDTH, Tokens},
+        widgets::panel_splitter::{Orientation, panel_splitter},
     },
 };
 
@@ -433,22 +433,13 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let side_by_side = state.horizontal_layout;
     let prefs = state.window_prefs;
     iced::widget::responsive(move |size| {
-        let (total, default, saved, orientation) = if side_by_side {
-            (
-                size.width,
-                REQUEST_PANE.width,
-                prefs.request_width,
-                Orientation::SideBySide,
-            )
+        let orientation = Orientation::preferred(side_by_side, size.width);
+        let side_by_side = orientation == Orientation::SideBySide;
+        let extent = if side_by_side {
+            orientation.extent(prefs.request_width, size.width)
         } else {
-            (
-                size.height,
-                REQUEST_PANE.height,
-                prefs.request_height,
-                Orientation::Stacked,
-            )
+            orientation.extent(prefs.request_height, size.height)
         };
-        let extent = pane_extent(saved, default, total);
         let maximized = tab.inspector.maximized
             && !tab.is_loading
             && !tab.sse.shows_panel()
@@ -464,6 +455,7 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             state.cookie_editor.as_ref(),
             state.spinner_frame,
             response_width,
+            state.chrome.open_menu == Some(crate::message::MenuId::ResponseDisplay),
             t,
         ))
         .style(canvas_style)
@@ -472,7 +464,14 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         if maximized {
             return response.into();
         }
-        let request = container(request_pane(state, t)).style(canvas_style);
+        let width = if side_by_side {
+            extent - HAIRLINE
+        } else {
+            size.width
+        };
+        let request = container(request_pane(state, t, width))
+            .style(canvas_style)
+            .clip(true);
         let split: Element<Message> = if side_by_side {
             row![
                 request.width(extent - HAIRLINE).height(Length::Fill),
@@ -490,20 +489,28 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         };
         iced::widget::stack![
             split,
-            panel_splitter(t, extent, orientation, |px| Message::Layout(
-                LayoutMsg::RequestPaneResized(px)
-            )),
+            panel_splitter(
+                t,
+                extent,
+                orientation,
+                if side_by_side {
+                    |px| Message::Layout(LayoutMsg::RequestWidthChanged(px))
+                } else {
+                    |px| Message::Layout(LayoutMsg::RequestHeightChanged(px))
+                }
+            ),
         ]
         .into()
     })
     .into()
 }
 
-fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+fn request_pane<'a>(state: &'a AppState, t: &'a Tokens, width: f32) -> Element<'a, Message> {
+    let table = crate::ui::components::kv_table::TableLayout::new(width, state.chrome.key_percent);
     let tab = state.tabs.active_tab();
     let content: Element<Message> = match tab.active_request_tab {
-        RequestTab::Params | RequestTab::Settings => request::params::view(tab, t),
-        RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t),
+        RequestTab::Params | RequestTab::Settings => request::params::view(tab, t, table),
+        RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t, table),
         RequestTab::Body => request::body::view(tab, t),
         RequestTab::Auth => request::auth::view(tab, &state.oauth.profiles),
         RequestTab::Scripts => request::scripts::view(tab),

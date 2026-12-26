@@ -257,9 +257,12 @@ pub fn label_size(row: &Row) -> f32 {
     }
 }
 
-/// The label face: collections stand out in medium weight.
+/// Keep folders distinct from the requests beneath them.
 pub fn face(row: &Row) -> Face {
-    if matches!(row.kind, RowKind::Collection { .. }) {
+    if matches!(
+        row.kind,
+        RowKind::Collection { .. } | RowKind::Folder { .. }
+    ) {
         Face::Medium
     } else {
         Face::Regular

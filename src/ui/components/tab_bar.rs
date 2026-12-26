@@ -8,7 +8,7 @@ use iced::advanced::{
     Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
     widget::{Tree, tree},
 };
-use iced::widget::{Space, button, container, row, stack, text};
+use iced::widget::{button, container, row, stack, text};
 use iced::{Alignment, Color, Element, Event, Length, Padding, Rectangle, Size, window};
 
 use crate::ui::components::{hairline, progress, status_dot};
@@ -102,7 +102,11 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
     fn view(self) -> Element<'a, M> {
         let t = self.tokens;
         let mut items = row![]
-            .spacing(SPACE_XL)
+            .spacing(if t.language.is_english() && text_sm() > 14.0 {
+                SPACE_MD
+            } else {
+                SPACE_XL
+            })
             .align_y(Alignment::Center)
             .height(TAB_BAR_HEIGHT)
             .padding(Padding {
@@ -113,7 +117,14 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         for tab in self.tabs {
             items = items.push(tab_view(t, tab));
         }
-        items = items.push(Space::new().width(Length::Fill));
+        // Let long translations scroll without squeezing an action into two lines.
+        let mut items = row![super::scroll::horizontal(t, items).width(Length::Fill)]
+            .align_y(Alignment::Center)
+            .height(TAB_BAR_HEIGHT)
+            .padding(Padding {
+                right: SPACE_MD,
+                ..Padding::ZERO
+            });
         if let Some(trailing) = self.trailing {
             items = items.push(trailing);
         }
@@ -142,7 +153,11 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
     if let Some(color) = tab.dot {
         label = label.push(status_dot::dot(color));
     }
-    label = label.push(text(tab.label).size(text_sm()));
+    label = label.push(
+        text(tab.label)
+            .size(text_sm())
+            .font(crate::ui::theme::UI_FONT_MEDIUM),
+    );
     if let Some(n) = tab.count {
         label = label.push(
             text(crate::ui::format::count(n))

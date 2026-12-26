@@ -21,11 +21,31 @@ pub enum Orientation {
     Stacked,
 }
 
-/// The request pane's extent along the split, including its hairline:
-/// the saved size (or `default`), kept so both panes stay usable in `total`.
-pub fn pane_extent(saved: Option<f32>, default: f32, total: f32) -> f32 {
-    let max = (total - MIN_PANE).max(MIN_PANE);
-    saved.unwrap_or(default).clamp(MIN_PANE, max)
+impl Orientation {
+    pub fn preferred(side_by_side: bool, width: f32) -> Self {
+        if side_by_side && width >= crate::ui::theme::scaled_px(820.0) {
+            Self::SideBySide
+        } else {
+            Self::Stacked
+        }
+    }
+
+    fn clamp(self, px: f32, total: f32) -> f32 {
+        let minimum = match self {
+            Self::SideBySide => crate::ui::theme::scaled_px(360.0),
+            Self::Stacked => MIN_PANE,
+        }
+        .min(total / 2.0);
+        px.clamp(minimum, total - minimum)
+    }
+
+    pub fn extent(self, saved: Option<f32>, total: f32) -> f32 {
+        let auto = match self {
+            Self::SideBySide => (total * 0.48).min(640.0),
+            Self::Stacked => total * 0.42,
+        };
+        self.clamp(saved.unwrap_or_else(|| auto.round()), total)
+    }
 }
 
 pub fn panel_splitter<'a, M: Clone + 'a>(
@@ -186,11 +206,9 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
-                let extent = pane_extent(
-                    Some(self.along(area, *position) + HAIRLINE),
-                    0.0,
-                    self.total(area),
-                );
+                let extent = self
+                    .orientation
+                    .clamp(self.along(area, *position) + HAIRLINE, self.total(area));
                 if (extent - self.extent).abs() >= 1.0 {
                     self.extent = extent;
                     shell.publish((self.on_resize)(extent));
@@ -215,20 +233,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_extent_is_used_until_the_user_drags() {
-        assert!((pane_extent(None, 520.0, 1136.0) - 520.0).abs() < f32::EPSILON);
-        assert!((pane_extent(Some(600.0), 520.0, 1136.0) - 600.0).abs() < f32::EPSILON);
+    fn narrow_workspaces_stack_without_changing_the_preference() {
+        use Orientation::*;
+        assert_eq!(Orientation::preferred(true, 747.0), Stacked);
+        assert_eq!(Orientation::preferred(true, 997.0), SideBySide);
+        assert_eq!(Orientation::preferred(false, 1200.0), Stacked);
+        assert_eq!(Stacked.extent(None, 500.0), 210.0);
+        assert_eq!(SideBySide.extent(None, 1000.0), 480.0);
+        assert_eq!(SideBySide.extent(Some(570.0), 1000.0), 570.0);
     }
 
     #[test]
-    fn both_panes_keep_their_minimum() {
-        assert!((pane_extent(Some(10.0), 520.0, 1136.0) - MIN_PANE).abs() < f32::EPSILON);
-        assert!(
-            (pane_extent(Some(5000.0), 520.0, 1136.0) - (1136.0 - MIN_PANE)).abs() < f32::EPSILON
-        );
-        assert!(
-            (pane_extent(Some(400.0), 520.0, 200.0) - MIN_PANE).abs() < f32::EPSILON,
-            "a tiny window still shows the request"
-        );
+    fn drag_and_restore_respect_both_minimums() {
+        use Orientation::*;
+        assert_eq!(SideBySide.extent(Some(50.0), 1000.0), 360.0);
+        assert_eq!(SideBySide.extent(Some(900.0), 1000.0), 640.0);
+        assert_eq!(Stacked.extent(Some(800.0), 480.0), 320.0);
+        assert_eq!(Stacked.extent(Some(400.0), 200.0), 100.0);
     }
 }

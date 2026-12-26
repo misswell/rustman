@@ -205,7 +205,11 @@ pub fn style_on(
     let hovered = matches!(status, Status::Hovered | Status::Pressed);
     let (background, text_color, border_color) = match variant {
         Variant::Primary => (
-            Some(if hovered { t.accent } else { t.accent_fill }),
+            Some(if hovered {
+                t.accent_hover
+            } else {
+                t.accent_fill
+            }),
             t.on_accent,
             Color::TRANSPARENT,
         ),
@@ -289,6 +293,24 @@ mod tests {
                 .background
                 .is_some()
         );
+    }
+
+    #[test]
+    fn primary_labels_stay_readable_during_interaction() {
+        for (idx, spec) in crate::ui::theme::THEMES.iter().enumerate() {
+            let t = Tokens::for_theme(idx);
+            for state in [Status::Active, Status::Hovered, Status::Pressed] {
+                let s = style(t, Variant::Primary, state);
+                let Some(Background::Color(fill)) = s.background else {
+                    panic!("missing fill")
+                };
+                assert!(
+                    crate::ui::theme::contrast(s.text_color, fill) >= 4.5,
+                    "{}",
+                    spec.name
+                );
+            }
+        }
     }
 
     #[test]

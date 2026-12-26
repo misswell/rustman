@@ -10,9 +10,9 @@ use crate::domain::request::{ApiKeyLocation, AuthType};
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
 use crate::state::tabs::{AUTH_ROW_ID, RequestTabState};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
-use crate::ui::components::kv_table::{Actions, Row, expanded_value_editor, kv_table};
+use crate::ui::components::kv_table::{Actions, Row, TableLayout, expanded_value_editor, kv_table};
 use crate::ui::components::menu::{self, Align, Entry, Item};
-use crate::ui::components::{scroll, tooltip};
+use crate::ui::components::tooltip;
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, Tokens, text_caption, text_sm};
 use crate::ui::widgets::kv_table as bulk;
@@ -55,6 +55,7 @@ const HELP: &str =
 const MENU_WIDTH: f32 = 320.0;
 
 const ACTIONS: Actions<Message> = Actions {
+    resize: |p| Message::Layout(crate::message::LayoutMsg::KeyPercentChanged(p)),
     toggle: |i| Message::Request(RequestMsg::HeaderToggled(i)),
     key: |i, s| Message::Request(RequestMsg::HeaderKeyChanged(i, s)),
     value: |i, s| Message::Request(RequestMsg::HeaderValueChanged(i, s)),
@@ -68,6 +69,7 @@ pub fn view<'a>(
     tab: &'a RequestTabState,
     open_menu: Option<MenuId>,
     t: &'a Tokens,
+    layout: TableLayout,
 ) -> Element<'a, Message> {
     if let Some(content) = &tab.headers_bulk {
         return bulk::bulk_panel(
@@ -132,7 +134,7 @@ pub fn view<'a>(
                 .then(|| suggestions(i, &h.id, open_menu == Some(MenuId::HeaderSuggestions(i)), t)),
         }
     }));
-    scroll::vertical(t, kv_table(t, rows, ACTIONS, t.tr("Add header", "添加请求头"), Some(t.tr(HELP, "没有自定义请求头。Content-Type 由正文类型决定；认证请求头来自 Auth 标签，并显示在上方。")))).into()
+    kv_table(t, rows, layout, ACTIONS, t.tr("Add header", "添加请求头"), Some(t.tr(HELP, "没有自定义请求头。Content-Type 由正文类型决定；认证请求头来自 Auth 标签，并显示在上方。")))
 }
 
 /// The auth row's trailing badge: it says where auth is edited and, for a
@@ -244,7 +246,7 @@ mod tests {
         ))
         .expect("software renderer");
         let mut ui = UserInterface::build(
-            view(tab, None, t),
+            view(tab, None, t, TableLayout::new(700.0, None)),
             Size::new(700.0, 400.0),
             Cache::default(),
             &mut renderer,
@@ -281,7 +283,7 @@ mod tests {
         ))
         .expect("software renderer");
         let mut ui = UserInterface::build(
-            view(&tab, None, t),
+            view(&tab, None, t, TableLayout::new(700.0, None)),
             Size::new(700.0, 400.0),
             Cache::default(),
             &mut renderer,
@@ -330,6 +332,42 @@ mod tests {
             )),
             "the press must open the expanded editor: {messages:?}"
         );
+    }
+
+    #[test]
+    fn dragging_the_header_divider_changes_the_column_share() {
+        use iced::{Event, Point, mouse};
+        let tab = RequestTabState::new();
+        let t = Tokens::for_theme(0);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            UI_FONT,
+            Pixels(text_md()),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            view(&tab, None, t, TableLayout::new(700.0, Some(35))),
+            Size::new(700.0, 400.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let end = Point::new(315.0, 12.0);
+        ui.update(
+            &[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::CursorMoved { position: end }),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(Point::new(245.0, 12.0)),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(messages.iter().any(|m| matches!(
+            m,
+            Message::Layout(crate::message::LayoutMsg::KeyPercentChanged(45))
+        )));
     }
 
     /// The edited cell renders a wrapped textarea, and the row grows around

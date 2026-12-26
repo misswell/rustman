@@ -27,9 +27,22 @@ const DOT: &str = "·";
 pub fn trailing<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Option<Element<'a, Message>> {
     let resp = tab.response.as_ref().filter(|r| r.error.is_none())?;
     let view = tab.response_view.as_ref()?;
+    let color = t.status_color(resp.status);
+    let fill = crate::ui::theme::mix(t.canvas, color, 0.10);
+    let label = crate::ui::theme::readable(color, fill, 4.5);
+    let badge = iced::widget::container(status_dot::status_text(view.status.as_str(), label))
+        .padding([2.0, 6.0])
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(fill)),
+            border: iced::Border {
+                radius: crate::ui::theme::RADIUS_XS.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
     Some(
         row![
-            status_dot::status_text(view.status.as_str(), t.status_color(resp.status)),
+            badge,
             meta(view, t),
             vsep(t, INLINE_SEPARATOR),
             actions(tab, resp, t),

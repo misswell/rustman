@@ -84,7 +84,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
         .height(Length::Fill),
     )
     .on_press(Message::Palette(PaletteMsg::Open))
-    .width(SEARCH_WIDTH)
+    .width(crate::ui::theme::scaled_px(SEARCH_WIDTH))
     .height(CONTROL_MD)
     .padding(Padding {
         left: SPACE_MD,

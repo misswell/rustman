@@ -134,6 +134,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::SettingsMsg::ClientCertificateEdit(_)
                 | crate::message::SettingsMsg::ClientCertificateCancel
         )
+        | Message::Layout(LayoutMsg::KeyPercentChanged(_))
         | Message::Response(crate::message::ResponseMsg::FailureDetailsToggled)
         | Message::Git(crate::message::GitMsg::BranchLoaded { .. })
         | Message::ModifiersChanged(_)
@@ -372,13 +373,10 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
         LayoutMsg::SidebarWidthChanged(width) => {
             state.sidebar_width = width.clamp(160.0, 600.0);
         }
-        LayoutMsg::RequestPaneResized(px) => {
-            let prefs = &mut state.window_prefs;
-            if state.horizontal_layout {
-                prefs.request_width = Some(px);
-            } else {
-                prefs.request_height = Some(px);
-            }
+        LayoutMsg::RequestWidthChanged(px) => state.window_prefs.request_width = Some(px),
+        LayoutMsg::RequestHeightChanged(px) => state.window_prefs.request_height = Some(px),
+        LayoutMsg::KeyPercentChanged(percent) => {
+            state.chrome.key_percent = Some(percent.clamp(20, 70))
         }
     }
     Task::none()

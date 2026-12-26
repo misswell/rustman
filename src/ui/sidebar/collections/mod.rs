@@ -37,7 +37,7 @@ use crate::ui::components::{
 use crate::ui::icons;
 use crate::ui::theme::{
     HAIRLINE, ICON_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT,
-    Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, text_lg, text_md, text_sm,
+    Tokens, UI_FONT_MEDIUM, line, line_md, line_sm, scaled_px, text_md, text_sm,
 };
 
 use row::{Context, Drag};
@@ -119,7 +119,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     container(
         hrow![
             text(t.tr("Collections", "集合"))
-                .size(text_lg())
+                .size(scaled_px(15.0))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),

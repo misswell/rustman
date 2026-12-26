@@ -410,7 +410,7 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
             label,
             variant,
             Size::Hero,
-            Size::Hero.min_width(),
+            crate::ui::theme::scaled_px(Size::Hero.min_width()),
         )
     };
     if tab.is_loading {

@@ -9,7 +9,7 @@ use crate::ui::theme::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconSize {
-    /// 18 px, the request meta row.
+    /// 24 px, with a smaller glyph for the request meta row.
     Compact,
     /// 24 px, inside bars.
     Small,

@@ -4,8 +4,7 @@ use iced::Element;
 
 use crate::message::{Message, RequestMsg};
 use crate::state::tabs::RequestTabState;
-use crate::ui::components::kv_table::{Actions, Row, expanded_value_editor, kv_table};
-use crate::ui::components::scroll;
+use crate::ui::components::kv_table::{Actions, Row, TableLayout, expanded_value_editor, kv_table};
 use crate::ui::theme::Tokens;
 use crate::ui::widgets::kv_table as bulk;
 
@@ -13,6 +12,7 @@ const HELP: &str =
     "Query parameters stay in sync with the URL. Type ?key=value there, or add a row here.";
 
 const ACTIONS: Actions<Message> = Actions {
+    resize: |p| Message::Layout(crate::message::LayoutMsg::KeyPercentChanged(p)),
     toggle: |i| Message::Request(RequestMsg::ParamToggled(i)),
     key: |i, s| Message::Request(RequestMsg::ParamKeyChanged(i, s)),
     value: |i, s| Message::Request(RequestMsg::ParamValueChanged(i, s)),
@@ -22,7 +22,11 @@ const ACTIONS: Actions<Message> = Actions {
     value_press: Some(|id| Message::Request(RequestMsg::ParamValueEditStarted(id))),
 };
 
-pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+pub fn view<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+    layout: TableLayout,
+) -> Element<'a, Message> {
     if let Some(content) = &tab.params_bulk {
         return bulk::bulk_panel(
             content,
@@ -57,20 +61,17 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
             }
         })
         .collect();
-    scroll::vertical(
+    kv_table(
         t,
-        kv_table(
-            t,
-            rows,
-            ACTIONS,
-            t.tr("Add parameter", "添加参数"),
-            Some(t.tr(
-                HELP,
-                "查询参数与 URL 保持同步。可在 URL 中输入 ?key=value，或在此添加一行。",
-            )),
-        ),
+        rows,
+        layout,
+        ACTIONS,
+        t.tr("Add parameter", "添加参数"),
+        Some(t.tr(
+            HELP,
+            "查询参数与 URL 保持同步。可在 URL 中输入 ?key=value，或在此添加一行。",
+        )),
     )
-    .into()
 }
 
 #[cfg(test)]
@@ -130,7 +131,7 @@ mod tests {
         ))
         .expect("software renderer");
         let mut ui = UserInterface::build(
-            view(&tab, t),
+            view(&tab, t, TableLayout::new(700.0, None)),
             Size::new(700.0, 400.0),
             Cache::default(),
             &mut renderer,

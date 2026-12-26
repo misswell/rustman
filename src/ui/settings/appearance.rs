@@ -70,8 +70,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t,
             t.tr("Layout", "布局"),
             t.tr(
-                "Where the response goes. Side by side is the default from 1280 px wide.",
-                "设置响应的位置。窗口宽度达到 1280 像素时默认左右排列。"
+                "Side by side temporarily stacks the panes when space is limited.",
+                "选择左右布局时，空间不足会临时上下排列，变宽后自动恢复。"
             ),
             layouts
         ),
