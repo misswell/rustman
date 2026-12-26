@@ -74,7 +74,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **A URL bar that grows.** Clicking into the URL field turns only that field into a wrapped, multi-line textarea, so a long address reads as a whole while you edit it. The method control stays one row high, and the field collapses back to a vertically centered single line when focus leaves. The row above it names the request: click the title to rename it in place, with the saved collection/folder path beside it.
 - **New request from the clipboard.** Right-click the **+** button: a copied cURL or HTTPie command opens as its own request in a new tab, and a bare URL becomes that tab's address.
 - **Tabs you can reorder.** Drag a tab sideways to preview its new position as neighbouring tabs slide aside. Release to save the order with the session. Closing a tab with unsaved edits offers **Save changes**, **Discard changes** or **Cancel**.
-- **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar.
+- **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar. Collections and folders remember their own expanded state, even inside a collapsed parent.
 - **Interface language.** Choose English or 简体中文 in Settings → General. RustmanX remembers the choice after restart.
 - **Portable Linux build.** No WebKitGTK, GTK or pdfium dependency, so one binary runs on Debian, Arch, NixOS, immutable distros and minimal systems. HTML responses show as readable text.
 

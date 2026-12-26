@@ -55,6 +55,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         active_tab: state.tabs.active,
         active_env_id: state.active_env().map(|e| e.id.clone()),
         expanded_env_ids: state.sidebar.env_edit_rows.keys().cloned().collect(),
+        expanded_tree_ids: state.sidebar.expanded.clone(),
         sidebar_panel: format!("{:?}", state.sidebar.panel),
         sidebar_width: state.sidebar_width,
         sidebar_collapsed: state.sidebar.collapsed,
@@ -117,6 +118,16 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.language = sess.language;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
+    // The workspace may have changed since the last session. Restore only
+    // surviving nodes, including descendants that aren't currently visible.
+    state.sidebar.expanded = state
+        .collections
+        .iter()
+        .map(|collection| &collection.id)
+        .chain(state.groups.iter().map(|folder| &folder.id))
+        .filter(|id| sess.expanded_tree_ids.contains(*id))
+        .cloned()
+        .collect();
     state.sidebar.env_edit_rows.clear();
     for env in &state.environments {
         if sess.expanded_env_ids.contains(&env.id) {

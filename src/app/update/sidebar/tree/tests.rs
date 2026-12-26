@@ -62,6 +62,68 @@ fn names(state: &AppState) -> Vec<String> {
 }
 
 #[test]
+fn restart_remembers_folders_even_under_a_collapsed_collection() {
+    use crate::domain::group::Group;
+
+    let (mut state, dir) = app();
+    let parent = Group::new("a".into(), true, "Parent".into(), 0);
+    let child = Group::new(parent.id.clone(), false, "Child".into(), 0);
+    let sibling = Group::new("a".into(), true, "Sibling".into(), 1);
+    for folder in [&parent, &child, &sibling] {
+        storage::create_group(&state.db(), folder).unwrap();
+        state.groups.push(folder.clone());
+    }
+    let click = |state: &mut AppState, id: &str| {
+        send(state, side(SidebarMsg::ItemPressed(id.into())));
+        send(state, side(SidebarMsg::ItemDragEnd));
+    };
+    click(&mut state, &parent.id);
+    click(&mut state, &child.id);
+    click(&mut state, "a");
+    crate::app::session::save_before_exit(&mut state);
+    drop(state);
+
+    let mut state = crate::app::boot::load(dir.path().to_path_buf());
+    assert!(!state.sidebar.expanded.contains("a"));
+    assert!(state.sidebar.expanded.contains("b"));
+    click(&mut state, "a");
+    let rows = model::rows(&state);
+    assert!(rows.iter().any(|row| row.id == child.id && row.is_open()));
+    assert!(
+        rows.iter()
+            .any(|row| row.id == sibling.id && !row.is_open())
+    );
+
+    click(&mut state, &parent.id);
+    crate::app::session::save_before_exit(&mut state);
+    drop(state);
+    let mut state = crate::app::boot::load(dir.path().to_path_buf());
+    assert!(state.sidebar.expanded.contains("a"));
+    assert!(!state.sidebar.expanded.contains(&parent.id));
+    click(&mut state, &parent.id);
+    assert!(state.sidebar.expanded.contains(&child.id));
+}
+
+#[test]
+fn restart_ignores_search_toggles_and_missing_tree_nodes() {
+    let (mut state, dir) = app();
+    state.sidebar.expanded.insert("removed".into());
+    send(&mut state, side(SidebarMsg::TreeSearchChanged("r1".into())));
+    send(&mut state, side(SidebarMsg::ItemPressed("a".into())));
+    send(&mut state, side(SidebarMsg::ItemDragEnd));
+    assert!(state.sidebar.search_collapsed.contains("a"));
+    crate::app::session::save_before_exit(&mut state);
+    drop(state);
+
+    let state = crate::app::boot::load(dir.path().to_path_buf());
+    assert_eq!(
+        state.sidebar.expanded,
+        std::collections::HashSet::from(["a".into(), "b".into()])
+    );
+    assert!(state.sidebar.search_collapsed.is_empty());
+}
+
+#[test]
 fn first_clone_of_an_untaken_name_gets_the_copy_suffix() {
     assert_eq!(clone_name("Get user", &["Get user"]), "Get user copy");
 }
