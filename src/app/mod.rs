@@ -305,6 +305,14 @@ impl AppState {
         self.groups = groups;
         self.requests = buckets;
         self.refresh_postman_auth();
+        if !self.sidebar.env_edit_rows.is_empty() {
+            self.sidebar
+                .env_edit_rows
+                .retain(|id, _| environments.iter().any(|env| env.id == *id));
+            for env in &environments {
+                self.sidebar.sync_env_rows(env);
+            }
+        }
         self.environments = environments;
     }
 

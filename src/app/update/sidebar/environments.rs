@@ -5,7 +5,7 @@ use rustman_core::store::Change;
 use crate::app::AppState;
 use crate::domain::environment::AppEnvironment;
 use crate::message::SidebarMsg;
-use crate::state::sidebar::{EnvEditRow, variable_rows};
+use crate::state::sidebar::EnvEditRow;
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     match msg {
@@ -29,19 +29,23 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             }]);
         }
         SidebarMsg::EnvironmentToggleEdit(id) => toggle_edit(state, id),
-        SidebarMsg::EnvironmentVarAdded(env_id)
-            if state.sidebar.env_editing.as_deref() == Some(&env_id) =>
-        {
-            state.sidebar.env_edit_rows.push(EnvEditRow::new_empty());
+        SidebarMsg::EnvironmentVarAdded(env_id) => {
+            if let Some(rows) = state.sidebar.env_edit_rows.get_mut(&env_id) {
+                rows.push(EnvEditRow::new_empty());
+            }
         }
         SidebarMsg::EnvironmentVarKeyChanged(env_id, row, key) => {
-            edit_row(state, &env_id, &row, |r| r.key = key)
+            edit_row(state, &env_id, &row, |r| {
+                r.key = key;
+                r.sync_editor();
+                true
+            })
         }
         SidebarMsg::EnvironmentVarValueAction(env_id, row, action) => {
-            edit_value(state, &env_id, &row, action)
+            edit_row(state, &env_id, &row, |r| r.perform(action))
         }
         SidebarMsg::EnvironmentVarValueHistory(env_id, row, redo) => {
-            step_value_history(state, &env_id, &row, redo)
+            edit_row(state, &env_id, &row, |r| r.step_history(redo))
         }
         SidebarMsg::EnvironmentVarRemoved(env_id, row) => remove_row(state, &env_id, &row),
         _ => {}
@@ -49,72 +53,35 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
 }
 
 fn toggle_edit(state: &mut AppState, id: String) {
-    if state.sidebar.env_editing.as_deref() == Some(&id) {
-        state.sidebar.env_editing = None;
-        state.sidebar.env_edit_rows.clear();
-        return;
+    if state.sidebar.env_edit_rows.remove(&id).is_none()
+        && let Some(env) = state.environments.iter().find(|e| e.id == id)
+    {
+        state.sidebar.open_environment(env);
     }
-    let rows = state
-        .environments
-        .iter()
-        .find(|e| e.id == id)
-        .map(|e| variable_rows(e.variables.iter(), &e.secret_keys))
-        .unwrap_or_default();
-    state.sidebar.env_editing = Some(id);
-    state.sidebar.env_edit_rows = rows;
+}
+
+fn synced_rows<'a>(state: &'a mut AppState, env_id: &str) -> Option<&'a mut Vec<EnvEditRow>> {
+    let env = state.environments.iter().find(|env| env.id == env_id)?;
+    state.sidebar.sync_env_rows(env)
 }
 
 /// Applies one row's edit to the variables it touches: the key it had and
 /// the key it has. Every other variable stays as stored, so a value a
 /// script changed meanwhile survives typing in another row.
-fn edit_row(state: &mut AppState, env_id: &str, row: &str, edit: impl FnOnce(&mut EnvEditRow)) {
-    if state.sidebar.env_editing.as_deref() != Some(env_id) {
-        return;
-    }
-    state.sidebar.sync_env_rows(&state.environments);
-    let Some(entry) = state.sidebar.env_edit_rows.iter_mut().find(|r| r.id == row) else {
-        return;
-    };
-    let before = entry.key.trim().to_owned();
-    edit(entry);
-    entry.sync_editor();
-    let after = entry.key.trim().to_owned();
-    rekey(state, env_id, &[&before, &after]);
-}
-
-/// Text-editor actions move the cursor as well as edit text. Only edits
-/// reach the stored environment; the content object itself keeps the rest.
-fn edit_value(
+fn edit_row(
     state: &mut AppState,
     env_id: &str,
     row: &str,
-    action: iced::widget::text_editor::Action,
+    edit: impl FnOnce(&mut EnvEditRow) -> bool,
 ) {
-    if state.sidebar.env_editing.as_deref() != Some(env_id) {
-        return;
-    }
-    state.sidebar.sync_env_rows(&state.environments);
-    let Some(entry) = state.sidebar.env_edit_rows.iter_mut().find(|r| r.id == row) else {
+    let Some(entry) =
+        synced_rows(state, env_id).and_then(|rows| rows.iter_mut().find(|r| r.id == row))
+    else {
         return;
     };
     let before = entry.key.trim().to_owned();
-    if !entry.perform(action) {
-        return;
-    }
-    let after = entry.key.trim().to_owned();
-    rekey(state, env_id, &[&before, &after]);
-}
-
-fn step_value_history(state: &mut AppState, env_id: &str, row: &str, redo: bool) {
-    if state.sidebar.env_editing.as_deref() != Some(env_id) {
-        return;
-    }
-    state.sidebar.sync_env_rows(&state.environments);
-    let Some(entry) = state.sidebar.env_edit_rows.iter_mut().find(|r| r.id == row) else {
-        return;
-    };
-    let before = entry.key.trim().to_owned();
-    if !entry.step_history(redo) {
+    // Cursor motion updates the editor but does not write to the store.
+    if !edit(entry) {
         return;
     }
     let after = entry.key.trim().to_owned();
@@ -122,14 +89,13 @@ fn step_value_history(state: &mut AppState, env_id: &str, row: &str, redo: bool)
 }
 
 fn remove_row(state: &mut AppState, env_id: &str, row: &str) {
-    if state.sidebar.env_editing.as_deref() != Some(env_id) {
-        return;
-    }
-    state.sidebar.sync_env_rows(&state.environments);
-    let Some(i) = state.sidebar.env_edit_rows.iter().position(|r| r.id == row) else {
+    let Some(rows) = synced_rows(state, env_id) else {
         return;
     };
-    let removed = state.sidebar.env_edit_rows.remove(i);
+    let Some(i) = rows.iter().position(|r| r.id == row) else {
+        return;
+    };
+    let removed = rows.remove(i);
     rekey(state, env_id, &[removed.key.trim()]);
 }
 
@@ -139,14 +105,12 @@ fn rekey(state: &mut AppState, env_id: &str, keys: &[&str]) {
     let Some(env) = state.environments.iter_mut().find(|e| e.id == env_id) else {
         return;
     };
+    let Some(rows) = state.sidebar.env_edit_rows.get(env_id) else {
+        return;
+    };
     for &key in keys.iter().filter(|k| !k.is_empty()) {
         env.secret_keys.remove(key);
-        match state
-            .sidebar
-            .env_edit_rows
-            .iter()
-            .find(|r| r.key.trim() == key)
-        {
+        match rows.iter().find(|r| r.key.trim() == key) {
             Some(row) => {
                 env.variables.insert(key.to_owned(), row.value.clone());
                 if row.is_secret {
@@ -181,8 +145,8 @@ mod tests {
         let _ = crate::app::update::update(state, Message::Sidebar(msg));
     }
 
-    fn row(state: &crate::app::AppState, index: usize) -> String {
-        state.sidebar.env_edit_rows[index].id.clone()
+    fn row(state: &crate::app::AppState, env_id: &str, index: usize) -> String {
+        state.sidebar.env_edit_rows[env_id][index].id.clone()
     }
 
     fn write_value(state: &mut crate::app::AppState, id: &str, row: String, value: &str) {
@@ -215,7 +179,7 @@ mod tests {
         send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
-        let first = row(&state, 0);
+        let first = row(&state, &id, 0);
         send(
             &mut state,
             SidebarMsg::EnvironmentVarKeyChanged(id.clone(), first.clone(), " base_url ".into()),
@@ -242,7 +206,7 @@ mod tests {
         send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.clone()));
         for (index, (key, value)) in vars.iter().enumerate() {
             send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
-            let r = row(&state, index);
+            let r = row(&state, &id, index);
             send(
                 &mut state,
                 SidebarMsg::EnvironmentVarKeyChanged(id.clone(), r.clone(), (*key).into()),
@@ -253,10 +217,67 @@ mod tests {
     }
 
     #[test]
+    fn expanded_environments_keep_separate_rows_and_edit_histories() {
+        let (mut state, _dir, a) = editing(&[("host", "one")]);
+        let host_a = row(&state, &a, 0);
+        send(&mut state, SidebarMsg::EnvironmentVarAdded(a.clone()));
+        let draft = row(&state, &a, 1);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let b = state.environments[1].id.clone();
+        send(&mut state, SidebarMsg::EnvironmentToggleEdit(b.clone()));
+        assert!(state.sidebar.env_edit_rows[&b].is_empty());
+        send(&mut state, SidebarMsg::EnvironmentVarAdded(b.clone()));
+        let host_b = row(&state, &b, 0);
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(b.clone(), host_b.clone(), "host".into()),
+        );
+        write_value(&mut state, &b, host_b.clone(), "two");
+        send(&mut state, SidebarMsg::EnvironmentSelected(b.clone()));
+        assert_eq!(row(&state, &a, 1), draft);
+        write_value(&mut state, &a, host_a.clone(), "changed");
+        assert_eq!(state.environments[0].variables["host"], "changed");
+        send(&mut state, SidebarMsg::EnvironmentToggleEdit(b.clone()));
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarRemoved(b.clone(), host_b),
+        );
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarValueHistory(a.clone(), host_a, false),
+        );
+        assert_eq!(state.environments[0].variables["host"], "one");
+        assert_eq!(state.environments[1].variables["host"], "two");
+        assert_eq!(row(&state, &a, 1), draft);
+        assert!(!state.sidebar.env_edit_rows.contains_key(&b));
+        assert!(state.environments[1].is_active);
+    }
+
+    #[test]
+    fn restart_restores_each_expander_including_empty_environments() {
+        let (mut state, dir, a) = editing(&[("host", "one")]);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let b = state.environments[1].id.clone();
+        send(&mut state, SidebarMsg::EnvironmentToggleEdit(b.clone()));
+        crate::app::session::save_before_exit(&mut state);
+        drop(state);
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(state.sidebar.env_edit_rows[&a][0].value, "one");
+        assert!(state.sidebar.env_edit_rows[&b].is_empty());
+        send(&mut state, SidebarMsg::EnvironmentToggleEdit(a.clone()));
+        crate::app::session::save_before_exit(&mut state);
+        drop(state);
+        let state = crate::app::boot::load(dir.path().to_path_buf());
+        assert!(!state.sidebar.env_edit_rows.contains_key(&a));
+        assert!(state.sidebar.env_edit_rows.contains_key(&b));
+        assert_eq!(state.active_env().map(|env| &env.id), Some(&a));
+    }
+
+    #[test]
     fn a_secret_flag_follows_its_row_through_value_edits_and_renames() {
         let (mut state, _dir, id) = editing(&[("pin", "4816"), ("count", "2")]);
         state.environments[0].secret_keys.insert("pin".into());
-        let pin = row(&state, 0);
+        let pin = row(&state, &id, 0);
         write_value(&mut state, &id, pin.clone(), "6391");
         assert!(state.environments[0].secret_keys.contains("pin"));
 
@@ -289,7 +310,7 @@ mod tests {
         state.environments[0]
             .variables
             .insert("session".into(), "s1".into());
-        let base = row(&state, 0);
+        let base = row(&state, &id, 0);
         write_value(&mut state, &id, base, "https://y");
         let vars = &state.environments[0].variables;
         assert_eq!(
@@ -300,9 +321,7 @@ mod tests {
             ),
             ("https://y", "fresh", "s1")
         );
-        let shown = state
-            .sidebar
-            .env_edit_rows
+        let shown = state.sidebar.env_edit_rows[&id]
             .iter()
             .any(|r| (r.key.as_str(), r.value.as_str()) == ("token", "fresh"));
         assert!(shown, "the rows show the new value");
@@ -314,7 +333,7 @@ mod tests {
     #[test]
     fn multiline_value_edits_are_persisted_verbatim() {
         let (mut state, dir, id) = editing(&[("payload", "")]);
-        let payload = row(&state, 0);
+        let payload = row(&state, &id, 0);
         let text = format!("first line\nsecond line\n{}", "long value ".repeat(300));
         send(
             &mut state,
@@ -335,7 +354,7 @@ mod tests {
     #[test]
     fn multiline_value_undo_and_redo_update_the_stored_environment() {
         let (mut state, _dir, id) = editing(&[("payload", "first\nline")]);
-        let payload = row(&state, 0);
+        let payload = row(&state, &id, 0);
         write_value(&mut state, &id, payload.clone(), "second\nline");
 
         send(
@@ -354,7 +373,7 @@ mod tests {
     #[test]
     fn a_repeated_key_is_flagged_and_takes_over_once_the_first_goes() {
         let (mut state, _dir, id) = editing(&[("a", "1"), ("a", "2")]);
-        let rows = &state.sidebar.env_edit_rows;
+        let rows = &state.sidebar.env_edit_rows[&id];
         assert!(
             !crate::state::sidebar::shadowed(rows, 0) && crate::state::sidebar::shadowed(rows, 1)
         );
@@ -362,7 +381,7 @@ mod tests {
             state.environments[0].variables["a"], "1",
             "the first row wins"
         );
-        let first = row(&state, 0);
+        let first = row(&state, &id, 0);
         send(&mut state, SidebarMsg::EnvironmentVarRemoved(id, first));
         assert_eq!(state.environments[0].variables["a"], "2");
     }
@@ -370,7 +389,7 @@ mod tests {
     #[test]
     fn a_message_for_a_removed_variable_row_never_lands_on_another() {
         let (mut state, _dir, id) = editing(&[("a", "1"), ("b", "2")]);
-        let first = row(&state, 0);
+        let first = row(&state, &id, 0);
         for _ in 0..2 {
             send(
                 &mut state,
@@ -398,7 +417,7 @@ mod tests {
         );
         send(&mut state, SidebarMsg::EnvironmentToggleEdit(first.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(first.clone()));
-        let token = row(&state, 0);
+        let token = row(&state, &first, 0);
         send(
             &mut state,
             SidebarMsg::EnvironmentVarKeyChanged(first.clone(), token, "token".into()),
@@ -434,7 +453,7 @@ mod tests {
         let id = state.environments[0].id.clone();
         send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
-        let base = row(&state, 0);
+        let base = row(&state, &id, 0);
         send(
             &mut state,
             SidebarMsg::EnvironmentVarKeyChanged(id.clone(), base.clone(), "base".into()),

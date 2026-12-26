@@ -140,12 +140,10 @@ fn delete_environment(state: &mut AppState, id: &str) -> Task<Message> {
         return Task::none();
     };
     let env = state.environments.remove(index);
-    if state.sidebar.env_editing.as_deref() == Some(id) {
-        state.sidebar.env_editing = None;
-    }
+    let rows = state.sidebar.env_edit_rows.remove(id);
     close_menu_if(state, |menu| menu == id);
     state.write(vec![Change::DeleteEnvironment { id: id.to_owned() }]);
-    offer_undo(state, Deleted::Environment { env, index })
+    offer_undo(state, Deleted::Environment { env, index, rows })
 }
 
 fn offer_undo(state: &mut AppState, item: Deleted) -> Task<Message> {
@@ -202,7 +200,14 @@ fn undo(state: &mut AppState) {
                 .or_default();
             siblings.insert(index.min(siblings.len()), *request);
         }
-        Deleted::Environment { mut env, index } => {
+        Deleted::Environment {
+            mut env,
+            index,
+            rows,
+        } => {
+            if let Some(rows) = rows {
+                state.sidebar.env_edit_rows.insert(env.id.clone(), rows);
+            }
             env.is_active &= !state.environments.iter().any(|e| e.is_active);
             state.write(vec![Change::PutEnvironment(env.clone())]);
             state

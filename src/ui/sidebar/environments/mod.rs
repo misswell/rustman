@@ -1,5 +1,5 @@
 //! Environments: one row each, the active one marked like a selection, and
-//! the open one's variables as a two-column table.
+//! each expanded environment with its own two-column table.
 
 use iced::widget::{Space, column, container, hover, row, stack, text, text_editor, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
@@ -47,10 +47,14 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         let mut list = column![].padding([SPACE_XS, 0.0]);
         for env in &state.environments {
-            list = list.push(environment_row(state, t, env));
-            if state.sidebar.env_editing.as_deref() == Some(env.id.as_str()) {
-                list = list.push(variables(t, &env.id, &state.sidebar.env_edit_rows));
+            let rows = state.sidebar.env_edit_rows.get(&env.id);
+            // Keep a stable parent per environment so opening an earlier one
+            // does not shift later editors into a different widget tree.
+            let mut section = column![environment_row(state, t, env, rows.is_some())];
+            if let Some(rows) = rows {
+                section = section.push(variables(t, &env.id, rows));
             }
+            list = list.push(section);
         }
         scroll::vertical(t, list).height(Length::Fill).into()
     };
@@ -96,8 +100,8 @@ fn environment_row<'a>(
     state: &'a AppState,
     t: &'static Tokens,
     env: &'a AppEnvironment,
+    open: bool,
 ) -> Element<'a, Message> {
-    let open = state.sidebar.env_editing.as_deref() == Some(env.id.as_str());
     if let Some(rename) = state
         .sidebar
         .renaming

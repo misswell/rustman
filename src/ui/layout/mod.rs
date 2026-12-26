@@ -886,7 +886,11 @@ mod undo_key_tests {
         };
         state.sidebar.undo = Some(Undo {
             seq: 1,
-            item: Deleted::Environment { env, index: 0 },
+            item: Deleted::Environment {
+                env,
+                index: 0,
+                rows: None,
+            },
         });
         let restores = |messages: &[Message]| {
             messages

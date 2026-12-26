@@ -328,6 +328,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     iced::widget::text_editor::Content::with_text(&globals_text);
             }
             if let Some(environment) = outcome.environment {
+                state.sidebar.sync_env_rows(&environment);
                 match state
                     .environments
                     .iter_mut()
@@ -904,6 +905,9 @@ mod response_tests {
         state.tabs.active_tab_mut().test_editor =
             make_code_editor("set_env(\"token\", \"new\")", "txt");
         state.environments = vec![env("a", true), env("b", false)];
+        for environment in &state.environments {
+            state.sidebar.open_environment(environment);
+        }
         let (generation, request) = send(&mut state);
         state.environments[0].is_active = false;
         state.environments[1].is_active = true;
@@ -913,6 +917,8 @@ mod response_tests {
             .insert("token".to_owned(), "new".to_owned());
         respond(&mut state, generation, request, Some(sent_with));
         assert_eq!(state.environments[0].variables["token"], "new");
+        assert_eq!(state.sidebar.env_edit_rows["a"][0].value, "new");
+        assert_eq!(state.sidebar.env_edit_rows["b"][0].value, "old");
         assert_eq!(
             state.environments[1].variables["token"], "old",
             "switched to after the send"

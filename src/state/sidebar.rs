@@ -297,6 +297,7 @@ pub enum Deleted {
     Environment {
         env: AppEnvironment,
         index: usize,
+        rows: Option<Vec<EnvEditRow>>,
     },
 }
 
@@ -363,8 +364,8 @@ pub struct SidebarState {
     pub context_menu: Option<String>,
     /// Last row pressed and when, for double-click-to-rename.
     pub last_press: Option<(String, Instant)>,
-    pub env_editing: Option<String>,
-    pub env_edit_rows: Vec<EnvEditRow>,
+    /// An entry marks an expanded environment, even when it has no variables.
+    pub env_edit_rows: HashMap<String, Vec<EnvEditRow>>,
     pub collapsed: bool,
     /// Collection names for files a pending commit deletes, from the last commit.
     pub git_removed_names: HashMap<String, String>,
@@ -390,21 +391,22 @@ pub struct SidebarState {
 }
 
 impl SidebarState {
-    /// Brings the open environment's rows up to date with its stored
+    pub fn open_environment(&mut self, env: &AppEnvironment) {
+        self.env_edit_rows.insert(
+            env.id.clone(),
+            variable_rows(env.variables.iter(), &env.secret_keys),
+        );
+    }
+
+    /// Brings one open environment's rows up to date with its stored
     /// variables, which a script's `set_env` may have changed: each key's
     /// first row takes the stored value, keys gone from the environment
     /// lose their rows, and new keys get one. Blank rows and later
     /// duplicates stay as typed.
-    pub fn sync_env_rows(&mut self, environments: &[AppEnvironment]) {
-        let Some(env) = self
-            .env_editing
-            .as_ref()
-            .and_then(|id| environments.iter().find(|e| &e.id == id))
-        else {
-            return;
-        };
+    pub fn sync_env_rows(&mut self, env: &AppEnvironment) -> Option<&mut Vec<EnvEditRow>> {
+        let rows = self.env_edit_rows.get_mut(&env.id)?;
         let mut seen = HashSet::new();
-        self.env_edit_rows.retain_mut(|row| {
+        rows.retain_mut(|row| {
             let key = row.key.trim();
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
@@ -422,12 +424,13 @@ impl SidebarState {
                 .filter(|(key, _)| !seen.contains(key.as_str())),
             &env.secret_keys,
         );
-        self.env_edit_rows.extend(added);
+        rows.extend(added);
+        Some(rows)
     }
 }
 
 /// Editor rows for `variables`, sorted by name.
-pub fn variable_rows<'a>(
+fn variable_rows<'a>(
     variables: impl Iterator<Item = (&'a String, &'a String)>,
     secret_keys: &BTreeSet<String>,
 ) -> Vec<EnvEditRow> {
@@ -457,8 +460,7 @@ impl Default for SidebarState {
             drag: None,
             context_menu: None,
             last_press: None,
-            env_editing: None,
-            env_edit_rows: Vec::new(),
+            env_edit_rows: HashMap::new(),
             collapsed: false,
             git_removed_names: HashMap::new(),
             tree_cache: RefCell::default(),

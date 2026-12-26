@@ -20,6 +20,8 @@ pub struct AppSession {
     pub active_tab: usize,
     #[serde(default)]
     pub active_env_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub expanded_env_ids: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub sidebar_panel: String,
     /// Sidebar content width in px (issue #53).

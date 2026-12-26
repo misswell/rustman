@@ -252,9 +252,15 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
         storage::save_environment(&state.db(), &env).unwrap();
         state.environments.push(env);
     }
+    for id in ["dev", "prod"] {
+        let _ = send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.into()));
+    }
     let _ = send(&mut state, SidebarMsg::EnvironmentDeleted("dev".into()));
     assert_eq!(state.environments.len(), 1);
+    assert!(!state.sidebar.env_edit_rows.contains_key("dev"));
+    assert!(state.sidebar.env_edit_rows.contains_key("prod"));
     let _ = send(&mut state, SidebarMsg::UndoDelete);
+    assert_eq!(state.sidebar.env_edit_rows.len(), 2);
     let ids: Vec<&str> = state.environments.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["dev", "prod"]);
     assert_eq!(state.environments[0].variables["token"], "dev-secret");

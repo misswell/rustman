@@ -54,6 +54,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         tabs: state.tabs.tabs.iter().map(|t| t.into()).collect(),
         active_tab: state.tabs.active,
         active_env_id: state.active_env().map(|e| e.id.clone()),
+        expanded_env_ids: state.sidebar.env_edit_rows.keys().cloned().collect(),
         sidebar_panel: format!("{:?}", state.sidebar.panel),
         sidebar_width: state.sidebar_width,
         sidebar_collapsed: state.sidebar.collapsed,
@@ -116,6 +117,12 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.language = sess.language;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
+    state.sidebar.env_edit_rows.clear();
+    for env in &state.environments {
+        if sess.expanded_env_ids.contains(&env.id) {
+            state.sidebar.open_environment(env);
+        }
+    }
     state.sidebar.collapsed = sess.sidebar_collapsed;
     state.sidebar_width = if sess.sidebar_width.is_finite() {
         sess.sidebar_width.clamp(160.0, 600.0)
