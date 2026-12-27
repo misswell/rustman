@@ -6,10 +6,11 @@ pub enum JobKind {
     OAuth,
     Graphql,
     Mock,
+    Model,
 }
 
 impl JobKind {
-    pub(crate) const COUNT: usize = 6;
+    pub(crate) const COUNT: usize = 7;
 
     pub(crate) const fn index(self) -> usize {
         match self {
@@ -19,6 +20,7 @@ impl JobKind {
             JobKind::OAuth => 3,
             JobKind::Graphql => 4,
             JobKind::Mock => 5,
+            JobKind::Model => 6,
         }
     }
 }

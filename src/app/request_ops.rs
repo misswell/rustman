@@ -342,6 +342,13 @@ fn start_request(
     let Some(active) = state.tabs.get(&tab_id) else {
         return Task::none();
     };
+    let checks = state
+        .chrome
+        .designs
+        .get(crate::state::workbench::key(active))
+        .filter(|d| d.check_on_send)
+        .cloned();
+    let english = state.language.is_english();
     let mut request = SavedRequest::from(active.to_request());
     if let Some((collection_id, _)) = &active.saved_as {
         request.collection_id.clone_from(collection_id);
@@ -441,7 +448,7 @@ fn start_request(
                                     if let Some(path) = download && outcome.response.error.is_none() {
                                         let _ = output.send(Message::App(AppMsg::DownloadSaved { tab_id: tab_id.clone(), generation, path })).await;
                                     }
-                                    HttpResult { tab_id, outcome }
+                                    HttpResult { tab_id, outcome:crate::services::contract::checked(outcome,checks,english).await }
                                 }
                                 Err(rustman_service::ServiceError::Cancelled) => return,
                                 Err(error) => send_error_result(tab_id, error.to_string()),
@@ -500,7 +507,7 @@ fn start_request(
                     }
                     result = &mut send => {
                         let result = match result {
-                            Ok(outcome) => HttpResult { tab_id, outcome },
+                            Ok(outcome) => HttpResult { tab_id, outcome:crate::services::contract::checked(outcome,checks,english).await },
                             Err(rustman_service::ServiceError::Cancelled) => return,
                             Err(error) => send_error_result(tab_id, error.to_string()),
                         };

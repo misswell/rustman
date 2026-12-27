@@ -1,6 +1,7 @@
 //! The app's services. Most now live in workspace crates; the re-exports keep
 //! the `crate::services::*` paths stable.
 
+pub mod contract;
 pub mod files;
 pub mod format;
 pub mod source;

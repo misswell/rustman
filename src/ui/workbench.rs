@@ -1,3 +1,4 @@
+mod models;
 use std::fmt::Write as _;
 
 use crate::app::AppState;
@@ -33,6 +34,7 @@ pub fn bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     for (target, label) in [
         (Page::Debug, t.tr("Debug", "调试")),
         (Page::Design, t.tr("Design", "接口设计")),
+        (Page::Models, t.tr("Models", "请求与响应模型")),
         (Page::Cases, t.tr("Cases", "接口用例")),
         (Page::Mock, "Mock"),
         (Page::Library, t.tr("Docs", "文档中心")),
@@ -165,12 +167,40 @@ pub fn document(tab: &RequestTabState, d: &Design, t: &Tokens) -> String {
         doc,
         "\nBody · {:?}\n\nHTTP {}",
         tab.body_type,
-        if d.status.is_empty() {
+        if d.fallback.status.is_empty() {
             "200"
         } else {
-            &d.status
+            &d.fallback.status
         }
     );
+    for (name, model) in std::iter::once((t.tr("Request", "请求").to_owned(), &d.request)).chain(
+        d.expectations().map(|r| {
+            (
+                format!("HTTP {} {}", r.code().unwrap_or_default(), r.name),
+                &r.model,
+            )
+        }),
+    ) {
+        if model.params.is_empty() && model.schema.is_empty() {
+            continue;
+        }
+        let _ = writeln!(doc, "\n## {name} · {:?}\n", model.format);
+        for f in &model.params {
+            let _ = writeln!(
+                doc,
+                "- {:?} · {} · {} {} · {}",
+                f.source,
+                f.key,
+                f.kind.name(),
+                if f.required {
+                    t.tr("required", "必填")
+                } else {
+                    t.tr("optional", "可选")
+                },
+                f.note
+            );
+        }
+    }
     doc
 }
 
@@ -219,7 +249,18 @@ pub fn page<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                     ]
                     .align_y(Alignment::Center),
                 )
-                .push(scroll::horizontal(t, stages))
+                .push(scroll::horizontal(
+                    t,
+                    stages.push(
+                        button(
+                            t,
+                            t.tr("Edit models", "编辑请求与响应模型"),
+                            Variant::Secondary,
+                            Size::Regular,
+                        )
+                        .on_press(msg(Action::Select(Page::Models))),
+                    ),
+                ))
                 .push(input(
                     t,
                     t.tr(
@@ -389,81 +430,7 @@ pub fn page<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                 }
             }
         }
-        Page::Mock => {
-            content=content.push(heading(t,t.tr("Local Mock","本地 Mock")))
-                .push(note(t,t.tr("Only the example you enter is served on this computer. Closing this tab stops the endpoint.","仅在本机返回你填写的示例。关闭标签即停止服务，请勿填写真实凭据。")));
-            let live = matches!(tab.workbench.mock, Mock::Live(_));
-            if let Mock::Live(url) = &tab.workbench.mock {
-                content = content
-                    .push(text(url).size(text_sm()).font(MONO).color(t.status.success))
-                    .push(
-                        row![
-                            button(
-                                t,
-                                t.tr("Copy URL", "复制地址"),
-                                Variant::Secondary,
-                                Size::Regular
-                            )
-                            .on_press(msg(Action::CopyMock)),
-                            button(
-                                t,
-                                t.tr("Open in Debug", "新建调试请求"),
-                                Variant::Secondary,
-                                Size::Regular
-                            )
-                            .on_press(msg(Action::TryMock)),
-                            button(t, t.tr("Stop", "停止"), Variant::Ghost, Size::Regular)
-                                .on_press(msg(Action::Stop))
-                        ]
-                        .spacing(SPACE_MD),
-                    );
-            }
-            content = content
-                .push(hairline(t))
-                .push(
-                    row![
-                        note(t, t.tr("Status", "状态码")),
-                        container(input(t, "200", &d.status, Action::Status)).width(90),
-                        note(t, t.tr("Delay (ms)", "延时 (ms)")),
-                        container(input(t, "0", &d.delay, Action::Delay)).width(100)
-                    ]
-                    .spacing(SPACE_MD)
-                    .align_y(Alignment::Center),
-                )
-                .push(heading(t, t.tr("Example response", "响应示例")))
-                .push(editor(
-                    tab,
-                    t,
-                    t.tr(
-                        "Enter JSON or text. Leave blank for an empty response.",
-                        "输入 JSON 或文本，留空将返回空正文",
-                    ),
-                    200.,
-                ))
-                .push(note(
-                    t,
-                    t.tr(
-                        "JSON or text · 32 KiB max. Restart to apply edits.",
-                        "支持 JSON 或文本，最多 32 KiB。修改后重新启动生效。",
-                    ),
-                ))
-                .push(
-                    button(
-                        t,
-                        if live {
-                            t.tr("Restart", "重新启动")
-                        } else {
-                            t.tr("Start Mock", "启动 Mock")
-                        },
-                        Variant::Primary,
-                        Size::Large,
-                    )
-                    .on_press_maybe(
-                        (!matches!(tab.workbench.mock, Mock::Starting))
-                            .then_some(msg(Action::Start)),
-                    ),
-                );
-        }
+        Page::Models | Page::Mock => return models::page(state, t),
     }
     scroll::vertical(t, content.width(Length::Fill))
         .height(Length::Fill)

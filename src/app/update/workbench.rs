@@ -1,3 +1,4 @@
+mod models;
 use crate::app::AppState;
 use crate::domain::collection::SavedRequest;
 use crate::jobs::JobKind;
@@ -8,13 +9,14 @@ use iced::widget::text_editor;
 use rustman_core::text::head_capped;
 
 // These are notes and authored fixtures, not another response store.
-const EXAMPLE_LIMIT: usize = 32 * 1024;
+const EXAMPLE_LIMIT: usize = workbench::models::TEXT_LIMIT;
 const NOTES_LIMIT: usize = 4096;
 
 pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
     let t = state.tokens();
     let tab = state.tabs.active_tab();
     match action {
+        Action::Model(msg) => return models::handle(state, msg),
         Action::New(_) | Action::WebSocket => {
             super::finish_title_edit(state);
             state.chrome.open_menu = None;
@@ -43,13 +45,6 @@ pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
             state.tabs.reveal_active();
             super::finish_title_edit(state);
             state.chrome.open_menu = None;
-            let design = get(state);
-            let editor = match page {
-                Page::Mock => Some(&design.example),
-                Page::Design => Some(&design.description),
-                _ => None,
-            }
-            .map(|s| Box::new(text_editor::Content::with_text(s)));
             let tab = state.tabs.active_tab_mut();
             tab.pre_request_editor.lose_focus();
             tab.test_editor.lose_focus();
@@ -63,7 +58,7 @@ pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
                 view.stage = None;
             }
             view.page = page;
-            view.editor = editor;
+            models::refresh(state);
         }
         Action::SaveAs => {
             state.chrome.open_menu = None;
@@ -80,7 +75,7 @@ pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
             }
         }
         Action::Notes(action) => {
-            let example = tab.workbench.page == Page::Mock;
+            let example = matches!(tab.workbench.page, Page::Mock | Page::Models);
             let limit = if example { EXAMPLE_LIMIT } else { NOTES_LIMIT };
             if matches!(&action,text_editor::Action::Edit(text_editor::Edit::Paste(s)) if s.len()>limit)
             {
@@ -100,20 +95,13 @@ pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
             }
             let value = editor.text();
             if value.len() > limit {
-                let design = get(state);
-                let before = if example {
-                    &design.example
-                } else {
-                    &design.description
-                };
-                state.tabs.active_tab_mut().workbench.editor =
-                    Some(Box::new(text_editor::Content::with_text(before)));
+                models::refresh(state);
                 state.status_message = Some(format!(
                     "{} {limit} B",
                     t.tr("Text too large · limit", "文本超出上限")
                 ));
             } else if example {
-                edit(state).example = value;
+                models::set_text(state, value);
             } else {
                 edit(state).description = value;
             }
@@ -178,8 +166,18 @@ pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
         }
         Action::AddCase => return add_case(state),
         Action::Run(id) => return open_runner(state, id),
-        Action::Status(s) => edit(state).status = head_capped(&s, 12).to_owned(),
-        Action::Delay(s) => edit(state).delay = head_capped(&s, 12).to_owned(),
+        Action::Status(ref s) | Action::Delay(ref s) => {
+            let id = tab.workbench.panel.selected.clone();
+            models::invalidate(state);
+            if let Some(r) = edit(state).reply_mut(&id) {
+                let target = if matches!(action, Action::Status(_)) {
+                    &mut r.status
+                } else {
+                    &mut r.delay
+                };
+                *target = head_capped(s, 12).to_owned();
+            }
+        }
         Action::Start => return start(state),
         Action::Stop => {
             let tab = state.tabs.active_tab_mut();
@@ -356,29 +354,20 @@ fn open_runner(state: &mut AppState, id: String) -> Task<Message> {
 fn start(state: &mut AppState) -> Task<Message> {
     use futures_util::SinkExt as _;
     let t = state.tokens();
-    let design = get(state);
-    let status = if design.status.is_empty() {
-        Some(200)
-    } else {
-        design.status.parse::<u16>().ok()
-    };
-    let delay = if design.delay.is_empty() {
-        Some(0)
-    } else {
-        design.delay.parse::<u64>().ok()
-    };
-    let (Some(status @ 200..=599), Some(delay @ 0..=30000)) = (status, delay) else {
+    let design = state
+        .chrome
+        .designs
+        .get(workbench::key(state.tabs.active_tab()))
+        .cloned()
+        .unwrap_or_default();
+    if design.fallback.code().is_none() || design.fallback.delay_ms().is_none() {
         state.status_message = Some(
             t.tr(
-                "Invalid status (200–599) or delay (0–30000 ms)",
+                "HTTP 200–599 · 0–30000 ms",
                 "状态码应为 200–599，延时应为 0–30000 ms",
             )
             .into(),
         );
-        return Task::none();
-    };
-    let body = design.example.clone();
-    if body.len() > EXAMPLE_LIMIT {
         return Task::none();
     }
     let tab = state.tabs.active_tab_mut();
@@ -395,7 +384,7 @@ fn start(state: &mut AppState) -> Task<Message> {
                     result,
                 })
             };
-            let result = serve(status, delay, body, cancel, |url| out.send(notify(Ok(url)))).await;
+            let result = serve(design, cancel, |url| out.send(notify(Ok(url)))).await;
             if let Err(e) = result {
                 let _ = out.send(notify(Err(format!("Mock error · {e}")))).await;
             }
@@ -403,46 +392,23 @@ fn start(state: &mut AppState) -> Task<Message> {
     ))
 }
 
-// Each activation gets an ephemeral port and a fresh route. No catch-all,
-// proxy, request capture, cookie handling or file access.
+// Each activation gets an ephemeral port and a fresh private path prefix.
+// No proxy, request log, persistent cookie jar or file access.
 async fn serve<F: Future<Output = Result<(), iced::futures::channel::mpsc::SendError>>>(
-    status: u16,
-    delay: u64,
-    body: String,
+    design: std::sync::Arc<workbench::Design>,
     cancel: tokio_util::sync::CancellationToken,
     ready: impl FnOnce(String) -> F,
 ) -> std::io::Result<()> {
-    use axum::{
-        Router,
-        http::{StatusCode, header},
-        routing::any,
-    };
+    let plan = tokio::task::spawn_blocking(move || {
+        crate::services::contract::mock::Plan::compile(&design)
+    })
+    .await
+    .map_err(std::io::Error::other)?
+    .map_err(std::io::Error::other)?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
     let route = format!("/mock/{}", uuid::Uuid::new_v4());
     let url = format!("http://{}{route}", listener.local_addr()?);
-    let status = StatusCode::from_u16(status).map_err(std::io::Error::other)?;
-    let mime = if serde_json::from_str::<serde_json::Value>(&body).is_ok() {
-        "application/json"
-    } else {
-        "text/plain; charset=utf-8"
-    };
-    let body = axum::body::Bytes::from(body);
-    let app = Router::new().route(
-        &route,
-        any(move || async move {
-            if delay > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            }
-            (
-                status,
-                [
-                    (header::CONTENT_TYPE, mime),
-                    (header::CACHE_CONTROL, "no-store"),
-                ],
-                body,
-            )
-        }),
-    );
+    let app = plan.router(route, cancel.clone());
     if cancel.is_cancelled() || ready(url).await.is_err() {
         return Ok(());
     }
@@ -494,7 +460,7 @@ mod tests {
                 std::sync::Arc::new("a".repeat(EXAMPLE_LIMIT + 1)),
             ))),
         );
-        assert!(get(&state).example.is_empty());
+        assert!(get(&state).fallback.example.is_empty());
         let tab = state.tabs.active_tab_mut();
         let tab_id = tab.id.clone();
         let (generation, token) = tab.jobs.start(JobKind::Mock);
@@ -558,6 +524,19 @@ mod tests {
                 &mut state,
                 Action::Notes(text_editor::Action::Edit(text_editor::Edit::Insert('A'))),
             );
+            use crate::state::workbench::models::{Edit, RuleEdit, TermEdit};
+            action(&mut state, Action::Model(Edit::AddRule));
+            action(
+                &mut state,
+                Action::Model(Edit::Rule(
+                    0,
+                    RuleEdit::Term(0, TermEdit::Key("code".into())),
+                )),
+            );
+            action(&mut state, Action::Status("404".into()));
+            action(&mut state, Action::Model(Edit::OpenResponses));
+            action(&mut state, Action::Model(Edit::AddField));
+            action(&mut state, Action::Model(Edit::Auto(true)));
             action(&mut state, Action::Select(Page::Cases));
             state
                 .tabs
@@ -578,8 +557,13 @@ mod tests {
         let d = get(&state);
         assert_eq!(d.stage, Stage::Testing);
         assert_eq!(d.description, "好");
-        assert_eq!(d.example, "A");
-        assert_eq!(d.status, "202");
+        assert_eq!(d.fallback.example, "A");
+        assert_eq!(d.fallback.status, "202");
+        assert_eq!(d.rules[0].terms[0].key, "code");
+        assert_eq!(d.rules[0].target, d.replies[0].id);
+        assert_eq!(d.replies[0].model.params.len(), 1);
+        assert_eq!(d.replies[0].status, "404");
+        assert!(d.check_on_send);
         assert_eq!(d.fields["Path.id"], state.chrome.dictionary["id"]);
         assert!(matches!(state.tabs.active_tab().workbench.mock, Mock::Off));
         let cases = &state.requests[d.case_collection.as_ref().unwrap()];
@@ -597,6 +581,66 @@ mod tests {
     }
 
     #[test]
+    fn parameters_fill_gaps_and_undo_together() {
+        use crate::services::contract::Payload;
+        use crate::state::workbench::models::{Edit, Field, Kind, Source};
+        let dir = TempDir::new("model-fill");
+        let mut state = crate::app::scratch_state(dir.path().to_owned());
+        let url = "https://example.test/orders/:id?before=keep";
+        let tab = state.tabs.active_tab_mut();
+        tab.set_url(url.into());
+        tab.params = crate::domain::request::sync_params_from_url(url, &[]);
+        tab.headers.push(KeyValue {
+            key: "X-Source".into(),
+            value: "manual".into(),
+            ..KeyValue::new_empty()
+        });
+        action(&mut state, Action::Select(Page::Models));
+        let mut fields =
+            Payload::request(&SavedRequest::from(state.tabs.active_tab().to_request()))
+                .infer(Default::default())
+                .unwrap();
+        let id = fields.iter_mut().find(|f| f.key == "id").unwrap();
+        id.required = true;
+        id.kind = Kind::Integer;
+        id.example = "42".into();
+        for (source, key, sample) in [
+            (Source::Header, "x-source", "new"),
+            (Source::Query, "page", "2"),
+            (Source::Query, "before", "replacement"),
+            (Source::Form, "zip", "123"),
+            (Source::Cookie, "lang", "en"),
+        ] {
+            fields.push(Field {
+                source,
+                key: key.into(),
+                example: sample.into(),
+                required: true,
+                ..Default::default()
+            });
+        }
+        edit(&mut state).request.params = fields;
+        action(&mut state, Action::Model(Edit::Fill));
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.url, "https://example.test/orders/42?before=keep&page=2");
+        assert_eq!(tab.headers.len(), 2);
+        assert_eq!(tab.headers[0].value, "manual");
+        assert_eq!(tab.body_type, BodyType::UrlEncoded);
+        assert_eq!(tab.form_fields[0].value, "123");
+        assert_eq!(tab.headers[1].key, "Cookie");
+        assert_eq!(tab.headers[1].value, "lang=en");
+        Payload::request(&SavedRequest::from(tab.to_request()))
+            .check(&get(&state).request)
+            .unwrap();
+        let _ = update(&mut state, Message::Request(RequestMsg::Undo));
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.url, url);
+        assert!(tab.form_fields.is_empty() && tab.cookies.is_empty());
+        assert_eq!(tab.headers.len(), 1);
+        assert_eq!(tab.body_type, BodyType::None);
+    }
+
+    #[test]
     fn request_summary_and_markdown_omit_values_and_fixtures() {
         let mut tab = crate::state::tabs::RequestTabState::new();
         tab.set_url(
@@ -611,7 +655,10 @@ mod tests {
         tab.reset_body_editor("secret-body");
         let d = Design {
             heading: "Find order /orders/{id}".into(),
-            example: "secret-example".into(),
+            fallback: workbench::models::Reply {
+                example: "secret-example".into(),
+                ..Default::default()
+            },
             ..Design::default()
         };
         let doc = crate::ui::workbench::document(&tab, &d, crate::ui::theme::Tokens::for_theme(0));
@@ -647,8 +694,8 @@ mod tests {
         use iced_runtime::Action::Output;
         let dir = TempDir::new("local-mock");
         let mut state = crate::app::scratch_state(dir.path().to_owned());
-        edit(&mut state).example = r#"{"ok":true}"#.into();
-        edit(&mut state).delay = "5".into();
+        edit(&mut state).fallback.example = r#"{"ok":true}"#.into();
+        edit(&mut state).fallback.delay = "5".into();
         let source = state.tabs.active_tab().id.clone();
         let task = handle(&mut state, Action::Start);
         let mut listener = iced_runtime::task::into_stream(task).unwrap();
@@ -680,6 +727,9 @@ mod tests {
                     );
                     action(&mut state, Action::Snippet("print(response.status)"));
                     let saved = save(&mut state);
+                    edit(&mut state).check_on_send = true;
+                    edit(&mut state).fallback.model.schema =
+                        r#"{"type":"object","required":["ok"]}"#.into();
                     let exercise = async {
                         let task = update(&mut state, Message::Request(RequestMsg::Send));
                         let mut messages = iced_runtime::task::into_stream(task).unwrap();
@@ -691,7 +741,12 @@ mod tests {
                         let tab = state.tabs.active_tab();
                         assert_eq!(tab.response.as_ref().unwrap().body, r#"{"ok":true}"#);
                         assert!(tab.script_error.is_none(), "{:?}", tab.script_error);
-                        assert!(tab.test_results.first().is_some_and(|test| test.passed));
+                        assert_eq!(tab.test_results.len(), 3);
+                        assert!(
+                            tab.test_results.iter().all(|test| test.passed),
+                            "{:?}",
+                            tab.test_results
+                        );
                         assert!(!tab.script_logs.is_empty());
                         assert!(tab.response_texts.request.source().contains("/mock/"));
                         action(&mut state, Action::Run(saved));

@@ -7,6 +7,7 @@ use iced::widget::text_editor;
 use serde::{Deserialize, Serialize};
 
 use super::tabs::RequestTabState;
+pub mod models;
 use crate::app::AppState;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,6 +15,7 @@ pub enum Page {
     #[default]
     Debug,
     Design,
+    Models,
     Cases,
     Mock,
     Library,
@@ -36,9 +38,14 @@ pub struct Design {
     pub description: String,
     pub case_collection: Option<String>,
     pub heading: String,
-    pub status: String,
-    pub example: String,
-    pub delay: String,
+    // Preserve beta.50's top-level status/example/delay on disk.
+    #[serde(flatten)]
+    pub fallback: models::Reply,
+    pub request: models::Model,
+    pub request_example: String,
+    pub replies: Vec<models::Reply>,
+    pub rules: Vec<models::Rule>,
+    pub check_on_send: bool,
     pub fields: BTreeMap<String, String>,
 }
 
@@ -52,6 +59,7 @@ pub type Designs = BTreeMap<String, Arc<Design>>;
 #[derive(Default)]
 pub struct Workspace {
     pub page: Page,
+    pub panel: models::Panel,
     pub editor: Option<Box<text_editor::Content>>,
     pub mock: Mock,
     pub case_name: String,
@@ -75,6 +83,7 @@ pub enum Mock {
 #[derive(Debug, Clone)]
 pub enum Action {
     Select(Page),
+    Model(models::Edit),
     New(crate::domain::request::BodyType),
     WebSocket,
     SaveAs,
@@ -117,6 +126,7 @@ pub enum Action {
 impl Action {
     pub fn persistent(&self) -> bool {
         match self {
+            Self::Model(edit) => edit.persistent(),
             Self::Notes(action) => action.is_edit(),
             Self::Filter(_)
             | Self::StageFilter(_)
