@@ -63,6 +63,9 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 
 ### Interface
 
+- **Local API workbench.** Start with POST JSON, GraphQL or WebSocket. Open an HTTP tab to design an API, document fields, save cases and serve a local Mock. Search Docs by lifecycle stage and reuse Dictionary entries. See the [local walkthrough in Chinese](docs/APIPOST_LOCAL.md).
+- **Debug and run.** Apply path parameters, insert pre-request and test snippets, and inspect the request summary, cookies and script console. Run a saved API, folder, collection or case suite from the same workspace. Large text bodies over 512 KiB open with a preview and an option to edit the whole buffer.
+
 - **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview or Electron. Imported Postman JavaScript runs in the bounded local QuickJS helper described under Scripting.
 - **Finding requests.** Unnamed tabs and the Save dialog suggest the last URL path segment, falling back to the host. A typed name takes priority. Search collections by name, HTTP method or URL. Clearing the search restores the previous folder expansion.
 - **Reading responses.** Maximize the response to hide the request editor temporarily. Formatted JSON masks common credential fields and folds strings longer than 120 characters. Use the display controls to reveal values or expand strings for this response. Tree and Diff keep credentials masked. Raw, Copy body and Save can include original sensitive values. Masking depends on JSON field names and does not cover arbitrary text.

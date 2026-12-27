@@ -141,11 +141,12 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 # HTTP client
 reqwest.workspace = true
+# Local, opt-in mock endpoints use the same HTTP stack as the MCP service.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 
-# Async runtime (trimmed: task/select/sync/fs only — net, io, signal and
-# process come transitively only if someone actually needs them)
+# Async runtime, including TCP for the on-demand loopback Mock listener.
 async-trait = "0.1"
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "fs"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "fs", "net"] }
 # Cooperative cancellation for background jobs (CancellationToken)
 tokio-util.workspace = true
 futures-util.workspace = true
@@ -161,7 +162,7 @@ rustman-service.workspace = true
 rustman-store.workspace = true
 
 # Serialisation
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 
 # The SQLite connection the app holds

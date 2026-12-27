@@ -295,35 +295,20 @@ fn icon_btn(
 
 fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
-    let active_env = state.environments.iter().find(|e| e.is_active);
-    let collection = active_tab.saved_as.as_ref().and_then(|(id, _)| {
-        state
-            .collections
-            .iter()
-            .find(|collection| collection.id == *id)
-    });
-    let (globals, _) =
-        rustman_core::variables::Variables::parse_lines(&state.global_variables_editor.text());
-    let url_bar = request::url_bar::view(
-        active_tab,
-        active_env,
-        collection,
-        &globals,
-        state.chrome.open_menu,
-        t,
-    );
-
     // Any *currently visible* code editor having focus means Cmd+Z/Cmd+Shift+Z
     // should stay scoped to that editor's own undo/redo, not the app-level
     // request undo stack. See `AppState::any_visible_code_editor_focused` for
     // why this can't just OR every editor's has_keyboard_focus() together
     // regardless of which tab is showing — a hidden editor's focus flag goes
     // stale and never clears once you've typed in it.
+    let debugging = active_tab.workbench.page == crate::state::workbench::Page::Debug;
     let history = |redo: bool, message: RequestMsg| {
-        (!state.code_editor_keeps_history_key(redo)).then_some(Message::Request(message))
+        (debugging && !state.code_editor_keeps_history_key(redo))
+            .then_some(Message::Request(message))
     };
-    let undo_delete = (state.sidebar.undo.is_some() && !state.any_visible_code_editor_focused())
-        .then_some(Message::Sidebar(SidebarMsg::UndoDelete));
+    let undo_delete =
+        (debugging && state.sidebar.undo.is_some() && !state.any_visible_code_editor_focused())
+            .then_some(Message::Sidebar(SidebarMsg::UndoDelete));
 
     // App shortcuts belong to the main window, not to whatever modal is on
     // top of it: Ctrl+Tab must not switch tabs behind an open dialog.
@@ -340,18 +325,53 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                     crate::ui::start::view(t)
                 ]
             } else {
-                column![
-                    tab_bar::multi_tab_bar(state, !custom_frame(state), t),
-                    meta_bar::view(state, t),
-                    url_bar,
-                    panes(state, t)
-                ]
+                let mut work = column![tab_bar::multi_tab_bar(state, !custom_frame(state), t)];
+                if !active_tab.is_websocket() {
+                    work = work.push(
+                        container(crate::ui::workbench::bar(state, t))
+                            .id(crate::ui::workbench::BAR_ID),
+                    );
+                }
+                work = work.push(meta_bar::view(state, t));
+                if !active_tab.is_websocket()
+                    && active_tab.workbench.page != crate::state::workbench::Page::Debug
+                {
+                    work.push(crate::ui::workbench::page(state, t))
+                } else {
+                    let mut globals = Default::default();
+                    let mut collection = None;
+                    if active_tab.url.contains("{{") && !active_tab.is_websocket() {
+                        globals = rustman_core::variables::Variables::parse_lines(
+                            &state.global_variables_editor.text(),
+                        )
+                        .0;
+                        collection = active_tab
+                            .saved_as
+                            .as_ref()
+                            .and_then(|(id, _)| state.collections.iter().find(|c| c.id == *id));
+                    }
+                    work.push(request::url_bar::view(
+                        active_tab,
+                        state.active_env(),
+                        collection,
+                        &globals,
+                        state.chrome.open_menu,
+                        t,
+                    ))
+                    .push(panes(state, t))
+                }
             }
             .spacing(0)
             .height(Length::Fill),
             history(false, RequestMsg::Undo),
             history(true, RequestMsg::Redo),
-            Message::Request(RequestMsg::Send),
+            if debugging {
+                Message::Request(RequestMsg::Send)
+            } else {
+                Message::Workbench(crate::state::workbench::Action::Select(
+                    crate::state::workbench::Page::Debug,
+                ))
+            },
         )
         .on_idle_undo(undo_delete)
         .untracked(&UNTRACKED_INPUTS)
@@ -513,7 +533,8 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens, width: f32) -> Element<'
         RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t, table),
         RequestTab::Body => request::body::view(tab, t),
         RequestTab::Auth => request::auth::view(tab, &state.oauth.profiles),
-        RequestTab::Scripts => request::scripts::view(tab),
+        RequestTab::Path => crate::ui::workbench::path_view(tab, t),
+        RequestTab::Scripts => request::scripts::view(tab, t),
         RequestTab::Network => request::network::view(tab, t),
         RequestTab::WebSocket => request::websocket::view(tab),
     };

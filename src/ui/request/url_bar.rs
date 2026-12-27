@@ -67,7 +67,11 @@ pub fn view<'a>(
             ws_action(tab, t)
         } else {
             send_or_cancel(tab, t)
-        });
+        })
+        .push(
+            button(t, t.tr("Save", "保存"), Variant::Secondary, Size::Hero)
+                .on_press(Message::Request(RequestMsg::SaveRequest)),
+        );
     let mut outer = column![bar];
     if let Some(preview) = expanded_url(tab, env, collection, globals, ws, t) {
         outer = outer.push(preview);

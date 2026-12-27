@@ -5,12 +5,14 @@ use crate::state::tabs::RequestTabState;
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::theme::Tokens;
 
-const TABS: [(ResponseTab, &str); 5] = [
+const TABS: [(ResponseTab, &str); 7] = [
     (ResponseTab::Body, "Body"),
     (ResponseTab::Headers, "Headers"),
     (ResponseTab::Performance, "Performance"),
     (ResponseTab::Cookies, "Cookies"),
     (ResponseTab::Tests, "Tests"),
+    (ResponseTab::Request, "Request"),
+    (ResponseTab::Console, "Console"),
 ];
 
 /// The bar with the pane's tabs; `trailing` goes at its end.
@@ -24,6 +26,8 @@ pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
                     ResponseTab::Performance => t.tr(label, "性能"),
                     ResponseTab::Cookies => t.tr(label, "Cookie"),
                     ResponseTab::Tests => t.tr(label, "测试"),
+                    ResponseTab::Request => t.tr(label, "请求概览"),
+                    ResponseTab::Console => t.tr(label, "控制台"),
                 },
                 Message::Response(ResponseMsg::TabSelected(kind.clone())),
             )
@@ -49,7 +53,8 @@ fn count(tab: &RequestTabState, kind: &ResponseTab) -> usize {
                 .count()
         }),
         ResponseTab::Tests => tab.test_results.len(),
-        ResponseTab::Body | ResponseTab::Performance => 0,
+        ResponseTab::Console => tab.script_logs.len(),
+        ResponseTab::Body | ResponseTab::Request | ResponseTab::Performance => 0,
     }
 }
 

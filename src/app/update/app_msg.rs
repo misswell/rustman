@@ -105,6 +105,7 @@ pub(super) fn build_viewer(t: &mut RequestTabState) -> Task<Message> {
 pub(super) fn focus_url_bar(state: &mut AppState) -> Task<Message> {
     super::finish_title_edit(state);
     state.tabs.reveal_active();
+    state.tabs.active_tab_mut().workbench.page = crate::state::workbench::Page::Debug;
     // Code editors keep their own focus flag (they take no part in iced's
     // focus operations) and only drop it on an outside click. Moving focus
     // by keyboard must blur them explicitly, or the body editor keeps
@@ -276,6 +277,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if let Some(error) = outcome.response.error.clone() {
                 tab.sse.fail(error);
             }
+            tab.response_texts
+                .request
+                .set(crate::ui::response::report::request_summary(
+                    &outcome.request,
+                    &outcome.url,
+                ));
             let preview = Preview::of(&outcome.response);
             tab.set_response(outcome.response, timeout_ms);
             if tab.body_type == crate::domain::request::BodyType::GraphQL

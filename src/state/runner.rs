@@ -3,6 +3,10 @@
 pub struct RunnerState {
     pub collection_id: Option<String>,
     pub folder_id: Option<String>,
+    pub request_id: Option<String>,
+    pub starting: bool,
+    pub result_page: usize,
+    pub history_page: usize,
     pub environment_id: Option<String>,
     pub iterations: String,
     pub delay_ms: String,
@@ -22,11 +26,25 @@ pub struct RunnerState {
     pub error: Option<String>,
 }
 
+impl RunnerState {
+    pub fn busy(&self) -> bool {
+        self.starting
+            || self
+                .run
+                .as_ref()
+                .map_or(self.run_id.is_some(), |run| run.status == "running")
+    }
+}
+
 impl Default for RunnerState {
     fn default() -> Self {
         Self {
             collection_id: None,
             folder_id: None,
+            request_id: None,
+            starting: false,
+            result_page: 0,
+            history_page: 0,
             environment_id: None,
             iterations: "1".to_owned(),
             delay_ms: "0".to_owned(),

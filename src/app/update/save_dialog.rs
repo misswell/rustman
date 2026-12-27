@@ -19,6 +19,13 @@ pub(super) fn save(state: &mut AppState) -> Task<Message> {
     if let Some((request_id, placement)) = current_placement(state, &tab_id) {
         return save_request(state, &tab_id, request_id, placement);
     }
+    save_as(state)
+}
+
+pub(super) fn save_as(state: &mut AppState) -> Task<Message> {
+    super::finish_title_edit(state);
+    let tab = state.tabs.active_tab();
+    let tab_id = tab.id.clone();
     let name = tab.display_name().to_owned();
     state.save_dialog = Some(SaveDialog {
         tab_id,

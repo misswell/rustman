@@ -209,6 +209,12 @@ pub(super) fn close_tab(state: &mut AppState, id: &str) {
 }
 
 fn send(state: &mut AppState, download: bool) -> Task<Message> {
+    if state.tabs.active_tab().workbench.page != crate::state::workbench::Page::Debug {
+        return super::workbench::handle(
+            state,
+            crate::state::workbench::Action::Select(crate::state::workbench::Page::Debug),
+        );
+    }
     if state.tabs.active_tab().url.trim().is_empty() {
         return Task::none();
     }
@@ -389,6 +395,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::UrlChanged(v) => {
             // The bar editor already holds this text; rebuilding it here
             // would reset the cursor on every keystroke.
+            tab.workbench.path_values.clear();
             tab.url = v;
             tab.params = sync_params_from_url(&tab.url, &tab.params);
             tab.modified = true;
@@ -502,7 +509,15 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 // A format still running would overwrite what was just typed.
                 tab.jobs.cancel(JobKind::Format);
             }
+            let large_paste = matches!(&msg, iced_code_editor::Message::Paste(s) if s.len()>crate::consts::VIEWER_PAGE_BYTES);
             let task = tab.body_editor.update(&msg);
+            if content_changed {
+                tab.body_preview = if large_paste {
+                    crate::state::tabs::body_preview(&tab.body_editor.content())
+                } else {
+                    None
+                };
+            }
             // Keep the editor's language in step with what the buffer now holds.
             //
             // The syntax is otherwise fixed at construction, so pasting or typing
@@ -1424,6 +1439,8 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.upload_progress = None;
             tab.sse.cancel();
         }
+        RequestMsg::CommentToggle if tab.workbench.page != crate::state::workbench::Page::Debug => {
+        }
         RequestMsg::CommentToggle => return toggle_comments(tab),
         RequestMsg::ToggleDigestPassVisibility => {
             tab.show_digest_pass = !tab.show_digest_pass;
@@ -1455,11 +1472,15 @@ fn toggle_comments(tab: &mut RequestTabState) -> Task<Message> {
             tab.replace_body_text(toggled)
                 .map(|m| Message::Request(RequestMsg::BodyEdited(m)))
         }
-        RequestTab::Scripts if tab.test_editor.has_keyboard_focus() => {
+        RequestTab::Scripts
+            if tab.workbench.post_script && tab.test_editor.has_keyboard_focus() =>
+        {
             tab.modified = true;
             toggle(&mut tab.test_editor).map(|m| Message::Request(RequestMsg::TestScriptEdited(m)))
         }
-        RequestTab::Scripts if tab.pre_request_editor.has_keyboard_focus() => {
+        RequestTab::Scripts
+            if !tab.workbench.post_script && tab.pre_request_editor.has_keyboard_focus() =>
+        {
             tab.modified = true;
             toggle(&mut tab.pre_request_editor)
                 .map(|m| Message::Request(RequestMsg::PreRequestScriptEdited(m)))

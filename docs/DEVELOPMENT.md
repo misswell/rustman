@@ -81,6 +81,14 @@ Side effects never run inline in the reducer. They go out as `Task::perform(futu
 
 Background jobs are superseded, not raced. `JobManager::start` cancels the slot's previous token, bumps the generation, and hands back a new token. When a result lands, the handler drops it unless the generation still matches. That is how a second Send on the same tab cancels the first, and how a late result of a cancelled request, parse or format is thrown away.
 
+### Local workbench
+
+`state/workbench.rs` separates transient, per-tab page state from local design data. The two optional session fields hold a dictionary and request designs. A draft is keyed by tab ID until first save. Save As copies the notes and fixture and drops the link to the original case collection. Session snapshots share authored text through `Arc` and omit entries with no matching request or tab. The normal store thread writes the snapshot. These notes, fixtures and dictionary stay out of collection serialization and Git. Cases are regular saved requests in a separate collection, with their own IDs, so collection-level settings must be configured there.
+
+`app/update/workbench.rs` starts a per-tab Mock with an explicit action. Axum binds to an ephemeral IPv4 loopback port with a unique route, serves a bounded example, then shuts down on stop, replacement or tab disposal. Session restore never starts a listener. Opening the URL creates a fresh draft. Runner tasks refresh their shared service snapshot through the store queue before resolving IDs and never broaden a missing single-request scope. The current and historical result lists render 25 rows per page.
+
+The view constructs only the active page. For text, JSON, XML and HTML request bodies exceeding `VIEWER_PAGE_BYTES`, the initial preview is a UTF-8 prefix up to 2 KiB. Send, Save and full editing use the original buffer. Response paging remains separate.
+
 ### Sending a request
 
 `request_ops::send_request` builds the tab's draft and active environment, then calls `Service::send_draft`. The service runs the global and request pre-request scripts, resolves `{{variables}}`, checks the network policy, executes through `Runner`, runs the test scripts against what was sent, persists environment changes and appends history. The task still owns the tab's `JobManager` token, so a second Send cancels the first and a stale generation is dropped when its outcome arrives.

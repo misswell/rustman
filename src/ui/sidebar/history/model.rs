@@ -30,6 +30,8 @@ struct Key {
     today: NaiveDate,
     width_bits: u32,
     scale_bits: u32,
+    filter: String,
+    failures: bool,
 }
 
 impl Key {
@@ -66,13 +68,35 @@ impl HistoryCache {
     pub fn sync(&mut self, state: &AppState) -> &[Line] {
         let today = Local::now().date_naive();
         let width = state.sidebar_width;
-        if !self
-            .key
-            .as_ref()
-            .is_some_and(|k| k.matches(&state.history, today, width))
-        {
-            self.lines = lines(&state.history, today, width);
+        if !self.key.as_ref().is_some_and(|k| {
+            k.matches(&state.history, today, width)
+                && k.filter == state.sidebar.history_filter
+                && k.failures == state.sidebar.history_failures
+        }) {
+            let filter = state.sidebar.history_filter.trim().to_lowercase();
+            let failures = state.sidebar.history_failures;
+            self.lines = if filter.is_empty() && !failures {
+                lines(&state.history, today, width)
+            } else {
+                let matches: Vec<_> = state
+                    .history
+                    .iter()
+                    .filter(|entry| {
+                        (!failures || entry.status <= 0 || entry.status >= 400)
+                            && (filter.is_empty()
+                                || entry.method.to_lowercase().contains(&filter)
+                                || entry.status.to_string().contains(&filter)
+                                || rustman_core::secrets::redact_url(&entry.url)
+                                    .to_lowercase()
+                                    .contains(&filter))
+                    })
+                    .cloned()
+                    .collect();
+                lines(&matches, today, width)
+            };
             self.key = Some(Key {
+                filter: state.sidebar.history_filter.clone(),
+                failures,
                 len: state.history.len(),
                 newest: state
                     .history

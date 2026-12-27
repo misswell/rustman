@@ -15,3 +15,4 @@ pub mod tree_label;
 #[cfg(feature = "self-update")]
 pub mod update_chip;
 pub mod widgets;
+pub mod workbench;

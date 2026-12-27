@@ -22,6 +22,10 @@ pub struct AppSession {
     pub active_env_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub expanded_env_ids: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub designs: super::workbench::Designs,
+    #[serde(default, skip_serializing_if = "super::workbench::dictionary_empty")]
+    pub dictionary: super::workbench::Dictionary,
     /// Includes open folders hidden under a collapsed parent.
     #[serde(default, skip_serializing_if = "std::collections::HashSet::is_empty")]
     pub expanded_tree_ids: std::collections::HashSet<String>,

@@ -38,12 +38,49 @@ pub fn sync_tab(tab: &mut RequestTabState, cookies: &[rustman_http::CookieRecord
 /// What the tab bar's copy action takes for the page currently showing.
 pub fn copy_text(tab: &RequestTabState) -> String {
     match tab.active_response_tab {
+        ResponseTab::Request => tab.response_texts.request.source().to_owned(),
+        ResponseTab::Console => crate::state::console::full_text(&tab.script_logs),
         ResponseTab::Headers => tab.response_texts.headers.source().to_owned(),
         ResponseTab::Performance => tab.response_texts.performance.source().to_owned(),
         ResponseTab::Cookies => tab.response_texts.cookies.source().to_owned(),
         ResponseTab::Tests => tab.response_texts.tests.source().to_owned(),
         ResponseTab::Body => tab.response_body_for_copy(),
     }
+}
+
+// Keep the service's resolved route but never retain userinfo, fragments,
+// header values, raw payloads or query values in a second display buffer.
+pub fn request_summary(req: &crate::domain::collection::SavedRequest, url: &str) -> String {
+    use rustman_core::text::head_capped;
+    if url.is_empty() {
+        return String::new();
+    }
+    let address = url.split(['?', '#']).next().unwrap_or_default();
+    let address = address
+        .split_once("://")
+        .map(|(scheme, rest)| {
+            let (host, tail) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = host.rsplit('@').next().unwrap_or_default();
+            format!("{scheme}://{host}/{tail}")
+        })
+        .unwrap_or_default();
+    let mut report = format!(
+        "{} {}\n\nBody · {:?}\n",
+        req.method.as_str(),
+        head_capped(&address, 2048),
+        req.body_type
+    );
+    for (label, rows) in [("Query", &req.params), ("Headers", &req.headers)] {
+        let _ = writeln!(report, "\n{label}");
+        for row in rows
+            .iter()
+            .filter(|p| p.enabled && !p.key.is_empty())
+            .take(100)
+        {
+            let _ = writeln!(report, "  {}  ·  •••", head_capped(&row.key, 128));
+        }
+    }
+    report
 }
 
 pub fn headers_text(tab: &RequestTabState, t: &Tokens) -> String {

@@ -56,6 +56,8 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         active_env_id: state.active_env().map(|e| e.id.clone()),
         expanded_env_ids: state.sidebar.env_edit_rows.keys().cloned().collect(),
         expanded_tree_ids: state.sidebar.expanded.clone(),
+        designs: crate::state::workbench::snapshot(state),
+        dictionary: state.chrome.dictionary.clone(),
         sidebar_panel: format!("{:?}", state.sidebar.panel),
         sidebar_width: state.sidebar_width,
         sidebar_collapsed: state.sidebar.collapsed,
@@ -110,6 +112,8 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
 /// ranges their controls allow, so a hand-edited or corrupt session can't
 /// boot into an unusable layout.
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
+    state.chrome.designs.clone_from(&sess.designs);
+    state.chrome.dictionary.clone_from(&sess.dictionary);
     state.theme_idx = sess.theme_idx.min(crate::ui::theme::THEMES.len() - 1);
     state.follow_system = sess.follow_system;
     state.last_dark_theme = sess.last_dark_theme;

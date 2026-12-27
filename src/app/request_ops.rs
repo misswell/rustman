@@ -57,6 +57,7 @@ fn fail_before_sending(state: &mut AppState, tab_id: &str, error: String) {
         return;
     };
     tab.jobs.cancel(JobKind::Request);
+    tab.response_texts.request.set("");
     tab.is_loading = false;
     tab.upload_progress = None;
     tab.set_response(
@@ -355,6 +356,7 @@ fn start_request(
     tab.download_saved = None;
     tab.sse.begin();
     tab.response = None;
+    tab.response_texts.request.set("");
     tab.test_results.clear();
     tab.script_error = None;
     tab.graphql_diagnostics.clear();
@@ -639,6 +641,7 @@ pub(crate) fn save_request(
     {
         tab.invalidate_graphql_context();
     }
+    crate::state::workbench::bind(&mut state.chrome.designs, tab, &request_id);
     tab.saved_as = Some((placement.collection_id.clone(), request_id.clone()));
     tab.last_edit = None;
     // Saved once the write is queued; one that fails marks the tab unsaved

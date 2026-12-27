@@ -60,27 +60,67 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn search<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    use crate::ui::components::icon_button::{IconSize, icon_button};
-    use crate::ui::widgets::shortcut_guard::guard_input;
-
-    let query = &state.sidebar.tree_search;
-    let input = guard_input(
-        iced::widget::text_input(t.tr("Name, method or URL", "搜索名称、方法或 URL"), query)
-            .on_input(|q| Message::Sidebar(SidebarMsg::TreeSearchChanged(q)))
-            .size(text_sm())
-            .padding([SPACE_XS, SPACE_MD])
-            .style(move |_, s| crate::ui::components::field::field(t, s)),
+    use crate::ui::components::{
+        icon_button::{IconSize, icon_button},
+        tooltip::tooltip,
+    };
+    let expand = if state.sidebar.tree_search.trim().is_empty() {
+        state.sidebar.expanded.is_empty()
+    } else {
+        !state.sidebar.search_collapsed.is_empty()
+    };
+    let toggle = tooltip(
+        t,
+        icon_button(
+            t,
+            if expand {
+                icons::chevron_down()
+            } else {
+                icons::chevron_up()
+            },
+            IconSize::Compact,
+        )
+        .on_press(Message::Sidebar(SidebarMsg::TreeExpandAll(expand))),
+        if expand {
+            t.tr("Expand all", "全部展开")
+        } else {
+            t.tr("Collapse all", "全部收起")
+        },
+        None,
     );
-    let mut bar = hrow![icons::search().size(ICON_SM).color(t.text_muted), input]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center)
-        .padding([SPACE_MD, SPACE_LG]);
-    if !query.is_empty() {
-        bar = bar.push(icon_button(t, icons::close(), IconSize::Compact).on_press(
-            Message::Sidebar(SidebarMsg::TreeSearchChanged(String::new())),
-        ));
-    }
-    bar.into()
+    let locate = tooltip(
+        t,
+        icon_button(t, icons::arrow_right(), IconSize::Compact).on_press_maybe(
+            state
+                .tabs
+                .active_tab()
+                .saved_as
+                .as_ref()
+                .map(|_| Message::Sidebar(SidebarMsg::LocateRequest)),
+        ),
+        t.tr("Locate current request", "定位当前接口"),
+        None,
+    );
+    let toolbar = hrow![
+        text(t.tr("APIs", "全部接口"))
+            .size(text_sm())
+            .color(t.text_muted),
+        iced::widget::Space::new().width(Length::Fill),
+        locate,
+        toggle
+    ]
+    .align_y(Alignment::Center)
+    .padding([0.0, SPACE_LG]);
+    column![
+        super::search(
+            t,
+            t.tr("Name, method or URL", "搜索名称、方法或 URL"),
+            &state.sidebar.tree_search,
+            SidebarMsg::TreeSearchChanged
+        ),
+        toolbar
+    ]
+    .into()
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -193,10 +233,14 @@ fn blocks<'a>(
     // even scrolled away: they hold the focused field and the gesture.
     let keep =
         |id: &str| cx.menu == Some(id) || state.sidebar.drag.as_ref().is_some_and(|d| d.item == id);
-    let kept: Vec<usize> = (0..lines.len())
-        .filter(|&i| keep(&lines[i].row.id))
-        .map(|i| i / BLOCK)
-        .collect();
+    let kept: Vec<usize> = if cx.menu.is_none() && state.sidebar.drag.is_none() {
+        Vec::new()
+    } else {
+        (0..lines.len())
+            .filter(|&i| keep(&lines[i].row.id))
+            .map(|i| i / BLOCK)
+            .collect()
+    };
     let rename_block = rename_index.map(|i| i / BLOCK);
     let expanded = rename_index.map(|i| (i, rename_height - row_height()));
     let near = blocks_near(

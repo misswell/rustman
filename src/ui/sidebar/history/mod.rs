@@ -24,7 +24,46 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let body = if state.history.is_empty() {
         empty_state(t)
     } else {
-        list(state, t)
+        let failed = state.sidebar.history_failures;
+        column![
+            super::search(
+                t,
+                t.tr("Method, URL or status", "搜索方法、URL 或状态码"),
+                &state.sidebar.history_filter,
+                SidebarMsg::HistoryFilter
+            ),
+            container(
+                row![
+                    button(
+                        t,
+                        t.tr("All", "全部"),
+                        if failed {
+                            Variant::Ghost
+                        } else {
+                            Variant::Secondary
+                        },
+                        Size::Compact
+                    )
+                    .on_press(Message::Sidebar(SidebarMsg::HistoryFailures(false))),
+                    button(
+                        t,
+                        t.tr("Errors", "仅失败"),
+                        if failed {
+                            Variant::Secondary
+                        } else {
+                            Variant::Ghost
+                        },
+                        Size::Compact
+                    )
+                    .on_press(Message::Sidebar(SidebarMsg::HistoryFailures(true)))
+                ]
+                .spacing(SPACE_XS)
+            )
+            .padding([0.0, SPACE_MD]),
+            list(state, t)
+        ]
+        .height(Length::Fill)
+        .into()
     };
     column![header(state, t), hairline(t), body]
         .height(Length::Fill)
@@ -32,7 +71,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let clear = button(t, t.tr("Clear", "清除"), Variant::Ghost, Size::Compact).on_press_maybe(
+    let clear = button(
+        t,
+        t.tr("Clear all", "全部清除"),
+        Variant::Ghost,
+        Size::Compact,
+    )
+    .on_press_maybe(
         (!state.history.is_empty()).then_some(Message::Sidebar(SidebarMsg::ClearHistory)),
     );
     container(
@@ -64,6 +109,9 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
 fn list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let mut cache = state.sidebar.history_cache.borrow_mut();
     let lines = cache.sync(state);
+    if lines.is_empty() {
+        return super::no_matches(t);
+    }
     let rows = lines.iter().map(|line| match line {
         model::Line::Day(label) => day_header(t, label),
         model::Line::Entry(entry) => entry_row(t, entry),

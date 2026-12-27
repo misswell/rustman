@@ -300,6 +300,7 @@ pub struct RequestTabState {
     pub params: Vec<KeyValue>,
     pub body_type: BodyType,
     pub body_editor: CodeEditor,
+    pub body_preview: Option<(usize, String)>,
     pub uploads: UploadSelection,
     pub pending_upload: Option<uuid::Uuid>,
     pub upload_progress: Option<rustman_http::UploadProgress>,
@@ -422,6 +423,7 @@ pub struct RequestTabState {
     pub ws: WsState,
     pub saved_as: Option<(String, String)>,
     pub jobs: JobManager,
+    pub workbench: super::workbench::Workspace,
     pub undo: Vec<EditSnapshot>,
     pub redo: Vec<EditSnapshot>,
     pub last_edit: Option<EditKind>,
@@ -955,6 +957,7 @@ impl RequestTabState {
     /// to replace it doubles the cost of opening a tab.
     fn from_parts(text: EditorText<'_>) -> Self {
         Self {
+            workbench: Default::default(),
             id: uuid::Uuid::new_v4().to_string(),
             title: "New Request".to_owned(),
             method: HttpMethod::Get,
@@ -966,6 +969,7 @@ impl RequestTabState {
             param_value_editor: None,
             params: Vec::new(),
             body_type: BodyType::None,
+            body_preview: body_preview(text.body),
             body_editor: make_code_editor(text.body, text.body_syntax),
             graphql_variables_editor: make_code_editor(text.graphql_variables, "json"),
             graphql_schema: None,
@@ -1060,6 +1064,7 @@ impl RequestTabState {
     /// is correct there. Per-keystroke typing must NOT go through here: it
     /// performs into the existing editor so the cursor survives.
     pub fn set_url(&mut self, url: String) {
+        self.workbench.path_values.clear();
         self.url = url;
         self.url_editor = text_editor::Content::with_text(&self.url);
     }
@@ -1388,6 +1393,7 @@ impl RequestTabState {
         } else {
             iced_code_editor::IndentStyle::Spaces(4)
         };
+        self.body_preview = body_preview(text);
         let mut ed = make_code_editor(text, syntax);
         ed.set_indent_style(indent);
         self.body_editor = ed;
@@ -1398,6 +1404,7 @@ impl RequestTabState {
     /// [`BODY_PASTE_LIMIT`] by rebuilding the editor behind an undo
     /// checkpoint, as an import does.
     pub fn replace_body_text(&mut self, text: String) -> iced::Task<iced_code_editor::Message> {
+        self.body_preview = None;
         if text.is_empty() {
             self.reset_body_editor(&text);
             return iced::Task::none();
@@ -1563,6 +1570,7 @@ impl RequestTabState {
     pub fn reload_saved(&mut self, req: &SavedRequest) {
         let old = std::mem::replace(self, Self::from_saved(req));
         self.id = old.id;
+        self.workbench = old.workbench;
         self.active_request_tab = old.active_request_tab;
         self.active_response_tab = old.active_response_tab;
         self.response = old.response;
@@ -1997,6 +2005,17 @@ pub fn has_json_shape(content: &str) -> bool {
         (trimmed.as_bytes().first(), trimmed.as_bytes().last()),
         (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']'))
     )
+}
+
+// The canvas editor shapes the whole request. Avoid doing that on every
+// tab switch. The editable buffer stays intact for Send, Save and Format.
+pub fn body_preview(text: &str) -> Option<(usize, String)> {
+    (text.len() > VIEWER_PAGE_BYTES).then(|| {
+        (
+            text.len(),
+            rustman_core::text::head_capped(text, 2048).to_owned(),
+        )
+    })
 }
 
 /// Create a themed CodeEditor for the given content and syntax.

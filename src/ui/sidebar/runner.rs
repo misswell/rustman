@@ -25,6 +25,7 @@ impl fmt::Display for Choice {
 }
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
     let collections: Vec<_> = state
         .collections
         .iter()
@@ -43,7 +44,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         || {
             vec![Choice {
                 id: String::new(),
-                name: "Entire collection".to_owned(),
+                name: t.tr("Entire collection", "整个集合").to_owned(),
             }]
         },
         |collection_id| folder_choices(state, collection_id),
@@ -61,7 +62,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .or_else(|| folders.first().cloned());
     let mut environments = vec![Choice {
         id: String::new(),
-        name: "Active environment".to_owned(),
+        name: t.tr("Active environment", "当前环境").to_owned(),
     }];
     environments.extend(state.environments.iter().map(|environment| Choice {
         id: environment.id.clone(),
@@ -86,18 +87,27 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .as_ref()
         .is_some_and(|run| run.status == "running" && run.paused);
     let start = button(
-        text(if running { "Running…" } else { "Start run" })
-            .size(crate::ui::theme::scaled_px(12.0)),
+        text(if state.runner.busy() {
+            t.tr("Running…", "运行中…")
+        } else {
+            t.tr("Start run", "开始运行")
+        })
+        .size(crate::ui::theme::scaled_px(12.0)),
     )
     .padding([6, 10])
     .style(button::primary);
-    let start = if running || collections.is_empty() {
+    let start = if state.runner.busy() || collections.is_empty() {
         start
     } else {
         start.on_press(Message::Sidebar(SidebarMsg::Runner(RunnerMsg::Start)))
     };
     let pause = button(
-        text(if paused { "Resume" } else { "Pause" }).size(crate::ui::theme::scaled_px(12.0)),
+        text(if paused {
+            t.tr("Resume", "继续")
+        } else {
+            t.tr("Pause", "暂停")
+        })
+        .size(crate::ui::theme::scaled_px(12.0)),
     )
     .padding([6, 10])
     .style(button::secondary);
@@ -110,7 +120,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         pause
     };
-    let cancel = button(text("Cancel").size(crate::ui::theme::scaled_px(12.0)))
+    let cancel = button(text(t.tr("Cancel", "取消")).size(crate::ui::theme::scaled_px(12.0)))
         .padding([6, 10])
         .style(button::secondary);
     let cancel = if running {
@@ -118,24 +128,26 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         cancel
     };
-    let choose_data = button(text("Choose data").size(crate::ui::theme::scaled_px(12.0)))
-        .padding([5, 8])
-        .style(button::secondary)
-        .on_press(Message::Sidebar(SidebarMsg::Runner(
-            RunnerMsg::ChooseDataFile,
-        )));
-    let clear_data = button(text("Clear").size(crate::ui::theme::scaled_px(12.0)))
+    let choose_data =
+        button(text(t.tr("Choose data", "导入测试数据")).size(crate::ui::theme::scaled_px(12.0)))
+            .padding([5, 8])
+            .style(button::secondary)
+            .on_press(Message::Sidebar(SidebarMsg::Runner(
+                RunnerMsg::ChooseDataFile,
+            )));
+    let clear_data = button(text(t.tr("Clear", "清除")).size(crate::ui::theme::scaled_px(12.0)))
         .padding([5, 8])
         .style(button::secondary)
         .on_press(Message::Sidebar(SidebarMsg::Runner(
             RunnerMsg::ClearDataFile,
         )));
-    let clear_history = button(text("Clear run history").size(crate::ui::theme::scaled_px(12.0)))
-        .padding([5, 8])
-        .style(button::secondary)
-        .on_press(Message::Sidebar(SidebarMsg::Runner(
-            RunnerMsg::ClearHistory,
-        )));
+    let clear_history =
+        button(text(t.tr("Clear run history", "清除记录")).size(crate::ui::theme::scaled_px(12.0)))
+            .padding([5, 8])
+            .style(button::secondary)
+            .on_press(Message::Sidebar(SidebarMsg::Runner(
+                RunnerMsg::ClearHistory,
+            )));
     let data_controls: Element<'_, Message> = if let Some(name) = &state.runner.data_file_name {
         column![
             text(name)
@@ -175,20 +187,23 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .size(crate::ui::theme::scaled_px(11.0))
             .color(Palette::text_muted()),
         );
-        for result in &run.results {
-            results = results.push(result_view(result));
-        }
+        results = results.push(result_page(run, state.runner.result_page, false, t));
         if run.status != "running" {
             let summary = run.summary();
             results = results.push(
                 container(
                     text(format!(
-                        "Final summary · {}/{} passed · {} failed · {} tests, {} failed · {} ms",
+                        "{} · {}/{} {} · {} {} · {} {} · {} {} · {} ms",
+                        t.tr("Final summary", "最终结果"),
                         summary.passed,
                         summary.requests,
+                        t.tr("passed", "通过"),
                         summary.failed,
+                        t.tr("failed", "失败"),
                         summary.tests,
+                        t.tr("tests", "断言"),
                         summary.tests_failed,
+                        t.tr("failed", "失败"),
                         summary.duration_ms
                     ))
                     .size(crate::ui::theme::scaled_px(11.0))
@@ -214,7 +229,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
     let mut history = column![
         row![
-            text("Past runs")
+            text(t.tr("Past runs", "历史运行"))
                 .size(crate::ui::theme::scaled_px(13.0))
                 .color(Palette::text()),
             iced::widget::Space::new().width(Length::Fill),
@@ -225,7 +240,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     .spacing(5);
     if state.runner.history.is_empty() {
         history = history.push(
-            text("No completed runs saved yet.")
+            text(t.tr("No completed runs saved yet.", "暂无已完成的运行。"))
                 .size(crate::ui::theme::scaled_px(10.0))
                 .color(Palette::text_subtle()),
         );
@@ -266,47 +281,55 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                     ))
                     .size(crate::ui::theme::scaled_px(11.0))
                     .color(Palette::text_muted()),
-                    row![
-                        button(text("JSON").size(crate::ui::theme::scaled_px(10.0)))
+                    crate::ui::components::scroll::horizontal(
+                        t,
+                        row![
+                            button(text("JSON").size(crate::ui::theme::scaled_px(10.0)))
+                                .padding([4, 7])
+                                .style(button::secondary)
+                                .on_press(Message::Sidebar(SidebarMsg::Runner(
+                                    RunnerMsg::ExportReport(
+                                        rustman_service::report::ReportFormat::Json
+                                    )
+                                ))),
+                            button(text("HTML").size(crate::ui::theme::scaled_px(10.0)))
+                                .padding([4, 7])
+                                .style(button::secondary)
+                                .on_press(Message::Sidebar(SidebarMsg::Runner(
+                                    RunnerMsg::ExportReport(
+                                        rustman_service::report::ReportFormat::Html
+                                    )
+                                ))),
+                            button(text("JUnit").size(crate::ui::theme::scaled_px(10.0)))
+                                .padding([4, 7])
+                                .style(button::secondary)
+                                .on_press(Message::Sidebar(SidebarMsg::Runner(
+                                    RunnerMsg::ExportReport(
+                                        rustman_service::report::ReportFormat::Junit
+                                    )
+                                ))),
+                            button(
+                                text(t.tr("Rerun failed", "重跑失败项"))
+                                    .size(crate::ui::theme::scaled_px(10.0))
+                            )
                             .padding([4, 7])
                             .style(button::secondary)
-                            .on_press(Message::Sidebar(SidebarMsg::Runner(
-                                RunnerMsg::ExportReport(
-                                    rustman_service::report::ReportFormat::Json
+                            .on_press_maybe(
+                                (summary.failed > 0 && !state.runner.busy()).then_some(
+                                    Message::Sidebar(SidebarMsg::Runner(RunnerMsg::RerunFailed(
+                                        run.id.clone()
+                                    )))
                                 )
-                            ))),
-                        button(text("HTML").size(crate::ui::theme::scaled_px(10.0)))
-                            .padding([4, 7])
-                            .style(button::secondary)
-                            .on_press(Message::Sidebar(SidebarMsg::Runner(
-                                RunnerMsg::ExportReport(
-                                    rustman_service::report::ReportFormat::Html
-                                )
-                            ))),
-                        button(text("JUnit").size(crate::ui::theme::scaled_px(10.0)))
-                            .padding([4, 7])
-                            .style(button::secondary)
-                            .on_press(Message::Sidebar(SidebarMsg::Runner(
-                                RunnerMsg::ExportReport(
-                                    rustman_service::report::ReportFormat::Junit
-                                )
-                            ))),
-                        button(text("Rerun failed").size(crate::ui::theme::scaled_px(10.0)))
-                            .padding([4, 7])
-                            .style(button::secondary)
-                            .on_press_maybe((summary.failed > 0).then_some(Message::Sidebar(
-                                SidebarMsg::Runner(RunnerMsg::RerunFailed(run.id.clone()))
-                            ))),
-                    ]
-                    .spacing(5),
+                            ),
+                        ]
+                        .spacing(5)
+                    ),
                 ]
                 .spacing(5),
             )
             .padding([6, 5]),
         );
-        for result in &run.results {
-            history = history.push(result_view(result));
-        }
+        history = history.push(result_page(run, state.runner.history_page, true, t));
     }
     if let Some(entry) = &state.runner.response_detail
         && let Some(response) = &entry.response
@@ -331,23 +354,63 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         );
     }
 
-    container(scrollable(
+    let scope: Element<'_, Message> = if let Some(id) = &state.runner.request_id {
+        let name = state
+            .runner
+            .collection_id
+            .as_ref()
+            .and_then(|cid| state.requests.get(cid))
+            .and_then(|items| items.iter().find(|r| &r.id == id))
+            .map_or(t.tr("Unavailable", "接口不可用"), |r| r.name.as_str());
         column![
-            text("Collection Runner")
-                .size(crate::ui::theme::scaled_px(16.0))
-                .color(Palette::text()),
+            text(t.tr("Single API · saved version", "单接口 · 已保存的版本"))
+                .size(crate::ui::theme::text_sm())
+                .color(t.text_muted),
+            text(name)
+                .size(crate::ui::theme::text_md())
+                .color(t.accent_text),
+            crate::ui::components::button::button(
+                t,
+                t.tr("Switch to collection", "切换到集合运行"),
+                crate::ui::components::button::Variant::Secondary,
+                crate::ui::components::button::Size::Compact
+            )
+            .on_press_maybe((!state.runner.busy()).then_some(Message::Sidebar(
+                SidebarMsg::Runner(RunnerMsg::ClearRequest)
+            )))
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        column![
             pick_list(collections, selected_collection, |choice| {
                 Message::Sidebar(SidebarMsg::Runner(RunnerMsg::CollectionSelected(choice.id)))
             })
-            .placeholder("Choose a collection")
+            .placeholder(t.tr("Choose a collection", "选择集合"))
             .style(styles::pick_list)
             .width(Length::Fill),
             pick_list(folders, selected_folder, |choice| {
                 Message::Sidebar(SidebarMsg::Runner(RunnerMsg::FolderSelected(choice.id)))
             })
-            .placeholder("Entire collection")
+            .placeholder(t.tr("Entire collection", "整个集合"))
             .style(styles::pick_list)
             .width(Length::Fill),
+        ]
+        .spacing(8)
+        .into()
+    };
+    let field_title = |label: &'static str| {
+        text(label)
+            .size(crate::ui::theme::text_caption())
+            .width(Length::Fill)
+            .color(t.text_muted)
+    };
+    container(scrollable(
+        column![
+            text(t.tr("Collection Runner", "自动化测试"))
+                .size(crate::ui::theme::scaled_px(16.0))
+                .color(Palette::text()),
+            scope,
             pick_list(environments, Some(selected_environment), |choice| {
                 Message::Sidebar(SidebarMsg::Runner(RunnerMsg::EnvironmentSelected(
                     choice.id,
@@ -355,6 +418,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             })
             .style(styles::pick_list)
             .width(Length::Fill),
+            row![
+                field_title(t.tr("Loops", "轮次")),
+                field_title(t.tr("Delay ms", "间隔 ms")),
+                field_title(t.tr("Parallel", "并发"))
+            ]
+            .spacing(6),
             row![
                 guard_input(
                     text_input("1", &state.runner.iterations)
@@ -380,12 +449,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             ]
             .spacing(6),
             checkbox(state.runner.stop_on_error)
-                .label("Stop on first failure")
+                .label(t.tr("Stop on first failure", "遇到失败立即停止"))
                 .on_toggle(|value| Message::Sidebar(SidebarMsg::Runner(
                     RunnerMsg::StopOnErrorToggled(value)
                 ))),
             data_controls,
-            row![start, pause, cancel].spacing(8),
+            crate::ui::components::scroll::horizontal(t, row![start, pause, cancel].spacing(8)),
             error,
             results,
             history,
@@ -439,9 +508,10 @@ fn folder_choices(state: &AppState, collection_id: &str) -> Vec<Choice> {
         }
     }
 
+    let t = state.tokens();
     let mut choices = vec![Choice {
         id: String::new(),
-        name: "Entire collection".to_owned(),
+        name: t.tr("Entire collection", "整个集合").to_owned(),
     }];
     walk(
         &state.groups,
@@ -454,7 +524,50 @@ fn folder_choices(state: &AppState, collection_id: &str) -> Vec<Choice> {
     choices
 }
 
-fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
+// Polls replace the live run as a whole. Keep the rendered widgets bounded
+// even for long data-driven runs, while reports still cover every iteration.
+fn result_page<'a>(
+    run: &'a rustman_service::RunState,
+    page: usize,
+    history: bool,
+    t: &'static crate::ui::theme::Tokens,
+) -> Element<'a, Message> {
+    const PAGE: usize = 25;
+    let last = run.results.len().saturating_sub(1) / PAGE;
+    let page = page.min(last);
+    let mut content = column![].spacing(4);
+    if last > 0 {
+        let go =
+            |page| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::ResultPage { history, page }));
+        content = content.push(
+            row![
+                button(text(t.tr("Prev", "上一页")).size(crate::ui::theme::text_sm()))
+                    .style(button::secondary)
+                    .on_press_maybe(page.checked_sub(1).map(go)),
+                text(format!("{} / {}", page + 1, last + 1)).size(crate::ui::theme::text_sm()),
+                button(text(t.tr("Next", "下一页")).size(crate::ui::theme::text_sm()))
+                    .style(button::secondary)
+                    .on_press_maybe((page < last).then(|| go(page + 1)))
+            ]
+            .align_y(iced::Alignment::Center)
+            .spacing(8),
+        );
+    }
+    content
+        .extend(
+            run.results
+                .iter()
+                .skip(page * PAGE)
+                .take(PAGE)
+                .map(|r| result_view(r, t)),
+        )
+        .into()
+}
+
+fn result_view<'a>(
+    result: &'a rustman_service::RunResult,
+    t: &'static crate::ui::theme::Tokens,
+) -> Element<'a, Message> {
     let passed = result.error.is_none()
         && result.script_error.is_none()
         && result.tests_failed == 0
@@ -479,8 +592,10 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
                     Palette::error()
                 }),
             text(format!(
-                "{status} · iteration {} · {} ms",
-                result.iteration, result.duration_ms
+                "{status} · {} {} · {} ms",
+                t.tr("iteration", "轮次"),
+                result.iteration,
+                result.duration_ms
             ))
             .size(crate::ui::theme::scaled_px(10.0))
             .color(Palette::text_subtle()),
@@ -490,8 +605,11 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
             .size(crate::ui::theme::scaled_px(12.0))
             .color(Palette::text()),
         text(format!(
-            "{} tests passed · {} failed",
-            result.tests_passed, result.tests_failed
+            "{} {} · {} {}",
+            result.tests_passed,
+            t.tr("tests passed", "断言通过"),
+            result.tests_failed,
+            t.tr("failed", "失败")
         ))
         .size(crate::ui::theme::scaled_px(10.0))
         .color(Palette::text_muted()),
@@ -542,7 +660,7 @@ fn result_view(result: &rustman_service::RunResult) -> Element<'_, Message> {
     }
     if let Some(history_id) = &result.history_id {
         details = details.push(
-            button(text("View response").size(crate::ui::theme::scaled_px(10.0)))
+            button(text(t.tr("View response", "查看响应")).size(crate::ui::theme::scaled_px(10.0)))
                 .padding([3, 6])
                 .style(button::secondary)
                 .on_press(Message::Sidebar(SidebarMsg::Runner(

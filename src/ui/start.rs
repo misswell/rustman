@@ -48,6 +48,27 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     ]
     .spacing(SPACE_LG)
     .align_y(Alignment::Center);
+    use crate::domain::request::BodyType;
+    use crate::state::workbench::{Action, Page};
+    let shortcuts = [
+        ("POST JSON", Action::New(BodyType::Json)),
+        ("GraphQL", Action::New(BodyType::GraphQL)),
+        ("WebSocket", Action::WebSocket),
+        (t.tr("Docs", "文档中心"), Action::Select(Page::Library)),
+        (t.tr("Mock", "Mock"), Action::Select(Page::Mock)),
+    ]
+    .into_iter()
+    .fold(row![].spacing(SPACE_XS), |row, (label, action)| {
+        row.push(
+            crate::ui::components::button::button(
+                t,
+                label,
+                crate::ui::components::button::Variant::Secondary,
+                crate::ui::components::button::Size::Compact,
+            )
+            .on_press(Message::Workbench(action)),
+        )
+    });
     let rows = column![
         action(
             t,
@@ -136,6 +157,8 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             bottom: SPACE_XL,
             ..Padding::ZERO
         }),
+        container(crate::ui::components::scroll::horizontal(t, shortcuts))
+            .padding([SPACE_XS, SPACE_MD]),
         rows,
         container(foot).padding(Padding {
             left: SPACE_MD,

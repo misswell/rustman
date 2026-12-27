@@ -9,7 +9,21 @@ use crate::state::sidebar::EnvEditRow;
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     match msg {
+        SidebarMsg::DuplicateEnvironment(id) => {
+            let Some(mut env) = state.environments.iter().find(|e| e.id == id).cloned() else {
+                return;
+            };
+            env.id = uuid::Uuid::new_v4().to_string();
+            env.name = format!("{} · {}", env.name, state.tokens().tr("Copy", "副本"));
+            env.is_active = false;
+            state.sidebar.context_menu = None;
+            state.sidebar.environment_filter.clear();
+            state.sidebar.open_environment(&env);
+            save(state, &env);
+            state.environments.push(env);
+        }
         SidebarMsg::EnvironmentCreated => {
+            state.sidebar.environment_filter.clear();
             let env = AppEnvironment {
                 id: uuid::Uuid::new_v4().to_string(),
                 name: format!("Environment {}", state.environments.len() + 1),
@@ -35,6 +49,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             }
         }
         SidebarMsg::EnvironmentVarKeyChanged(env_id, row, key) => {
+            // Keep the field under the cursor when editing the search match.
+            if !state.sidebar.environment_filter.is_empty() {
+                state.sidebar.filtered_environment_edit = Some(env_id.clone());
+            }
             edit_row(state, &env_id, &row, |r| {
                 r.key = key;
                 r.sync_editor();
@@ -271,6 +289,21 @@ mod tests {
         assert!(!state.sidebar.env_edit_rows.contains_key(&a));
         assert!(state.sidebar.env_edit_rows.contains_key(&b));
         assert_eq!(state.active_env().map(|env| &env.id), Some(&a));
+    }
+
+    #[test]
+    fn copying_an_environment_keeps_secret_flags_and_the_original_selection() {
+        let (mut state, _dir, id) = editing(&[("pin", "example")]);
+        state.environments[0].secret_keys.insert("pin".into());
+        send(&mut state, SidebarMsg::EnvironmentSelected(id.clone()));
+        send(&mut state, SidebarMsg::DuplicateEnvironment(id.clone()));
+        assert_eq!(state.active_env().map(|e| &e.id), Some(&id));
+        assert_eq!(state.environments.len(), 2);
+        let copy = &state.environments[1];
+        assert_ne!(copy.id, id);
+        assert!(!copy.is_active);
+        assert!(copy.secret_keys.contains("pin"));
+        assert!(state.sidebar.env_edit_rows.contains_key(&copy.id));
     }
 
     #[test]

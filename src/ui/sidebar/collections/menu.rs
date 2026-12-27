@@ -28,6 +28,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             let parent_is_collection = matches!(row.kind, RowKind::Collection { .. });
             entries.push(new_request(t, id.clone(), parent_is_collection));
             entries.push(new_folder(t, id.clone(), parent_is_collection));
+            entries.push(
+                Item::new(
+                    t.tr("Open in Runner", "在运行器中打开"),
+                    Message::Workbench(crate::state::workbench::Action::Run(id.clone())),
+                )
+                .icon(icons::play())
+                .into(),
+            );
             entries.push(Entry::Separator);
             let target = if parent_is_collection {
                 RenameTarget::Collection { id: id.clone() }
@@ -60,6 +68,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             })));
         }
         RowKind::Request { collection_id, .. } => {
+            entries.push(
+                Item::new(
+                    t.tr("Run saved API", "单接口测试"),
+                    Message::Workbench(crate::state::workbench::Action::Run(id.clone())),
+                )
+                .icon(icons::play())
+                .into(),
+            );
             entries.push(
                 Item::new(
                     t.tr("Duplicate", "复制"),

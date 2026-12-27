@@ -182,12 +182,46 @@ fn find_request<'a>(
     requests.values().flatten().find(|r| r.id == id)
 }
 
+pub(super) fn locate(state: &mut AppState) -> Task<Message> {
+    let Some((collection, id)) = state.tabs.active_tab().saved_as.clone() else {
+        return Task::none();
+    };
+    let Some(request) = find_request(&state.requests, &id) else {
+        return Task::none();
+    };
+    let parent = request.group_id.clone();
+    state.sidebar.panel = crate::message::SidebarPanel::Collections;
+    state.sidebar.collapsed = false;
+    state.sidebar.context_menu = None;
+    state.sidebar.tree_search.clear();
+    state.sidebar.search_collapsed.clear();
+    expand_to_request(state, &collection, parent.as_deref());
+    let index = state
+        .sidebar
+        .tree_cache
+        .borrow_mut()
+        .sync(state)
+        .iter()
+        .position(|line| line.row.id == id)
+        .unwrap_or_default();
+    let y = index.saturating_sub(2) as f32 * crate::ui::theme::row_height();
+    state.sidebar.tree_scroll = y;
+    iced::widget::operation::scroll_to(
+        "collection-tree",
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(y),
+        },
+    )
+}
+
 fn open_request(state: &mut AppState, id: &str) {
     crate::app::update::finish_title_edit(state);
     let Some(request) = find_request(&state.requests, id) else {
         return;
     };
     state.tabs.open_request(request);
+    state.tabs.active_tab_mut().workbench.page = crate::state::workbench::Page::Debug;
     let (collection_id, group_id) = (request.collection_id.clone(), request.group_id.clone());
     expand_to_request(state, &collection_id, group_id.as_deref());
 }

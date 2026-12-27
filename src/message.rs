@@ -3,6 +3,7 @@ use tokio::sync::mpsc;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Workbench(crate::state::workbench::Action),
     SystemThemeChanged(iced::theme::Mode),
     Sidebar(SidebarMsg),
     Request(RequestMsg),
@@ -105,6 +106,12 @@ pub enum SidebarMsg {
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
     TreeSearchChanged(String),
+    TreeExpandAll(bool),
+    LocateRequest,
+    HistoryFilter(String),
+    HistoryFailures(bool),
+    EnvironmentFilter(String),
+    DuplicateEnvironment(String),
     /// Open the history entry with this id in a tab.
     HistoryEntryOpened(String),
     /// The entry `HistoryEntryOpened` asked for; `None` when it was deleted meanwhile.
@@ -132,8 +139,10 @@ type RunnerData = (String, Vec<std::collections::HashMap<String, String>>);
 
 #[derive(Debug, Clone)]
 pub enum RunnerMsg {
+    ResultPage { history: bool, page: usize },
     CollectionSelected(String),
     FolderSelected(String),
+    ClearRequest,
     EnvironmentSelected(String),
     IterationsChanged(String),
     DelayChanged(String),
@@ -428,6 +437,7 @@ pub enum RequestMsg {
 pub enum RequestTab {
     #[default]
     Params,
+    Path,
     Headers,
     Body,
     Auth,
@@ -524,11 +534,14 @@ pub enum ResponseTab {
     Performance,
     Cookies,
     Tests,
+    Request,
+    Console,
 }
 
 /// The read-only, selectable response pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponsePage {
+    Request,
     Headers,
     Tests,
     Performance,

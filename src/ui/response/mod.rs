@@ -19,7 +19,7 @@ pub mod states;
 pub mod tabs;
 pub mod tests;
 
-/// The whole pane: response tabs only once there is a response to show.
+/// Keep the cookie jar and script diagnostics reachable before the first send.
 pub fn pane<'a>(
     tab: &'a RequestTabState,
     cookies: &'a [rustman_http::CookieRecord],
@@ -35,21 +35,19 @@ pub fn pane<'a>(
     if tab.is_loading {
         return states::loading(tab, spinner_frame, t);
     }
-    if tab.response.is_none() {
-        return states::empty(t);
-    }
-    if let Some(view) = &tab.response_view
+    if tab.active_response_tab == ResponseTab::Body
+        && let Some(view) = &tab.response_view
         && let Some(failure) = &view.failure
     {
         return states::failed(tab, failure, &view.status, t);
     }
     // In side-by-side layouts keep the restore control reachable even
-    // when the actions and all five tabs won't fit on the same line.
+    // when the actions and tabs won't fit on the same line.
     let bar = tabs::bar(tab, t);
     let single_row_width = crate::ui::theme::scaled_px(if t.language.is_english() {
-        740.0
+        915.0
     } else {
-        610.0
+        790.0
     });
     let bar: Element<'_, Message> = match header::trailing(tab, t) {
         Some(header) if width < single_row_width => column![
@@ -69,6 +67,28 @@ pub fn pane<'a>(
         None => bar.into(),
     };
     let content = match tab.active_response_tab {
+        ResponseTab::Request if !tab.response_texts.request.source().is_empty() => {
+            crate::ui::components::selectable_text::view(
+                &tab.response_texts.request,
+                crate::ui::components::selectable_text::ReportKind::Plain,
+                |action| {
+                    Message::Response(crate::message::ResponseMsg::PageEdited(
+                        crate::message::ResponsePage::Request,
+                        action,
+                    ))
+                },
+                t,
+            )
+        }
+        ResponseTab::Console => iced::widget::responsive(move |size| {
+            console::view(tab, t, (size.height - 36.0).max(32.0))
+        })
+        .into(),
+        ResponseTab::Request => crate::ui::widgets::kv_table::empty_state(t.tr(
+            "Send a request to see the summary.",
+            "发送请求后可查看请求概览。",
+        )),
+        ResponseTab::Body | ResponseTab::Performance if tab.response.is_none() => states::empty(t),
         ResponseTab::Body => body::view(tab, t, display_menu),
         ResponseTab::Headers => headers::view(tab),
         ResponseTab::Performance => performance::view(tab, t),

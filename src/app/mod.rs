@@ -29,6 +29,8 @@ pub(crate) use boot::data_dir;
 /// Transient state of the main window's chrome. Never persisted.
 #[derive(Debug, Default)]
 pub struct Chrome {
+    pub designs: crate::state::workbench::Designs,
+    pub dictionary: crate::state::workbench::Dictionary,
     pub open_menu: Option<crate::message::MenuId>,
     /// Unconfirmed method text must never reach a saved or sent request.
     pub custom_method: Option<String>,
@@ -403,6 +405,9 @@ impl AppState {
         }
 
         let tab = self.tabs.active_tab();
+        if tab.workbench.page != crate::state::workbench::Page::Debug {
+            return false;
+        }
         let request_panel_focused = match tab.active_request_tab {
             RequestTab::Body => {
                 tab.body_editor.has_keyboard_focus()
@@ -417,7 +422,11 @@ impl AppState {
                         .any(|v| v.editor().has_keyboard_focus()))
             }
             RequestTab::Scripts => {
-                tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()
+                if tab.workbench.post_script {
+                    tab.test_editor.has_keyboard_focus()
+                } else {
+                    tab.pre_request_editor.has_keyboard_focus()
+                }
             }
             _ => false,
         };

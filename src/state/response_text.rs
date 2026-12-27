@@ -7,6 +7,7 @@ use crate::ui::components::selectable_text::SelectableText;
 /// redraws until the underlying text changes.
 pub struct ResponseTexts {
     pub headers: SelectableText,
+    pub request: SelectableText,
     pub cookies: SelectableText,
     pub tests: SelectableText,
     pub performance: SelectableText,
@@ -19,6 +20,7 @@ impl Default for ResponseTexts {
     fn default() -> Self {
         Self {
             headers: SelectableText::new(),
+            request: SelectableText::new(),
             cookies: SelectableText::new(),
             tests: SelectableText::new(),
             performance: SelectableText::new(),
@@ -32,6 +34,7 @@ impl Default for ResponseTexts {
 impl ResponseTexts {
     pub fn page_mut(&mut self, page: ResponsePage) -> Option<&mut SelectableText> {
         Some(match page {
+            ResponsePage::Request => &mut self.request,
             ResponsePage::Headers => &mut self.headers,
             ResponsePage::Tests => &mut self.tests,
             ResponsePage::Performance => &mut self.performance,

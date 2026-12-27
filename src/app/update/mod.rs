@@ -18,6 +18,7 @@ mod title_edit;
 #[cfg(feature = "self-update")]
 mod updater;
 mod window;
+mod workbench;
 
 pub(crate) use git::branch_task as git_branch_task;
 pub(crate) use git::default_identity_task as git_default_identity_task;
@@ -58,6 +59,9 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 /// Expanded editors DO dirty on content edits (their write-back mutates the
 /// snapshot); navigation/selection/search inside them does not.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
+    if let Message::Workbench(action) = message {
+        return action.persistent();
+    }
     if let Message::Sidebar(crate::message::SidebarMsg::Postman(msg)) = message {
         return matches!(msg, crate::state::postman::PostmanMsg::Saved(true));
     }
@@ -153,6 +157,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::SidebarMsg::ContextMenuClosed
                 | crate::message::SidebarMsg::TreeScrolled(_)
                 | crate::message::SidebarMsg::TreeSearchChanged(_)
+                | crate::message::SidebarMsg::HistoryFilter(_)
+                | crate::message::SidebarMsg::HistoryFailures(_)
+                | crate::message::SidebarMsg::EnvironmentFilter(_)
                 | crate::message::SidebarMsg::Runner(_)
         )
         // Expanded editors are transient UI: paging or expanding never
@@ -226,6 +233,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
 /// cannot; skipping them keeps dragging a selection from regenerating every
 /// report on each mouse move.
 fn needs_response_text_sync(message: &Message) -> bool {
+    if matches!(message, Message::Workbench(_)) {
+        return false;
+    }
     use crate::message::{AppMsg, ResponseMsg};
     !matches!(
         message,
@@ -292,6 +302,7 @@ fn editor_message_is_pointer_only(message: &iced_code_editor::Message) -> bool {
 
 fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
     match message {
+        Message::Workbench(action) => workbench::handle(state, action),
         Message::Sidebar(msg) => sidebar::handle(state, msg),
         Message::Request(msg) => request::handle(state, msg),
         Message::Response(msg) => response::handle(state, msg),

@@ -8,14 +8,36 @@ use crate::app::AppState;
 use crate::message::{Message, RunnerMsg, SidebarMsg};
 
 pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
+    if state.runner.busy()
+        && matches!(
+            msg,
+            RunnerMsg::CollectionSelected(_)
+                | RunnerMsg::FolderSelected(_)
+                | RunnerMsg::ClearRequest
+                | RunnerMsg::Start
+                | RunnerMsg::RerunFailed(_)
+        )
+    {
+        return Task::none();
+    }
     match msg {
+        RunnerMsg::ResultPage { history, page } => {
+            if history {
+                state.runner.history_page = page;
+            } else {
+                state.runner.result_page = page;
+            }
+        }
+        RunnerMsg::ClearRequest => state.runner.request_id = None,
         RunnerMsg::CollectionSelected(id) => {
+            state.runner.request_id = None;
             state.runner.collection_id = Some(id);
             state.runner.folder_id = None;
             state.runner.run_id = None;
             state.runner.run = None;
         }
         RunnerMsg::FolderSelected(id) => {
+            state.runner.request_id = None;
             state.runner.folder_id = (!id.is_empty()).then_some(id);
             state.runner.run_id = None;
             state.runner.run = None;
@@ -42,16 +64,20 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             state.runner.iteration_data.clear();
         }
         RunnerMsg::Start => return start(state),
-        RunnerMsg::Started(result) => match result {
-            Ok(run_id) => {
-                state.runner.run_id = Some(run_id.clone());
-                state.runner.history_detail = None;
-                state.runner.response_detail = None;
-                state.runner.error = None;
-                return poll(state, run_id);
+        RunnerMsg::Started(result) => {
+            state.runner.starting = false;
+            match result {
+                Ok(run_id) => {
+                    state.runner.result_page = 0;
+                    state.runner.run_id = Some(run_id.clone());
+                    state.runner.history_detail = None;
+                    state.runner.response_detail = None;
+                    state.runner.error = None;
+                    return poll(state, run_id);
+                }
+                Err(error) => state.runner.error = Some(error),
             }
-            Err(error) => state.runner.error = Some(error),
-        },
+        }
         RunnerMsg::Pause => return set_paused(state, true),
         RunnerMsg::Resume => return set_paused(state, false),
         RunnerMsg::Cancel => {
@@ -86,7 +112,9 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                 return load_history(state);
             }
             Err(error) => {
-                state.runner.error = Some(error);
+                state.runner.run_id = None;
+                state.runner.run = None;
+                state.runner.error = Some(error)
             }
         },
         RunnerMsg::LoadHistory => return load_history(state),
@@ -100,6 +128,7 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
         RunnerMsg::HistoryOpened(id) => return open_history(state, id),
         RunnerMsg::HistoryDetailLoaded(result) => match result {
             Ok(run) => {
+                state.runner.history_page = 0;
                 state.runner.history_detail = Some(run);
                 state.runner.response_detail = None;
                 state.runner.error = None;
@@ -128,16 +157,20 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             }
         },
         RunnerMsg::RerunFailed(id) => return rerun_failed(state, id),
-        RunnerMsg::RerunFinished(result) => match result {
-            Ok(run_id) => {
-                state.runner.run_id = Some(run_id.clone());
-                state.runner.history_detail = None;
-                state.runner.response_detail = None;
-                state.runner.error = None;
-                return poll(state, run_id);
+        RunnerMsg::RerunFinished(result) => {
+            state.runner.starting = false;
+            match result {
+                Ok(run_id) => {
+                    state.runner.result_page = 0;
+                    state.runner.run_id = Some(run_id.clone());
+                    state.runner.history_detail = None;
+                    state.runner.response_detail = None;
+                    state.runner.error = None;
+                    return poll(state, run_id);
+                }
+                Err(error) => state.runner.error = Some(error),
             }
-            Err(error) => state.runner.error = Some(error),
-        },
+        }
         RunnerMsg::ExportReport(format) => return export_report(state, format),
         RunnerMsg::ReportExported(result) => match result {
             Ok(Some(path)) => {
@@ -178,44 +211,45 @@ fn start(state: &mut AppState) -> Task<Message> {
         state.runner.error = Some("Create a collection before running it.".to_owned());
         return Task::none();
     };
-    let (kind, ids) = match service.collection_tree(&collection_id) {
-        Ok(tree) => match state.runner.folder_id.as_deref() {
-            Some(folder_id) => match tree.requests_for_group(folder_id) {
-                Some(requests) => (
-                    "folder",
-                    requests
-                        .into_iter()
-                        .map(|request| request.id.clone())
-                        .collect::<Vec<_>>(),
-                ),
-                None => {
-                    state.runner.error =
-                        Some("The selected folder is no longer in this collection.".to_owned());
-                    return Task::none();
-                }
-            },
-            None => (
-                "collection",
-                tree.all_requests()
-                    .into_iter()
-                    .map(|request| request.id.clone())
-                    .collect::<Vec<_>>(),
-            ),
-        },
-        Err(error) => {
-            state.runner.error = Some(error.to_string());
-            return Task::none();
-        }
-    };
-    if ids.is_empty() {
-        state.runner.error = Some("The collection has no requests.".to_owned());
-        return Task::none();
-    }
-    state.runner.collection_id = Some(collection_id);
+    state.runner.collection_id = Some(collection_id.clone());
+    state.runner.starting = true;
+    state.runner.run_id = None;
     state.runner.run = None;
     state.runner.error = None;
+    let folder = state.runner.folder_id.clone();
+    let request = state.runner.request_id.clone();
     Task::perform(
         async move {
+            // Resolve the selection off the UI thread. A missing single request
+            // must never silently widen a run to the entire collection.
+            // The shared service has its own snapshot. Refresh through the
+            // FIFO store thread after the GUI's pending saves.
+            service.refresh().await.map_err(|e| e.to_string())?;
+            let (kind, ids) = if let Some(id) = request {
+                let saved = service.get_request(&id).map_err(|e| e.to_string())?;
+                if saved.collection_id != collection_id {
+                    return Err("Request moved to a different collection.".into());
+                }
+                ("request", vec![id])
+            } else {
+                let tree = service
+                    .collection_tree(&collection_id)
+                    .map_err(|e| e.to_string())?;
+                let (kind, requests) = if let Some(folder) = folder {
+                    (
+                        "folder",
+                        tree.requests_for_group(&folder).ok_or_else(|| {
+                            "The selected folder is no longer in this collection.".to_owned()
+                        })?,
+                    )
+                } else {
+                    ("collection", tree.all_requests())
+                };
+                (kind, requests.into_iter().map(|r| r.id.clone()).collect())
+            };
+            if ids.is_empty() {
+                return Err("The collection has no requests.".into());
+            }
             service
                 .start_run(kind, ids, options)
                 .map_err(|error| error.to_string())
@@ -341,7 +375,7 @@ fn clear_history(state: &AppState) -> Task<Message> {
     )
 }
 
-fn rerun_failed(state: &AppState, id: String) -> Task<Message> {
+fn rerun_failed(state: &mut AppState, id: String) -> Task<Message> {
     let Some(service) = state.service.clone() else {
         return Task::none();
     };
@@ -353,8 +387,12 @@ fn rerun_failed(state: &AppState, id: String) -> Task<Message> {
             )));
         }
     };
+    state.runner.starting = true;
+    state.runner.run_id = None;
+    state.runner.run = None;
     Task::perform(
         async move {
+            service.refresh().await.map_err(|e| e.to_string())?;
             service
                 .rerun_failed(&id, options)
                 .await

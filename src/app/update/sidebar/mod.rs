@@ -4,7 +4,7 @@ mod folder_dialog;
 mod history;
 mod postman;
 mod runner;
-mod tree;
+pub(super) mod tree;
 
 use iced::Task;
 use rustman_core::store::HistoryStore;
@@ -34,6 +34,41 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
                 },
             );
         }
+        SidebarMsg::TreeExpandAll(expand) => {
+            let sidebar = &mut state.sidebar;
+            let ids = state
+                .collections
+                .iter()
+                .map(|c| &c.id)
+                .chain(state.groups.iter().map(|g| &g.id));
+            if sidebar.tree_search.trim().is_empty() {
+                sidebar.expanded.clear();
+                if expand {
+                    sidebar.expanded.extend(ids.cloned());
+                }
+            } else {
+                sidebar.search_collapsed.clear();
+                if !expand {
+                    sidebar.search_collapsed.extend(ids.cloned());
+                }
+            }
+            sidebar.context_menu = None;
+            sidebar.tree_scroll = 0.0;
+            return iced::widget::operation::scroll_to(
+                "collection-tree",
+                iced::widget::scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(0.),
+                },
+            );
+        }
+        SidebarMsg::LocateRequest => return tree::locate(state),
+        SidebarMsg::HistoryFilter(s) => state.sidebar.history_filter = s,
+        SidebarMsg::HistoryFailures(failed) => state.sidebar.history_failures = failed,
+        SidebarMsg::EnvironmentFilter(s) => {
+            state.sidebar.filtered_environment_edit = None;
+            state.sidebar.environment_filter = s;
+        }
         SidebarMsg::TreeScrolled(y) => state.sidebar.tree_scroll = y,
         SidebarMsg::PanelSelected(panel) => return select_panel(state, panel),
         SidebarMsg::HistoryEntryOpened(id) => return history::open(state, id),
@@ -57,6 +92,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::UndoDelete
         | SidebarMsg::UndoExpired(_) => return delete::handle(state, msg),
         SidebarMsg::EnvironmentSelected(_)
+        | SidebarMsg::DuplicateEnvironment(_)
         | SidebarMsg::EnvironmentCreated
         | SidebarMsg::EnvironmentToggleEdit(_)
         | SidebarMsg::EnvironmentVarAdded(_)

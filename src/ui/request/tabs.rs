@@ -15,8 +15,9 @@ use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, Tokens, text_sm};
 
-const TABS: [(RequestTab, &str, &str); 6] = [
-    (RequestTab::Params, "Params", "参数"),
+const TABS: [(RequestTab, &str, &str); 7] = [
+    (RequestTab::Params, "Query", "查询参数"),
+    (RequestTab::Path, "Path", "路径"),
     (RequestTab::Headers, "Headers", "请求头"),
     (RequestTab::Body, "Body", "请求体"),
     (RequestTab::Auth, "Auth", "认证"),

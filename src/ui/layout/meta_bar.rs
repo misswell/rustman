@@ -65,7 +65,7 @@ pub(crate) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     .align_y(Alignment::Center)
     .height(Length::Fill);
     if !ws {
-        if !tab.is_loading {
+        if !tab.is_loading && tab.workbench.page == crate::state::workbench::Page::Debug {
             controls = controls.push(send_save(tab, t));
         }
         controls = controls.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
@@ -319,6 +319,12 @@ fn actions_menu<'a>(open: bool, t: &'a Tokens) -> Element<'a, Message> {
         menu::panel(
             t,
             vec![
+                Item::new(
+                    t.tr("Save as…", "另存为…"),
+                    Message::Workbench(crate::state::workbench::Action::SaveAs),
+                )
+                .icon(icons::file_plus())
+                .into(),
                 Item::new(
                     t.tr("Import cURL / HTTPie…", "导入 cURL / HTTPie…"),
                     Message::Request(RequestMsg::OpenImportDialog),
@@ -709,7 +715,10 @@ mod tests {
         )
         .expect("the URL field");
         let editor = find(&mut ui, &renderer, TITLE_EDITOR_ID).expect("the title editor");
-        let above = editor.y - (strip.y + strip.height);
+        let workflow =
+            find(&mut ui, &renderer, crate::ui::workbench::BAR_ID).expect("the workflow bar");
+        assert!((workflow.y - (strip.y + strip.height)).abs() < 0.5);
+        let above = editor.y - (workflow.y + workflow.height);
         let below = field.y - (editor.y + editor.height);
         assert!(
             (above - below).abs() < 0.5,

@@ -59,6 +59,49 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
 }
 
 fn body_content<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    if let Some((size, preview)) = &tab.body_preview
+        && matches!(
+            tab.body_type,
+            BodyType::Json | BodyType::Text | BodyType::Xml | BodyType::Html
+        )
+    {
+        let info = format!(
+            "{}  ·  {}",
+            rustman_core::text::human_size(*size),
+            t.tr(
+                "Preview only · sends the full body",
+                "仅预览开头，发送和保存使用完整正文"
+            )
+        );
+        return column![
+            row![
+                text(info)
+                    .size(crate::ui::theme::text_sm())
+                    .color(t.text_muted),
+                Space::new().width(Length::Fill),
+                crate::ui::components::button::button(
+                    t,
+                    t.tr("Edit full body", "编辑完整正文"),
+                    crate::ui::components::button::Variant::Secondary,
+                    crate::ui::components::button::Size::Compact
+                )
+                .on_press(Message::Workbench(
+                    crate::state::workbench::Action::EditLargeBody
+                ))
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            scrollable(
+                text(preview)
+                    .font(crate::ui::theme::MONO)
+                    .size(crate::ui::theme::text_sm())
+            )
+        ]
+        .padding([8, 12])
+        .spacing(8)
+        .height(Length::Fill)
+        .into();
+    }
     match tab.body_type {
         BodyType::None => container(
             column![

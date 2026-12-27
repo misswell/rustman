@@ -137,17 +137,13 @@ fn loading_dot_color(frame: u32, index: usize, t: &Tokens) -> Color {
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {
-    column![
-        TabBar::new(t).tab(Tab::caption(t.tr(CAPTION, "响应"))),
-        centered(prompt(
-            t,
-            t.tr("No response yet", "暂无响应"),
-            t.tr("Press", "按"),
-            SEND_KEYS,
-            t.tr("to send it", "发送请求")
-        )),
-    ]
-    .into()
+    centered(prompt(
+        t,
+        t.tr("No response yet", "暂无响应"),
+        t.tr("Press", "按"),
+        SEND_KEYS,
+        t.tr("to send it", "发送请求"),
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -161,18 +157,16 @@ pub fn failed<'a>(
     status: &'a str,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
-    let bar = TabBar::new(t)
-        .tab(Tab::caption(t.tr(CAPTION, "响应")))
-        .trailing(
-            row![
-                status_dot::status_text(status, t.status.error),
-                text(failure.elapsed.as_str())
-                    .size(text_sm())
-                    .color(t.text_muted),
-            ]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center),
-        );
+    let bar = super::tabs::bar(tab, t).trailing(
+        row![
+            status_dot::status_text(status, t.status.error),
+            text(failure.elapsed.as_str())
+                .size(text_sm())
+                .color(t.text_muted),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+    );
     column![bar, centered(failure_card(tab, failure, t))].into()
 }
 

@@ -46,7 +46,25 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         empty_state(t)
     } else {
         let mut list = column![].padding([SPACE_XS, 0.0]);
+        let query = state.sidebar.environment_filter.trim().to_lowercase();
+        let mut shown = 0;
         for env in &state.environments {
+            if !query.is_empty()
+                && state.sidebar.filtered_environment_edit.as_ref() != Some(&env.id)
+                && !env.name.to_lowercase().contains(&query)
+                && !env
+                    .variables
+                    .keys()
+                    .any(|key| key.to_lowercase().contains(&query))
+                && !state
+                    .sidebar
+                    .env_edit_rows
+                    .get(&env.id)
+                    .is_some_and(|rows| rows.iter().any(|r| r.key.to_lowercase().contains(&query)))
+            {
+                continue;
+            }
+            shown += 1;
             let rows = state.sidebar.env_edit_rows.get(&env.id);
             // Keep a stable parent per environment so opening an earlier one
             // does not shift later editors into a different widget tree.
@@ -56,7 +74,20 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             }
             list = list.push(section);
         }
-        scroll::vertical(t, list).height(Length::Fill).into()
+        if shown == 0 {
+            list = list.push(super::no_matches(t));
+        }
+        column![
+            super::search(
+                t,
+                t.tr("Environment or key", "搜索环境或变量名"),
+                &state.sidebar.environment_filter,
+                SidebarMsg::EnvironmentFilter
+            ),
+            scroll::vertical(t, list).height(Length::Fill)
+        ]
+        .height(Length::Fill)
+        .into()
     };
     super::undo::layer(
         state,
@@ -224,6 +255,14 @@ fn environment_menu(t: &'static Tokens, env: &AppEnvironment) -> Vec<Entry<'stat
             })),
         )
         .icon(icons::edit())
+        .into(),
+    );
+    entries.push(
+        Item::new(
+            t.tr("Duplicate environment", "复制环境"),
+            side(SidebarMsg::DuplicateEnvironment(env.id.clone())),
+        )
+        .icon(icons::copy())
         .into(),
     );
     entries.push(Entry::Separator);
