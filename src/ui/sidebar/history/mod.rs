@@ -114,7 +114,11 @@ fn list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     }
     let rows = lines.iter().map(|line| match line {
         model::Line::Day(label) => day_header(t, label),
-        model::Line::Entry(entry) => entry_row(t, entry),
+        model::Line::Entry(entry) => entry_row(
+            t,
+            entry,
+            state.sidebar.context_menu.as_ref() == Some(&entry.id),
+        ),
     });
     scroll::vertical(t, column(rows).padding([SPACE_XS, 0.0]))
         .height(Length::Fill)
@@ -138,7 +142,11 @@ fn day_header(t: &'static Tokens, label: &str) -> Element<'static, Message> {
     .into()
 }
 
-fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, Message> {
+fn entry_row(
+    t: &'static Tokens,
+    entry: &model::EntryLine,
+    active: bool,
+) -> Element<'static, Message> {
     let part = |s: &str, color| {
         text(s.to_owned())
             .size(text_sm())
@@ -184,7 +192,33 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
                 ..Default::default()
             }
         });
-    tooltip::tooltip(t, open, entry.summary.clone(), None)
+    let area = iced::widget::mouse_area(open).on_right_press(Message::Sidebar(
+        SidebarMsg::ContextMenuOpened(entry.id.clone()),
+    ));
+    if !active {
+        return tooltip::tooltip(t, area, entry.summary.clone(), None);
+    }
+    use crate::ui::components::menu::{self, Align, Item};
+    let actions = vec![
+        Item::new(
+            t.tr("Open in new tab", "在新标签中打开"),
+            Message::Sidebar(SidebarMsg::HistoryEntryOpened(entry.id.clone())),
+        )
+        .icon(icons::file_plus())
+        .into(),
+        Item::new(
+            t.tr("Copy URL", "复制 URL"),
+            Message::Sidebar(SidebarMsg::HistoryCopyUrl(entry.id.clone())),
+        )
+        .icon(icons::copy())
+        .into(),
+    ];
+    menu::popover(
+        area,
+        Some(menu::panel(t, actions, 190.0)),
+        Align::End,
+        Message::Sidebar(SidebarMsg::ContextMenuClosed),
+    )
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {

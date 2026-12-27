@@ -17,6 +17,7 @@ pub enum Page {
     Design,
     Models,
     Cases,
+    Automation,
     Mock,
     Library,
     Dictionary,
@@ -46,6 +47,8 @@ pub struct Design {
     pub replies: Vec<models::Reply>,
     pub rules: Vec<models::Rule>,
     pub check_on_send: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<rustman_service::automation::Check>,
     pub fields: BTreeMap<String, String>,
 }
 
@@ -84,6 +87,7 @@ pub enum Mock {
 pub enum Action {
     Select(Page),
     Model(models::Edit),
+    Automation(super::automation::Edit),
     New(crate::domain::request::BodyType),
     WebSocket,
     SaveAs,
@@ -127,6 +131,7 @@ impl Action {
     pub fn persistent(&self) -> bool {
         match self {
             Self::Model(edit) => edit.persistent(),
+            Self::Automation(edit) => edit.persistent(),
             Self::Notes(action) => action.is_edit(),
             Self::Filter(_)
             | Self::StageFilter(_)

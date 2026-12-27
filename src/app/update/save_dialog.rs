@@ -48,6 +48,7 @@ pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> 
             // Dismissing the dialog cancels the close it was opened for.
             state.close_after_save = None;
             state.save_dialog = None;
+            super::request::batch::stop(state);
         }
         SaveDialogMsg::NameChanged(name) => dialog.name = name,
         SaveDialogMsg::ParentSelected(id) => {
@@ -78,6 +79,8 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     if !state.tabs.tabs.iter().any(|t| t.id == dialog.tab_id) {
+        state.close_after_save = None;
+        super::request::batch::stop(state);
         state.status_message = Some("Nothing saved: the tab was closed".into());
         return Task::none();
     }
@@ -110,7 +113,16 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         state.close_after_save = None;
         super::request::close_tab(state, &dialog.tab_id);
     }
-    saved
+    if state
+        .tabs
+        .get(&dialog.tab_id)
+        .is_some_and(|tab| tab.modified)
+    {
+        state.close_after_save = None;
+        super::request::batch::stop(state);
+        return saved;
+    }
+    Task::batch([saved, super::request::batch::advance(state)])
 }
 
 fn destination(state: &mut AppState, dialog: &SaveDialog) -> Option<(String, Option<String>)> {

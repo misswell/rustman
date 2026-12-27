@@ -114,6 +114,7 @@ pub enum SidebarMsg {
     DuplicateEnvironment(String),
     /// Open the history entry with this id in a tab.
     HistoryEntryOpened(String),
+    HistoryCopyUrl(String),
     /// The entry `HistoryEntryOpened` asked for; `None` when it was deleted meanwhile.
     HistoryRequestLoaded(Result<Option<Box<crate::domain::history::HistoryEntry>>, String>),
     ClearHistory,
@@ -160,7 +161,7 @@ pub enum RunnerMsg {
     LoadHistory,
     HistoryLoaded(Result<Vec<rustman_service::RunHistorySummary>, String>),
     HistoryOpened(String),
-    HistoryDetailLoaded(Result<rustman_service::RunState, String>),
+    HistoryDetailLoaded(String, Result<rustman_service::RunState, String>),
     ClearHistory,
     HistoryCleared(Result<(), String>),
     ResponseOpened(String),
@@ -178,6 +179,17 @@ pub enum SidebarPanel {
     Environments,
     Git,
     Runner,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabCommand {
+    Others,
+    All,
+    Left,
+    Right,
+    ForceOthers,
+    ForceAll,
+    SaveAll,
 }
 
 // ── Request ───────────────────────────────────────────────────────────────────
@@ -349,6 +361,7 @@ pub enum RequestMsg {
     /// By tab id: an index would point at another tab once an earlier
     /// close lands.
     CloseTab(String),
+    TabBatch(String, TabCommand),
     CloseCurrentTab,
     ConfirmCloseTab,
     /// Answer the close dialog by saving first, then closing.
@@ -420,6 +433,7 @@ pub enum RequestMsg {
     DuplicateTab(String),
     /// That tab's request as a cURL command, straight to the clipboard.
     CopyTabCurl(String),
+    CopySavedCurl(String, String),
     /// The cURL dialog's "keep {{variables}}" toggle.
     CurlKeepVariablesToggled,
     CloseCurlModal,

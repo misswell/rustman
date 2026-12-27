@@ -1,3 +1,4 @@
+mod automation;
 mod models;
 use std::fmt::Write as _;
 
@@ -36,6 +37,7 @@ pub fn bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         (Page::Design, t.tr("Design", "接口设计")),
         (Page::Models, t.tr("Models", "请求与响应模型")),
         (Page::Cases, t.tr("Cases", "接口用例")),
+        (Page::Automation, t.tr("Automation", "自动化测试")),
         (Page::Mock, "Mock"),
         (Page::Library, t.tr("Docs", "文档中心")),
         (Page::Dictionary, t.tr("Dictionary", "数据字典")),
@@ -211,6 +213,7 @@ pub fn page<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let mut content = column![].spacing(SPACE_LG).padding(SPACE_XL);
     match tab.workbench.page {
         Page::Debug => return Space::new().into(),
+        Page::Automation => return automation::page(state, t),
         Page::Library | Page::Dictionary => return browse(state, t),
         Page::Design => {
             let mut stages = row![].spacing(SPACE_XS);

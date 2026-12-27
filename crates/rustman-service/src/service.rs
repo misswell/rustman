@@ -183,6 +183,8 @@ pub struct SendRequestOptions {
     /// while the service awaits the still-open stream.
     pub sse: Option<rustman_http::SseOptions>,
     pub record_history: bool,
+    /// Scenario responses exist only until their local assertions have run.
+    pub ephemeral_response: bool,
     /// Scripts that set variables write them back to the environment. A
     /// concurrent batch turns this off so every task works on its own copy.
     pub persist_environment: bool,
@@ -214,6 +216,7 @@ impl Default for SendRequestOptions {
             upload: None,
             sse: None,
             record_history: false,
+            ephemeral_response: false,
             persist_environment: true,
             persist_shared_script_scopes: true,
             variable_overrides: Default::default(),

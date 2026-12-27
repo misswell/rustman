@@ -101,7 +101,11 @@ fn copy_tab_curl(state: &mut AppState, id: String) -> Task<Message> {
     let Some(tab) = state.tabs.get(&id) else {
         return Task::none();
     };
-    match export_curl_for(state, tab) {
+    copy_curl_result(state, export_curl_for(state, tab))
+}
+
+fn copy_curl_result(state: &mut AppState, result: Result<String, String>) -> Task<Message> {
+    match result {
         Ok(cmd) => {
             state.status_message = Some("cURL command copied!".to_owned());
             iced::clipboard::write::<Message>(cmd)
@@ -199,6 +203,8 @@ fn request_close(state: &mut AppState, id: String) {
     }
 }
 
+pub(super) mod batch;
+
 /// Closes `id` and forgets the tab strip's menu if it was open on it: the
 /// menu would otherwise point at a tab that is gone.
 pub(super) fn close_tab(state: &mut AppState, id: &str) {
@@ -262,11 +268,32 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             state.chrome.tab_menu = None;
             return Task::none();
         }
+        RequestMsg::TabBatch(id, command) => {
+            super::finish_title_edit(state);
+            return batch::start(state, id, *command);
+        }
         RequestMsg::DuplicateTab(id) => {
             super::finish_title_edit(state);
             return duplicate_tab(state, id.clone());
         }
         RequestMsg::CopyTabCurl(id) => return copy_tab_curl(state, id.clone()),
+        RequestMsg::CopySavedCurl(collection, id) => {
+            state.sidebar.context_menu = None;
+            let Some(saved) = state
+                .requests
+                .get(collection)
+                .and_then(|rs| rs.iter().find(|r| r.id == *id))
+            else {
+                return Task::none();
+            };
+            let env = if state.chrome.curl_keep_variables {
+                None
+            } else {
+                state.active_env()
+            };
+            let req = rustman_core::domain::model::Request::from(saved.clone());
+            return copy_curl_result(state, curl::export(&req.resolve(env)));
+        }
         RequestMsg::WsConnect => return super::ws::connect_active(state),
         RequestMsg::WsDisconnect => {
             super::ws::disconnect(state);
@@ -374,8 +401,10 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         // The tab strip's menu works on the tab it names and never on the
         // active tab this function binds, so `handle` answers it first.
         RequestMsg::TabMenuOpened(_)
+        | RequestMsg::TabBatch(..)
         | RequestMsg::TabMenuClosed
         | RequestMsg::DuplicateTab(_)
+        | RequestMsg::CopySavedCurl(..)
         | RequestMsg::CopyTabCurl(_) => {}
         // Answered before the tab borrow in `handle`.
         RequestMsg::TitleEditStarted
@@ -598,6 +627,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return super::app_msg::focus_url_bar(state);
         }
         RequestMsg::CloseTab(id) => {
+            state.chrome.tab_menu = None;
             request_close(state, id);
             return Task::none();
         }
@@ -608,7 +638,10 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ConfirmCloseTab => {
             if let Some(id) = state.close_confirm_tab.take() {
-                close_tab(state, &id);
+                if !batch::forcing(state) {
+                    close_tab(state, &id);
+                }
+                return batch::advance(state);
             }
             return Task::none();
         }
@@ -617,6 +650,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         // needs a name and a destination, so the Save dialog asks for them
         // and the close happens once that save goes through.
         RequestMsg::SaveAndCloseTab => {
+            if batch::forcing(state) {
+                return Task::none();
+            }
             let Some(id) = state.close_confirm_tab.take() else {
                 return Task::none();
             };
@@ -625,7 +661,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 // A read-only or unopened database leaves the tab modified.
                 if state.tabs.tabs.iter().any(|t| t.id == id && !t.modified) {
                     close_tab(state, &id);
+                    return Task::batch([task, batch::advance(state)]);
                 }
+                batch::stop(state);
                 return task;
             }
             // The Save dialog works on the active tab, so bring the one the
@@ -638,6 +676,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::CancelCloseTab => {
             state.close_confirm_tab = None;
+            batch::stop(state);
             return Task::none();
         }
         RequestMsg::SwitchTab(i) => {
@@ -4288,6 +4327,24 @@ mod tab_routing_tests {
             Message::App(AppMsg::MenuToggled(MenuId::Method)),
         );
         assert!(state.chrome.tab_menu.is_none(), "a dropdown puts it away");
+    }
+
+    #[test]
+    fn the_collection_menu_copies_the_saved_request_without_opening_it() {
+        let dir = crate::test_support::TempDir::new("saved-menu-curl");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut req = crate::domain::collection::SavedRequest::new_in("one".into(), "saved".into());
+        req.url = "https://example.test/orders".into();
+        let id = req.id.clone();
+        state.requests.insert("one".into(), vec![req]);
+        let active = state.tabs.active_tab().id.clone();
+        let cmd = copied(handle(
+            &mut state,
+            RequestMsg::CopySavedCurl("one".into(), id),
+        ))
+        .unwrap();
+        assert!(cmd.contains("https://example.test/orders"));
+        assert_eq!(state.tabs.active_tab().id, active);
     }
 
     #[test]

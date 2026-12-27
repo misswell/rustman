@@ -58,6 +58,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         expanded_tree_ids: state.sidebar.expanded.clone(),
         designs: crate::state::workbench::snapshot(state),
         dictionary: state.chrome.dictionary.clone(),
+        scenarios: state.chrome.automation.scenarios.clone(),
         sidebar_panel: format!("{:?}", state.sidebar.panel),
         sidebar_width: state.sidebar_width,
         sidebar_collapsed: state.sidebar.collapsed,
@@ -114,6 +115,11 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.chrome.designs.clone_from(&sess.designs);
     state.chrome.dictionary.clone_from(&sess.dictionary);
+    state
+        .chrome
+        .automation
+        .scenarios
+        .clone_from(&sess.scenarios);
     state.theme_idx = sess.theme_idx.min(crate::ui::theme::THEMES.len() - 1);
     state.follow_system = sess.follow_system;
     state.last_dark_theme = sess.last_dark_theme;

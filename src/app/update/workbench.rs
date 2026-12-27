@@ -1,3 +1,4 @@
+mod automation;
 mod models;
 use crate::app::AppState;
 use crate::domain::collection::SavedRequest;
@@ -17,6 +18,7 @@ pub(super) fn handle(state: &mut AppState, action: Action) -> Task<Message> {
     let tab = state.tabs.active_tab();
     match action {
         Action::Model(msg) => return models::handle(state, msg),
+        Action::Automation(msg) => return automation::handle(state, msg),
         Action::New(_) | Action::WebSocket => {
             super::finish_title_edit(state);
             state.chrome.open_menu = None;
@@ -728,6 +730,9 @@ mod tests {
                     action(&mut state, Action::Snippet("print(response.status)"));
                     let saved = save(&mut state);
                     edit(&mut state).check_on_send = true;
+                    edit(&mut state)
+                        .checks
+                        .push(rustman_service::automation::Check::default());
                     edit(&mut state).fallback.model.schema =
                         r#"{"type":"object","required":["ok"]}"#.into();
                     let exercise = async {
@@ -741,7 +746,7 @@ mod tests {
                         let tab = state.tabs.active_tab();
                         assert_eq!(tab.response.as_ref().unwrap().body, r#"{"ok":true}"#);
                         assert!(tab.script_error.is_none(), "{:?}", tab.script_error);
-                        assert_eq!(tab.test_results.len(), 3);
+                        assert_eq!(tab.test_results.len(), 4);
                         assert!(
                             tab.test_results.iter().all(|test| test.passed),
                             "{:?}",

@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod console;
 pub mod cookies;
 pub mod git;

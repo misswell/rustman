@@ -371,10 +371,50 @@ fn option<'a>(
 
 pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
+    if let Some(batch) = &state.chrome.batch
+        && batch.discard_count > 0
+    {
+        let count = batch.discard_count;
+        return Dialog {
+            width: NARROW,
+            title: title(t, t.tr("Force close tabs?", "确认强制关闭标签？")),
+            subtitle: None,
+            body: paragraph(
+                t,
+                format!(
+                    "{count} {}",
+                    t.tr(
+                        "tabs have unsaved changes. These edits will be lost.",
+                        "个标签有未保存的更改。强制关闭会丢弃这些更改。"
+                    )
+                ),
+            ),
+            footer: vec![
+                cancel(
+                    t,
+                    t.tr("Cancel", "取消"),
+                    Message::Request(RequestMsg::CancelCloseTab),
+                ),
+                danger(
+                    t,
+                    t.tr("Discard and close", "丢弃并关闭"),
+                    Message::Request(RequestMsg::ConfirmCloseTab),
+                ),
+            ],
+            dismiss: Message::Request(RequestMsg::CancelCloseTab),
+        }
+        .view(t);
+    }
+    let name = state
+        .close_confirm_tab
+        .as_ref()
+        .and_then(|id| state.tabs.get(id))
+        .map(|tab| rustman_core::text::head_capped(tab.display_name(), 96))
+        .unwrap_or_default();
     Dialog {
         width: NARROW,
         title: title(t, t.tr("Discard unsaved changes?", "丢弃未保存的更改？")),
-        subtitle: None,
+        subtitle: Some(paragraph(t, name)),
         body: paragraph(
             t,
             t.tr(

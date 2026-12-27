@@ -324,7 +324,7 @@ fn save_json(file_name: String, title: &'static str, json: String) -> Task<Messa
 /// Writes beside `path`, then renames over it, so a failed write never
 /// destroys the file being replaced. Owner-only permissions keep an export
 /// that includes secrets out of other users' reach.
-fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
 
     let mut tmp = path.as_os_str().to_owned();

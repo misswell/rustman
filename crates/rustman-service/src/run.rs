@@ -1,7 +1,8 @@
 //! Asynchronous collection/folder runs over the shared send pipeline.
 
+use crate::automation::{Execution, Step};
 use std::collections::HashMap;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::watch;
@@ -98,6 +99,11 @@ impl RunControl {
     }
 }
 
+struct RunPlan {
+    options: RunOptions,
+    scenario: Option<Arc<Execution>>,
+}
+
 #[derive(Clone, Copy)]
 struct RunPosition {
     sequence: usize,
@@ -130,19 +136,51 @@ impl Service {
         ids: Vec<String>,
         options: RunOptions,
     ) -> Result<String, ServiceError> {
+        self.schedule(kind.into(), ids, options, None)
+    }
+
+    /// A scenario has one private set of bindings, reset for each data row.
+    pub fn start_scenario(
+        &self,
+        name: &str,
+        mut steps: Vec<Step>,
+        mut options: RunOptions,
+    ) -> Result<String, ServiceError> {
+        steps.retain(|s| s.enabled);
+        let plan = Execution::new(steps).map_err(ServiceError::Invalid)?;
+        let ids = plan.ids();
+        if let Some(id) = &options.environment_id {
+            self.get_environment(id)?;
+        }
+        options.concurrency = 1;
+        options.record_history = false;
+        self.schedule(
+            format!("flow:{}", rustman_core::text::head_capped(name, 96)),
+            ids,
+            options,
+            Some(Arc::new(plan)),
+        )
+    }
+
+    fn schedule(
+        &self,
+        kind: String,
+        ids: Vec<String>,
+        options: RunOptions,
+        scenario: Option<Arc<Execution>>,
+    ) -> Result<String, ServiceError> {
         self.authorize(Action::Run, false)?;
         if ids.is_empty() {
             return Err(ServiceError::Invalid(
                 "the run has no requests to send".to_owned(),
             ));
         }
-        let kind = kind.into();
         let mut options = options.clamped();
         // Collection and Folder runs default to one worker because scripts
         // commonly carry a token forward. A caller that explicitly chooses
         // more workers gets independent environment copies, so concurrent
         // tasks cannot overwrite each other's stale snapshots.
-        options.isolate_environment = options.concurrency > 1;
+        options.isolate_environment = scenario.is_some() || options.concurrency > 1;
         let requested = ids.len().saturating_mul(options.iterations);
         if requested > options.max_requests {
             return Err(ServiceError::Limit(format!(
@@ -200,7 +238,13 @@ impl Service {
         handle.spawn(async move {
             service.persist_run_state(state).await;
             service
-                .execute_run(&scheduled, work, options, control.cancel.clone(), pause)
+                .execute_run(
+                    &scheduled,
+                    work,
+                    Arc::new(RunPlan { options, scenario }),
+                    control.cancel.clone(),
+                    pause,
+                )
                 .await;
         });
         Ok(run_id)
@@ -287,6 +331,11 @@ impl Service {
         options: RunOptions,
     ) -> Result<String, ServiceError> {
         let run = self.run_history_detail(id).await?;
+        if run.kind.starts_with("flow:") {
+            return Err(ServiceError::Invalid(
+                "Rerun the full scenario to restore its bindings".into(),
+            ));
+        }
         let ids = run.failed_request_ids();
         if ids.is_empty() {
             return Err(ServiceError::Invalid(
@@ -371,10 +420,11 @@ impl Service {
         &self,
         run_id: &str,
         work: Vec<(String, usize)>,
-        options: RunOptions,
+        plan: Arc<RunPlan>,
         cancel: CancellationToken,
         mut pause: watch::Receiver<bool>,
     ) {
+        let options = &plan.options;
         let isolated_environment = options
             .isolate_environment
             .then(|| match options.environment_id.as_deref() {
@@ -389,8 +439,8 @@ impl Service {
         let mut cancel_seen = false;
         let mut recorded = 0_usize;
         let mut in_flight = HashMap::new();
-        let mut first_launch = true;
         let mut next_launch_at = tokio::time::Instant::now();
+        let mut prepared = None;
         while next < total || !tasks.is_empty() {
             if cancel.is_cancelled() {
                 cancel_seen = true;
@@ -401,7 +451,42 @@ impl Service {
             let stopped = options.stop_on_error && saw_failure;
             if !paused_now && !stopped && tasks.len() < options.concurrency && next < total {
                 let now = tokio::time::Instant::now();
-                if !first_launch && options.delay > Duration::ZERO && now < next_launch_at {
+                // Scenario checks run after the predecessor, before any wait or I/O.
+                if let Some(flow) = &plan.scenario
+                    && prepared != Some(next)
+                {
+                    let iteration = work[next].1;
+                    if next == 0 || iteration != work[next - 1].1 {
+                        flow.reset();
+                    }
+                    let row = options
+                        .iteration_data
+                        .get(iteration % options.iteration_data.len().max(1));
+                    if !flow.should_run(next, row) {
+                        next += 1;
+                        recorded += 1;
+                        if let Some(state) = self
+                            .inner
+                            .runs
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .get_mut(run_id)
+                        {
+                            state.completed += 1;
+                        }
+                        continue;
+                    }
+                    prepared = Some(next);
+                    next_launch_at = next_launch_at.max(now);
+                }
+                let launch_at = next_launch_at
+                    + Duration::from_millis(
+                        plan.scenario
+                            .as_ref()
+                            .and_then(|p| p.step(next).delay())
+                            .unwrap_or_default(),
+                    );
+                if now < launch_at {
                     tokio::select! {
                         joined = tasks.join_next_with_id(), if !tasks.is_empty() => {
                             self.record_task_join(
@@ -412,7 +497,7 @@ impl Service {
                                 &mut recorded,
                             );
                         }
-                        () = tokio::time::sleep_until(next_launch_at) => {}
+                        () = tokio::time::sleep_until(launch_at) => {}
                         () = cancel.cancelled() => {
                             cancel_seen = true;
                             tasks.abort_all();
@@ -437,13 +522,12 @@ impl Service {
                 let service = self.clone();
                 let token = cancel.child_token();
                 let scheduled_delay = options.delay;
-                let task_options = options.clone();
+                let task_plan = Arc::clone(&plan);
                 let environment = isolated_environment.clone();
-                let iteration_data = if task_options.iteration_data.is_empty() {
+                let iteration_data = if options.iteration_data.is_empty() {
                     HashMap::new()
                 } else {
-                    task_options.iteration_data[iteration % task_options.iteration_data.len()]
-                        .clone()
+                    options.iteration_data[iteration % options.iteration_data.len()].clone()
                 };
                 let scheduled_id = id.clone();
                 let task_id = tasks.spawn(async move {
@@ -453,13 +537,12 @@ impl Service {
                             position,
                             environment,
                             iteration_data,
-                            &task_options,
+                            &task_plan,
                             token,
                         )
                         .await
                 });
                 in_flight.insert(task_id.id(), (scheduled_id, position));
-                first_launch = false;
                 next_launch_at = now + scheduled_delay;
                 continue;
             }
@@ -587,8 +670,14 @@ impl Service {
             .get_mut(run_id)
         {
             state.completed += 1;
+            let reorder = state
+                .results
+                .last()
+                .is_some_and(|prev| prev.sequence > result.sequence);
             state.results.push(result);
-            state.results.sort_by_key(|result| result.sequence);
+            if reorder {
+                state.results.sort_by_key(|result| result.sequence);
+            }
         }
     }
 
@@ -631,24 +720,37 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // Keep the common send path and run result mapping together.
     async fn run_one(
         &self,
         id: &str,
         position: RunPosition,
         environment: Option<rustman_core::domain::environment::AppEnvironment>,
         iteration_data: HashMap<String, String>,
-        options: &RunOptions,
+        plan: &RunPlan,
         cancel: CancellationToken,
     ) -> RunResult {
-        let name = self
-            .get_request(id)
-            .map_or_else(|_| id.to_owned(), |request| request.name);
+        let options = &plan.options;
+        let sequence = position.sequence;
+        let name = self.get_request(id).map_or_else(
+            |_| id.to_owned(),
+            |request| {
+                if plan.scenario.is_some()
+                    && (request.name.contains("://") || request.name.contains('?'))
+                {
+                    format!("Step #{}", position.sequence + 1)
+                } else {
+                    request.name
+                }
+            },
+        );
         let started = Instant::now();
-        let send_options = SendRequestOptions {
+        let mut send_options = SendRequestOptions {
             environment_id: options.environment_id.clone(),
             timeout: options.timeout,
             body_limit: None,
             record_history: options.record_history,
+            ephemeral_response: plan.scenario.is_some(),
             persist_environment: !options.isolate_environment,
             persist_shared_script_scopes: !options.isolate_environment,
             iteration_variables: rustman_core::variables::Variables::from_pairs(iteration_data),
@@ -657,7 +759,15 @@ impl Service {
                 .unwrap_or(u64::MAX),
             ..SendRequestOptions::default()
         };
-        let outcome = if options.isolate_environment {
+        let blocked = plan
+            .scenario
+            .as_ref()
+            .is_some_and(|p| !p.prepare(&mut send_options.variable_overrides));
+        let outcome = if blocked {
+            Err(ServiceError::Invalid(
+                "Skipped · missing upstream binding".into(),
+            ))
+        } else if options.isolate_environment {
             match self.get_request(id) {
                 Ok(saved) => {
                     self.send_draft(saved, environment, send_options, cancel, options.origin)
@@ -670,6 +780,41 @@ impl Service {
                 .await
         };
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let outcome = match (&plan.scenario, outcome) {
+            (Some(p), Ok(mut sent)) => {
+                // Never keep interpolated URLs, script output or dynamic test names in scenario history.
+                sent.url.clear();
+                sent.logs.clear();
+                sent.variable_issues.clear();
+                for (i, test) in sent.tests.iter_mut().enumerate() {
+                    test.name = format!("Script #{}", i + 1);
+                }
+                sent.script_error = sent.script_error.map(|_| "Script error".into());
+                if sent.response.error.is_some() {
+                    p.block_if_capturing(sequence);
+                    sent.response.error = Some("Request failed".into());
+                    Ok(sent)
+                } else if p.step(sequence).checks.is_empty() {
+                    Ok(sent)
+                } else {
+                    let checks = Arc::clone(p);
+                    tokio::task::spawn_blocking(move || {
+                        sent.tests.extend(checks.evaluate(sequence, &sent.response));
+                        sent
+                    })
+                    .await
+                    .map_err(|_| {
+                        p.block_if_capturing(sequence);
+                        ServiceError::Invalid("Assertion worker failed".into())
+                    })
+                }
+            }
+            (Some(p), Err(_)) if !blocked => {
+                p.block_if_capturing(sequence);
+                Err(ServiceError::Invalid("Scenario request failed".into()))
+            }
+            (_, other) => other,
+        };
         match outcome {
             Ok(outcome) => {
                 let tests_failed = outcome.tests.iter().filter(|test| !test.passed).count();

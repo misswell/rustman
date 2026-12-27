@@ -24,6 +24,7 @@ pub fn render(run: &RunState, format: ReportFormat) -> Result<Vec<u8>, String> {
         ReportFormat::Json => serde_json::to_vec_pretty(&serde_json::json!({
             "run": run,
             "summary": run.summary(),
+            "skipped": run.completed.saturating_sub(run.results.len()),
         }))
         .map_err(|error| format!("run report couldn't be serialized: {error}")),
         ReportFormat::Html => Ok(html(run).into_bytes()),
@@ -33,6 +34,18 @@ pub fn render(run: &RunState, format: ReportFormat) -> Result<Vec<u8>, String> {
 
 fn html(run: &RunState) -> String {
     let summary = run.summary();
+    let skipped = run.completed.saturating_sub(summary.requests);
+    let max = run
+        .results
+        .iter()
+        .map(|r| r.duration_ms)
+        .max()
+        .unwrap_or_default();
+    let rate = summary
+        .passed
+        .saturating_mul(100)
+        .checked_div(summary.requests)
+        .map_or_else(|| "—".to_owned(), |n| format!("{n}%"));
     let mut html = String::from(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Rustman run</title>\
          <style>body{font-family:system-ui,sans-serif;margin:2rem;color:#202124}\
@@ -40,15 +53,18 @@ fn html(run: &RunState) -> String {
          .pass{color:#16794b}.fail{color:#b42318}</style></head><body>",
     );
     html.push_str(&format!(
-        "<h1>Rustman run {}</h1><p>{} · {} requests · {} passed · {} failed · {} ms</p>\
+        "<h1>{}</h1><p>Rustman run {} · {} · {} requests · {} passed · {} failed · {} ms</p><p>Pass rate {rate} · {skipped} skipped · {}/{} checks passed · slowest {max} ms</p>\
          <table><tr><th>Result</th><th>Status</th><th>Iteration</th><th>Duration</th>\
          <th>Method</th><th>Name</th><th>Tests</th><th>Logs</th><th>Error</th></tr>",
+        escape(run.kind.trim_start_matches("flow:")),
         escape(&run.id),
         escape(&run.status),
         summary.requests,
         summary.passed,
         summary.failed,
-        summary.duration_ms
+        summary.duration_ms,
+        summary.tests.saturating_sub(summary.tests_failed),
+        summary.tests
     ));
     for result in &run.results {
         let passed = result.passed();
@@ -84,7 +100,13 @@ fn html(run: &RunState) -> String {
             escape(&result.name),
             escape(&tests),
             escape(&logs),
-            escape(result.error.as_deref().unwrap_or_default())
+            escape(
+                result
+                    .error
+                    .as_deref()
+                    .or(result.script_error.as_deref())
+                    .unwrap_or_default()
+            )
         ));
     }
     html.push_str("</table></body></html>");
@@ -94,11 +116,18 @@ fn html(run: &RunState) -> String {
 fn junit(run: &RunState) -> String {
     let summary = run.summary();
     let seconds = summary.duration_ms as f64 / 1000.0;
+    // A guarded step consumes a position but creates no HTTP result. Only
+    // scenarios have sequence gaps, and their runner caps the plan at 1000.
+    let skipped = if run.kind.starts_with("flow:") {
+        run.completed.min(1000).saturating_sub(summary.requests)
+    } else {
+        0
+    };
     let mut xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-         <testsuite name=\"Rustman run {}\" tests=\"{}\" failures=\"{}\" skipped=\"0\" time=\"{seconds:.3}\">",
+         <testsuite name=\"Rustman run {}\" tests=\"{}\" failures=\"{}\" skipped=\"{skipped}\" time=\"{seconds:.3}\">",
         xml_escape(&run.id),
-        summary.requests,
+        summary.requests + skipped,
         summary.failed
     );
     for result in &run.results {
@@ -136,6 +165,18 @@ fn junit(run: &RunState) -> String {
             ));
         }
         xml.push_str("</testcase>");
+    }
+    if skipped > 0 {
+        let sent: std::collections::HashSet<_> = run.results.iter().map(|r| r.sequence).collect();
+        for i in (0..run.completed.min(1000))
+            .filter(|i| !sent.contains(i))
+            .take(skipped)
+        {
+            xml.push_str(&format!(
+                r#"<testcase name="Step #{}"><skipped message="Condition not met"/></testcase>"#,
+                i + 1
+            ));
+        }
     }
     xml.push_str("</testsuite>");
     xml

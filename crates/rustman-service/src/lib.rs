@@ -4,6 +4,7 @@
 //! changes and request sends, so script, environment and history rules exist
 //! once. It owns no windows and no MCP transport.
 
+pub mod automation;
 mod cookie_vault;
 mod diagnostics;
 mod error;

@@ -138,43 +138,7 @@ pub fn infer(v: &V) -> Result<Vec<Field>, String> {
     Ok(fields)
 }
 
-// Support JSON pointers (including escaped keys), $.items[].id and indexed paths.
-pub(super) fn tokens(path: &str) -> Result<Vec<String>, String> {
-    let path = path.trim();
-    if path.is_empty() || path.len() > 256 {
-        return Err("JSON · path".into());
-    }
-    if path == "$" {
-        return Ok(Vec::new());
-    }
-    let path = path.strip_prefix('$').unwrap_or(path);
-    let keys: Vec<String> = if let Some(pointer) = path.strip_prefix('/') {
-        pointer
-            .split('/')
-            .map(|s| s.replace("~1", "/").replace("~0", "~"))
-            .collect()
-    } else {
-        path.trim_start_matches('.')
-            .replace("[]", ".*")
-            .replace('[', ".")
-            .replace(']', "")
-            .trim_start_matches('.')
-            .split('.')
-            .map(str::to_owned)
-            .collect()
-    };
-    if keys.len() > DEPTH || keys.iter().any(String::is_empty) {
-        return Err("JSON · path".into());
-    }
-    Ok(keys)
-}
-pub(super) fn child<'a>(v: &'a V, key: &str) -> Option<&'a V> {
-    match v {
-        V::Array(a) => a.get(key.parse::<usize>().ok()?),
-        V::Object(o) => o.get(key),
-        _ => None,
-    }
-}
+pub(super) use rustman_service::automation::{child, tokens};
 fn matches_path(v: &V, f: &Field, optional: &[Vec<String>]) -> Result<bool, String> {
     // A required child is only required inside an existing optional parent.
     fn go(v: &V, keys: &[String], f: &Field, missing_ok: u32) -> bool {

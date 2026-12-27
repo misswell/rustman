@@ -181,6 +181,29 @@ pub async fn checked(
         return outcome;
     };
     let mut outcome = outcome;
+    if !d.checks.is_empty() {
+        let rules = Arc::clone(&d);
+        let response = std::mem::take(&mut outcome.response);
+        // The worker returns ownership. Even a multi-megabyte response is never cloned.
+        let result = tokio::task::spawn_blocking(move || {
+            let tests = rustman_service::automation::evaluate(&response, &rules.checks);
+            (response, tests)
+        })
+        .await;
+        match result {
+            Ok((response, tests)) => {
+                outcome.response = response;
+                outcome.tests.extend(tests);
+            }
+            Err(_) => {
+                outcome.response.error = Some("Assertion worker failed".into());
+                return outcome;
+            }
+        }
+    }
+    if !d.check_on_send {
+        return outcome;
+    }
     let req = if outcome.request.body.len() <= shape::MAX_BODY {
         Some(Payload::request(&outcome.request))
     } else {

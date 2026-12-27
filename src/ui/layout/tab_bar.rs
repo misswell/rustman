@@ -43,8 +43,7 @@ const SEARCH_WIDTH: f32 = 220.0;
 /// Below this window width the tab-strip search collapses to an icon.
 const SEARCH_COLLAPSE_BELOW: f32 = 1100.0;
 const MENU_WIDTH: f32 = 400.0;
-/// The tab strip's context menu, wide enough for its two items.
-const TAB_MENU_WIDTH: f32 = 200.0;
+const TAB_MENU_WIDTH: f32 = 230.0;
 
 /// The method as the strip shows it: names longer than four characters keep
 /// their first three (`DELETE` → `DEL`), as in the collection tree's column,
@@ -321,7 +320,35 @@ fn tab_view<'a>(
 /// The tab strip's right-click menu: work on this tab without switching to
 /// it first.
 fn tab_menu<'a>(t: &'a Tokens, tab_id: &str) -> Element<'a, Message> {
+    use crate::message::TabCommand;
+    let cmd = |label: &str, command| {
+        Item::new(
+            label,
+            Message::Request(RequestMsg::TabBatch(tab_id.to_owned(), command)),
+        )
+    };
     let entries: Vec<Entry<'a, Message>> = vec![
+        Item::new(
+            t.tr("Close tab", "关闭当前标签"),
+            Message::Request(RequestMsg::CloseTab(tab_id.to_owned())),
+        )
+        .icon(icons::close())
+        .shortcut(shortcut("W"))
+        .into(),
+        cmd(t.tr("Close other tabs", "关闭其他标签"), TabCommand::Others).into(),
+        cmd(t.tr("Close all tabs", "关闭所有标签"), TabCommand::All).into(),
+        cmd(
+            t.tr("Close tabs to the left", "关闭左侧标签"),
+            TabCommand::Left,
+        )
+        .into(),
+        cmd(
+            t.tr("Close tabs to the right", "关闭右侧标签"),
+            TabCommand::Right,
+        )
+        .into(),
+        Entry::Separator,
+        cmd(t.tr("Save all tabs", "保存所有标签"), TabCommand::SaveAll).into(),
         Item::new(
             t.tr("Duplicate tab", "复制标签页"),
             Message::Request(RequestMsg::DuplicateTab(tab_id.to_owned())),
@@ -333,6 +360,19 @@ fn tab_menu<'a>(t: &'a Tokens, tab_id: &str) -> Element<'a, Message> {
             Message::Request(RequestMsg::CopyTabCurl(tab_id.to_owned())),
         )
         .icon(icons::curl())
+        .into(),
+        Entry::Separator,
+        cmd(
+            t.tr("Force close other tabs", "强制关闭其他所有标签"),
+            TabCommand::ForceOthers,
+        )
+        .styled(t.status.error, crate::ui::theme::UI_FONT)
+        .into(),
+        cmd(
+            t.tr("Force close all tabs", "强制关闭所有标签"),
+            TabCommand::ForceAll,
+        )
+        .styled(t.status.error, crate::ui::theme::UI_FONT)
         .into(),
     ];
     menu::panel(t, entries, TAB_MENU_WIDTH)
@@ -938,6 +978,16 @@ mod tab_menu_tests {
         let texts = window_texts(&state);
         assert!(texts.iter().any(|t| t == "Duplicate tab"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Copy as cURL"), "{texts:?}");
+        for label in [
+            "Close tab",
+            "Close other tabs",
+            "Close all tabs",
+            "Save all tabs",
+            "Force close other tabs",
+            "Force close all tabs",
+        ] {
+            assert!(texts.iter().any(|s| s == label), "{label}: {texts:?}");
+        }
     }
 
     /// The strip's context menu is drawn only for the tab it was opened on.

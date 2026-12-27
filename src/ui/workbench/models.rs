@@ -39,14 +39,19 @@ impl<T> fmt::Display for Choice<T> {
         f.write_str(&self.1)
     }
 }
-fn choose<'a, T: Clone + PartialEq + 'a>(
+impl From<Edit> for Message {
+    fn from(edit: Edit) -> Self {
+        msg(edit)
+    }
+}
+pub(super) fn choose<'a, T: Clone + PartialEq + 'a, E: Into<Message>>(
     choices: impl IntoIterator<Item = (T, String)>,
     active: &T,
-    change: impl Fn(T) -> Edit + 'a,
+    change: impl Fn(T) -> E + 'a,
 ) -> Element<'a, Message> {
     let items: Vec<_> = choices.into_iter().map(|(v, s)| Choice(v, s)).collect();
     let selected = items.iter().find(|c| &c.0 == active).cloned();
-    pick_list(items, selected, move |c| msg(change(c.0)))
+    pick_list(items, selected, move |c| change(c.0).into())
         .text_size(text_sm())
         .padding([6, 8])
         .width(Length::Fill)

@@ -26,6 +26,8 @@ pub struct AppSession {
     pub designs: super::workbench::Designs,
     #[serde(default, skip_serializing_if = "super::workbench::dictionary_empty")]
     pub dictionary: super::workbench::Dictionary,
+    #[serde(default, skip_serializing_if = "super::automation::empty")]
+    pub scenarios: super::automation::Scenarios,
     /// Includes open folders hidden under a collapsed parent.
     #[serde(default, skip_serializing_if = "std::collections::HashSet::is_empty")]
     pub expanded_tree_ids: std::collections::HashSet<String>,

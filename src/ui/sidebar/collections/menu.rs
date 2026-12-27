@@ -23,6 +23,16 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             .styled(t.on_raised.status.error, UI_FONT)
             .into()
     };
+    let add_to_flow = || {
+        Item::new(
+            t.tr("Add to scenario", "添加到测试场景"),
+            Message::Workbench(crate::state::workbench::Action::Automation(
+                crate::state::automation::Edit::AddFrom(id.clone()),
+            )),
+        )
+        .icon(icons::play())
+        .into()
+    };
     match &row.kind {
         RowKind::Collection { .. } | RowKind::Folder { .. } => {
             let parent_is_collection = matches!(row.kind, RowKind::Collection { .. });
@@ -36,6 +46,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 .icon(icons::play())
                 .into(),
             );
+            entries.push(add_to_flow());
             entries.push(Entry::Separator);
             let target = if parent_is_collection {
                 RenameTarget::Collection { id: id.clone() }
@@ -76,6 +87,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 .icon(icons::play())
                 .into(),
             );
+            entries.push(add_to_flow());
             entries.push(
                 Item::new(
                     t.tr("Duplicate", "复制"),
@@ -85,6 +97,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                     }),
                 )
                 .icon(icons::copy())
+                .into(),
+            );
+            entries.push(
+                Item::new(
+                    t.tr("Copy as cURL", "复制为 cURL"),
+                    Message::Request(RequestMsg::CopySavedCurl(collection_id.clone(), id.clone())),
+                )
+                .icon(icons::curl())
                 .into(),
             );
             let target = RenameTarget::Request {

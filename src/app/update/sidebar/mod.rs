@@ -71,7 +71,17 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         }
         SidebarMsg::TreeScrolled(y) => state.sidebar.tree_scroll = y,
         SidebarMsg::PanelSelected(panel) => return select_panel(state, panel),
-        SidebarMsg::HistoryEntryOpened(id) => return history::open(state, id),
+        SidebarMsg::HistoryEntryOpened(id) => {
+            state.sidebar.context_menu = None;
+            return history::open(state, id);
+        }
+        SidebarMsg::HistoryCopyUrl(id) => {
+            state.sidebar.context_menu = None;
+            if let Some(entry) = state.history.iter().find(|entry| entry.id == id) {
+                state.status_message = Some(state.tokens().tr("URL copied", "已复制地址").into());
+                return iced::clipboard::write(entry.url.clone());
+            }
+        }
         SidebarMsg::HistoryRequestLoaded(result) => history::loaded(state, result),
         SidebarMsg::FolderDialog(msg) => return folder_dialog::handle(state, msg),
         SidebarMsg::Postman(msg) => return postman::handle(state, msg),

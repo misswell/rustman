@@ -209,6 +209,9 @@ fn environment_row<'a>(
                 ..Default::default()
             }
         });
+    let base = iced::widget::mouse_area(base).on_right_press(Message::Sidebar(
+        SidebarMsg::ContextMenuOpened(env.id.clone()),
+    ));
     let menu_open = state.sidebar.context_menu.as_deref() == Some(env.id.as_str());
     let more = icon_button_toggled(t, icons::more(), IconSize::Small, menu_open).on_press(
         Message::Sidebar(SidebarMsg::ContextMenuOpened(env.id.clone())),

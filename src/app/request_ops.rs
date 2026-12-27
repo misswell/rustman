@@ -346,7 +346,7 @@ fn start_request(
         .chrome
         .designs
         .get(crate::state::workbench::key(active))
-        .filter(|d| d.check_on_send)
+        .filter(|d| d.check_on_send || d.checks.iter().any(|c| c.enabled))
         .cloned();
     let english = state.language.is_english();
     let mut request = SavedRequest::from(active.to_request());

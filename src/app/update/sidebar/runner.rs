@@ -70,6 +70,7 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                 Ok(run_id) => {
                     state.runner.result_page = 0;
                     state.runner.run_id = Some(run_id.clone());
+                    state.runner.selected_history = None;
                     state.runner.history_detail = None;
                     state.runner.response_detail = None;
                     state.runner.error = None;
@@ -125,8 +126,16 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             }
             Err(error) => state.runner.error = Some(error),
         },
-        RunnerMsg::HistoryOpened(id) => return open_history(state, id),
-        RunnerMsg::HistoryDetailLoaded(result) => match result {
+        RunnerMsg::HistoryOpened(id) => {
+            state.runner.selected_history = Some(id.clone());
+            return open_history(state, id);
+        }
+        RunnerMsg::HistoryDetailLoaded(id, _)
+            if state.runner.selected_history.as_ref() != Some(&id) =>
+        {
+            return Task::none();
+        }
+        RunnerMsg::HistoryDetailLoaded(_, result) => match result {
             Ok(run) => {
                 state.runner.history_page = 0;
                 state.runner.history_detail = Some(run);
@@ -139,6 +148,7 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
         RunnerMsg::HistoryCleared(result) => match result {
             Ok(()) => {
                 state.runner.history.clear();
+                state.runner.selected_history = None;
                 state.runner.history_detail = None;
                 state.runner.response_detail = None;
                 state.runner.error = None;
@@ -330,6 +340,7 @@ fn open_history(state: &AppState, id: String) -> Task<Message> {
     let Some(service) = state.service.clone() else {
         return Task::none();
     };
+    let wanted = id.clone();
     Task::perform(
         async move {
             service
@@ -337,7 +348,12 @@ fn open_history(state: &AppState, id: String) -> Task<Message> {
                 .await
                 .map_err(|error| error.to_string())
         },
-        |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::HistoryDetailLoaded(result))),
+        move |result| {
+            Message::Sidebar(SidebarMsg::Runner(RunnerMsg::HistoryDetailLoaded(
+                wanted.clone(),
+                result,
+            )))
+        },
     )
 }
 
@@ -426,9 +442,13 @@ fn export_report(state: &AppState, format: rustman_service::report::ReportFormat
             else {
                 return Ok(None);
             };
-            tokio::fs::write(file.path(), bytes)
-                .await
-                .map_err(|error| format!("Run report couldn't be written: {error}"))?;
+            let path = file.path().to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                super::super::import::write_atomically(&path, &bytes)
+            })
+            .await
+            .map_err(|_| "Report worker unavailable".to_owned())?
+            .map_err(|error| format!("Run report couldn't be written: {error}"))?;
             Ok(Some(file.path().to_path_buf()))
         },
         |result| Message::Sidebar(SidebarMsg::Runner(RunnerMsg::ReportExported(result))),

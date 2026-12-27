@@ -36,6 +36,19 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
             .on_press(Message::Workbench(Action::Script(target))),
         );
     }
+    if post {
+        tools = tools.push(
+            button(
+                t,
+                t.tr("Visual checks", "可视化断言"),
+                Variant::Secondary,
+                Size::Compact,
+            )
+            .on_press(Message::Workbench(Action::Automation(
+                crate::state::automation::Edit::Section(crate::state::automation::Section::Checks),
+            ))),
+        );
+    }
     tools = tools.push(Space::new().width(12));
     let snippets: &[(&str, &str)] = if post {
         &[

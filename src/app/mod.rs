@@ -26,9 +26,19 @@ mod update;
 
 pub(crate) use boot::data_dir;
 
+/// Captured tab IDs survive reordering and save dialogs. New tabs are excluded.
+#[derive(Debug)]
+pub struct TabBatch {
+    pub remaining: std::collections::VecDeque<String>,
+    pub restore: String,
+    pub command: crate::message::TabCommand,
+    pub discard_count: usize,
+}
+
 /// Transient state of the main window's chrome. Never persisted.
 #[derive(Debug, Default)]
 pub struct Chrome {
+    pub automation: crate::state::automation::Panel,
     pub designs: crate::state::workbench::Designs,
     pub dictionary: crate::state::workbench::Dictionary,
     pub open_menu: Option<crate::message::MenuId>,
@@ -36,6 +46,7 @@ pub struct Chrome {
     pub custom_method: Option<String>,
     /// The tab strip's context menu, by tab id. One tab at a time.
     pub tab_menu: Option<String>,
+    pub batch: Option<TabBatch>,
     pub maximized: bool,
     /// The window's logical size, once known.
     pub window: Option<iced::Size>,

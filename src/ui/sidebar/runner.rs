@@ -315,11 +315,12 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                             .padding([4, 7])
                             .style(button::secondary)
                             .on_press_maybe(
-                                (summary.failed > 0 && !state.runner.busy()).then_some(
-                                    Message::Sidebar(SidebarMsg::Runner(RunnerMsg::RerunFailed(
-                                        run.id.clone()
-                                    )))
-                                )
+                                (summary.failed > 0
+                                    && !state.runner.busy()
+                                    && !run.kind.starts_with("flow:"))
+                                .then_some(Message::Sidebar(SidebarMsg::Runner(
+                                    RunnerMsg::RerunFailed(run.id.clone())
+                                )))
                             ),
                         ]
                         .spacing(5)
@@ -466,7 +467,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     .into()
 }
 
-fn format_time(timestamp_ms: u64) -> String {
+pub(crate) fn format_time(timestamp_ms: u64) -> String {
     i64::try_from(timestamp_ms)
         .ok()
         .and_then(chrono::DateTime::from_timestamp_millis)

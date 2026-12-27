@@ -467,8 +467,16 @@ impl Service {
         if prepared.body.is_some() || !prepared.headers.is_empty() {
             redact_effects(&context, &mut sent);
         }
-        let mut snapshot = response.clone();
-        redact_response(&context, &mut snapshot);
+        // A local scenario never opens responses from the history or the MCP cache.
+        // Do not clone a potentially large body merely to throw it away.
+        let snapshot =
+            if options.ephemeral_response && !options.record_history && origin == Origin::Gui {
+                HttpResponse::default()
+            } else {
+                let mut snapshot = response.clone();
+                redact_response(&context, &mut snapshot);
+                snapshot
+            };
         self.complete_send(
             SendCompletion {
                 request_id,
@@ -733,7 +741,9 @@ impl Service {
         } else {
             initial_response
         };
-        self.cache_response(&request_id, snapshot);
+        if !options.ephemeral_response {
+            self.cache_response(&request_id, snapshot);
+        }
         let logs = prepared
             .logs
             .drain(..)
