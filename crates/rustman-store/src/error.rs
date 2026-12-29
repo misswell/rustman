@@ -4,6 +4,8 @@ use rusqlite::Connection;
 /// error's, except a write to a read-only database, which says why.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DbError {
+    #[error("Import batch missing or modified. Nothing was removed.")]
+    BatchChanged,
     #[error("{}", sql_message(.0))]
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]

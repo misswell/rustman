@@ -185,6 +185,8 @@ pub struct AppState {
     /// widgets entirely (pasting megabytes into an input freezes iced's
     /// per-grapheme shaping for minutes — see `URL_GUARD_LEN`).
     pub import_dialog_open: bool,
+    pub import_jobs: crate::jobs::JobManager,
+    pub migration: Option<crate::message::MigrationDialog>,
     /// A background command parse is running (see `ImportCommandParsed`).
     pub importing: bool,
     pub url_import: crate::state::source::UrlImport,
@@ -350,6 +352,7 @@ impl AppState {
             || self.sidebar.postman_report.is_some()
             || self.refresh.is_some()
             || self.curl_modal_open
+            || self.migration.is_some()
             || self.import_dialog_open
             || self.settings_page.is_some()
     }

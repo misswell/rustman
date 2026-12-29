@@ -110,7 +110,7 @@ pub struct RequestDraft {
 }
 
 impl RequestDraft {
-    fn apply_to(&self, request: &mut SavedRequest) {
+    pub(crate) fn apply_to(&self, request: &mut SavedRequest) {
         macro_rules! set {
             ($($field:ident),+ $(,)?) => {
                 $(
@@ -867,12 +867,12 @@ impl Service {
     }
 
     pub fn snapshot(&self) -> WorkspaceSnapshot {
-        let workspace = self
+        let guard = self
             .inner
             .workspace
             .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .unwrap_or_else(PoisonError::into_inner);
+        let workspace = guard.clone();
         WorkspaceSnapshot {
             revision: self.inner.revision.load(Ordering::SeqCst),
             active_environment: workspace
@@ -985,14 +985,28 @@ impl Service {
     /// Applies `changes` to the snapshot at once and to SQLite in order,
     /// waiting for the commit. The snapshot is reloaded if the write fails.
     pub async fn apply(&self, changes: Vec<Change>, origin: Origin) -> Result<u64, ServiceError> {
+        self.apply_checked(changes, origin, None, None).await
+    }
+
+    pub(crate) async fn apply_checked(
+        &self,
+        changes: Vec<Change>,
+        origin: Origin,
+        expected: Option<u64>,
+        journal: Option<rustman_store::Journal>,
+    ) -> Result<u64, ServiceError> {
         if !self.inner.writable {
             return Err(ServiceError::WorkspaceInUse(
                 "this process opened the workspace read-only".to_owned(),
             ));
         }
-        let revision = self.stage(&changes);
+        let revision = self.stage(&changes, expected)?;
         let store = self.inner.store.clone();
-        match store.run(move |store| store.apply(&changes)).await {
+        let write = store.run(move |store| match journal {
+            Some(journal) => store.apply_import(&changes, journal),
+            None => store.apply(&changes),
+        });
+        match write.await {
             Ok(()) => {
                 let _ = self
                     .inner
@@ -1019,7 +1033,9 @@ impl Service {
         if !self.inner.writable {
             return;
         }
-        let revision = self.stage(&changes);
+        let Ok(revision) = self.stage(&changes, None) else {
+            return;
+        };
         let store = self.inner.store.clone();
         let events = self.inner.events.clone();
         let service = self.clone();
@@ -1043,16 +1059,21 @@ impl Service {
         });
     }
 
-    fn stage(&self, changes: &[Change]) -> u64 {
+    fn stage(&self, changes: &[Change], expected: Option<u64>) -> Result<u64, ServiceError> {
         let mut workspace = self
             .inner
             .workspace
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        if expected.is_some_and(|rev| rev != self.inner.revision.load(Ordering::SeqCst)) {
+            return Err(ServiceError::Invalid(
+                "Workspace changed. Review and retry.".into(),
+            ));
+        }
         for change in changes {
             tree::apply_change(&mut workspace, change);
         }
-        self.inner.revision.fetch_add(1, Ordering::SeqCst) + 1
+        Ok(self.inner.revision.fetch_add(1, Ordering::SeqCst) + 1)
     }
 
     async fn reload(&self) -> Result<(), StoreError> {

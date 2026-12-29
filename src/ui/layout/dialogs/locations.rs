@@ -266,7 +266,9 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
                 }
             });
         content = content
-            .push(scroll::vertical(t, list).height(Length::Shrink))
+            // Bound only the tree so creating a collection and the dialog
+            // actions stay visible even with hundreds of destinations.
+            .push(container(scroll::vertical(t, list).height(Length::Shrink)).max_height(180))
             .push(Space::new().height(SPACE_XS))
             .push(divider);
     }
@@ -381,4 +383,47 @@ fn location_button<'a>(
             }
         })
         .into()
+}
+
+#[test]
+fn long_location_lists_leave_room_for_new_collection_and_save() {
+    use crate::domain::collection::Collection;
+    use crate::state::sidebar::SaveDialog;
+    use iced::advanced::{layout, renderer::Headless, widget::Tree};
+    use iced::{Font, Pixels, Renderer, Size};
+
+    let dir = crate::test_support::TempDir::new("save-dialog-layout");
+    let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+    state
+        .collections
+        .extend((0..100).map(|i| Collection::new(format!("Project {i}"))));
+    let renderer = iced::futures::executor::block_on(Renderer::new(
+        Font::default(),
+        Pixels(14.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    for new_collection in [None, Some("New project".to_owned())] {
+        state.save_dialog = Some(SaveDialog {
+            tab_id: state.tabs.active_tab().id.clone(),
+            name: "Request".into(),
+            parent: None,
+            new_collection,
+        });
+        let mut view = save_dialog(&state);
+        let mut tree = Tree::new(&view);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(960., 600.));
+        let root = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        // The modal centers the card between two flexible spacers. A clipped
+        // footer consumes all available space, leaving no bottom margin.
+        fn find_card(node: &layout::Node) -> Option<&layout::Node> {
+            if node.size().width == MEDIUM {
+                Some(node)
+            } else {
+                node.children().iter().find_map(find_card)
+            }
+        }
+        let card = find_card(&root).expect("save dialog card");
+        assert!(card.size().height < 600., "card {:?}", card.size());
+    }
 }

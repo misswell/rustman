@@ -209,7 +209,7 @@ connection counts.
 
 ### 7.1 Tools
 
-There are 65 tools, all discoverable through `tools/list`:
+There are 72 tools, all discoverable through `tools/list`:
 
 - requests: `list_requests`, `get_request`, `create_request`, `update_request`,
   `delete_request`, `duplicate_request`, `search_requests`, `send_request`,
@@ -228,11 +228,19 @@ There are 65 tools, all discoverable through `tools/list`:
 - SSE: `start_sse_stream`, `poll_sse_stream`, `cancel_sse_stream`;
 - history: `list_history`, `get_history_detail`, `compare_responses`,
   `clear_history`;
+- migration and undo: `preview_import`, `import_apipost`, `list_import_batches`, `rollback_import`;
+- bulk requests: `batch_create_requests`, `batch_update_requests`, `batch_move_requests`;
 - import/export: `import_curl`, `export_curl`, `import_postman_collection` (collections and standalone environments, with a compatibility report),
   `export_postman_collection`, `import_openapi`, `export_openapi`;
 - diagnostics: `compare_environments`, `validate_openapi`, `check_api_schema`,
   `generate_test_cases`, `analyze_response`, `benchmark_request`,
   `run_load_test`.
+
+Pass the exported JSON as a string in `json` to `preview_import`. This read-only call returns counts, duplicate and conflict information, attachment counts and warnings. Send the same arguments to `import_apipost` to write an ApiPost export. Optional `collection_id` appends to an existing collection. Set `skip_duplicates` to true to skip matching requests in the same collection and folder path and identical environments. The default keeps duplicates. A fully skipped import returns a null `batch_id`.
+
+Use `list_import_batches` to find an import's ID and modification flag. `rollback_import` requires write permission, `batch_id` and `confirm: true`. Edited batches cannot be undone. An existing destination collection survives rollback.
+
+Each bulk request tool accepts an `items` array of 1–500 inputs matching the corresponding single request tool. For example, `batch_update_requests` accepts `{"items":[{"id":"request-id","name":"List orders"}]}`. A failed validation rejects the whole batch. Success returns `count` and ordered `ids`. Bulk edits are separate from import history.
 
 Tool inputs use `schemars` generated schemas and serde validation at the service
 boundary. Results use `structuredContent`; failures use a stable `{code,
@@ -438,7 +446,7 @@ Automated suites cover:
 - open-owned and shared-store-thread behavior, plus refusal of a second writer
   process;
 - IPC round trip, wrong token, wrong protocol, oversized frame and closed peer;
-- 58-tool discovery, representative tool calls, resources, prompts and
+- 72-tool discovery, representative tool calls, resources, prompts and
   structured errors via an in-memory rmcp client;
 - secret checks on every read path, JSON/body/script/response redaction,
   metadata blocking and permission modes;

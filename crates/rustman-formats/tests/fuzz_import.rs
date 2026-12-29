@@ -493,7 +493,7 @@ const FIXTURES: &[&str] = &[
 fn import_everything(text: &str) {
     let registry = FormatRegistry::standard();
     let ranked = registry.ranked(text);
-    assert_eq!(ranked.len(), 6, "every importer is ranked");
+    assert_eq!(ranked.len(), 7, "every importer is ranked");
     let check = |what: &str, result: Result<(), String>| {
         if let Err(message) = result {
             assert!(
@@ -503,6 +503,10 @@ fn import_everything(text: &str) {
         }
     };
     check("import_collection", import_collection(text).map(drop));
+    check(
+        "apipost",
+        rustman_formats::import::apipost::import(text).map(drop),
+    );
     check("postman", postman::import(text).map(drop));
     check("openapi", swagger::import(text).map(drop));
     check("httpie export", httpie_export::import(text).map(drop));

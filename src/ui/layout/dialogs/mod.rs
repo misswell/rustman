@@ -287,6 +287,194 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     .view(t)
 }
 
+pub(super) fn migration<'a>(
+    t: &'a Tokens,
+    dialog: &'a crate::message::MigrationDialog,
+) -> Element<'a, Message> {
+    use crate::message::MigrationDialog;
+    let dismiss = Message::Import(ImportMsg::CloseReview);
+    let mut footer = vec![cancel(t, t.tr("Close", "关闭"), dismiss.clone())];
+    let mut content = column![].spacing(SPACE_MD);
+    let heading = match dialog {
+        MigrationDialog::Preview(data) => {
+            let (outcome, report) = data.as_ref();
+            content = content.push(paragraph(
+                t,
+                format!(
+                    "{} {} · {} {} · {} {} · {} {}",
+                    report.collections.len(),
+                    t.tr("collections", "个集合"),
+                    report.groups,
+                    t.tr("folders", "个分组"),
+                    report.requests,
+                    t.tr("requests", "条请求"),
+                    report.environments,
+                    t.tr("environments", "个环境")
+                ),
+            ));
+            for c in &outcome.collections {
+                content = content.push(
+                    text(c.collection.name.as_str())
+                        .size(text_md())
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text),
+                );
+                for g in c.all_groups().into_iter().take(50) {
+                    content = content.push(paragraph(
+                        t,
+                        format!(
+                            "  {} · {} {}",
+                            g.name,
+                            g.requests.len(),
+                            t.tr("direct requests", "条直属请求")
+                        ),
+                    ));
+                }
+                if c.all_groups().len() > 50 {
+                    content = content.push(paragraph(
+                        t,
+                        t.tr("Showing the first 50 folders", "仅显示前 50 个分组"),
+                    ));
+                }
+            }
+            content = content.push(paragraph(
+                t,
+                format!(
+                    "{} {} · {} {} · {} {}",
+                    report.duplicates,
+                    t.tr("duplicates", "条重复请求"),
+                    report.name_conflicts,
+                    t.tr("name conflicts", "个同名集合"),
+                    report.files_to_attach,
+                    t.tr("files to attach", "个文件需重新选择")
+                ),
+            ));
+            for warning in report.warnings.iter().take(50) {
+                content = content.push(paragraph(t, warning.as_str()));
+            }
+            if report.warnings.len() > 50 {
+                content = content.push(paragraph(
+                    t,
+                    format!(
+                        "{} {}",
+                        report.warnings.len() - 50,
+                        t.tr("more warnings", "条其他提示")
+                    ),
+                ));
+            }
+            if report.id_conflicts {
+                content = content.push(paragraph(
+                    t,
+                    t.tr(
+                        "ID conflict. Review replace or copy next. This path has no batch undo.",
+                        "ID 冲突。下一步请选择替换或复制。此操作不支持批次回滚。",
+                    ),
+                ));
+                footer.push(confirm(
+                    t,
+                    t.tr("Review conflict", "处理冲突"),
+                    Message::Import(ImportMsg::CommitImport(false)),
+                ));
+            } else if report.duplicates > 0 {
+                footer.push(cancel(
+                    t,
+                    t.tr("Import all", "全部导入"),
+                    Message::Import(ImportMsg::CommitImport(false)),
+                ));
+                footer.push(confirm(
+                    t,
+                    t.tr("Skip duplicates", "跳过重复项"),
+                    Message::Import(ImportMsg::CommitImport(true)),
+                ));
+            } else {
+                footer.push(confirm(
+                    t,
+                    t.tr("Import", "导入"),
+                    (!outcome.collections.is_empty() || !outcome.environments.is_empty())
+                        .then_some(Message::Import(ImportMsg::CommitImport(false))),
+                ));
+            }
+            t.tr("Import preview", "导入预览")
+        }
+        MigrationDialog::History(batches) => {
+            if batches.is_empty() {
+                content = content.push(paragraph(t, t.tr("No recorded imports", "还没有导入记录")));
+            }
+            for batch in batches {
+                let time = chrono::DateTime::from_timestamp_millis(batch.created_at)
+                    .map(|d| {
+                        d.with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                let action = if batch.modified {
+                    paragraph(t, t.tr("Modified · protected", "已修改，禁止回滚"))
+                } else {
+                    cancel(
+                        t,
+                        t.tr("Review undo", "查看回滚"),
+                        Message::Import(ImportMsg::ConfirmUndo(batch.id.clone())),
+                    )
+                };
+                content = content.push(
+                    row![
+                        column![
+                            paragraph(
+                                t,
+                                format!(
+                                    "{time} · {} {}",
+                                    batch.requests,
+                                    t.tr("requests", "条请求")
+                                )
+                            ),
+                            text(batch.id.as_str()).size(text_sm())
+                        ]
+                        .width(Length::Fill),
+                        action
+                    ]
+                    .align_y(Alignment::Center),
+                );
+            }
+            t.tr("Import history", "导入历史")
+        }
+        MigrationDialog::Confirm(b) => {
+            content = content.push(paragraph(t, b.id.as_str())).push(paragraph(
+                t,
+                format!(
+                    "{} {} {} · {} {} · {} {} · {} {}",
+                    t.tr("Permanently remove", "将永久删除"),
+                    b.collections,
+                    t.tr("collections", "个集合"),
+                    b.groups,
+                    t.tr("folders", "个分组"),
+                    b.requests,
+                    t.tr("requests", "条请求"),
+                    b.environments,
+                    t.tr("environments", "个环境")
+                ),
+            ));
+            footer.push(danger(
+                t,
+                t.tr("Undo import", "确认回滚"),
+                Message::Import(ImportMsg::UndoBatch),
+            ));
+            t.tr("Undo this import?", "回滚本次导入？")
+        }
+    };
+    Dialog {
+        width: WIDE,
+        title: title(t, heading),
+        subtitle: None,
+        body: container(iced::widget::scrollable(content).height(Length::Shrink))
+            .max_height(320)
+            .into(),
+        footer,
+        dismiss,
+    }
+    .view(t)
+}
+
 pub(super) fn postman_import_report<'a>(
     t: &'a Tokens,
     (summary, warnings): &'a (String, Vec<String>),
@@ -633,6 +821,11 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
         let form = &state.url_import;
         let fetch = (!form.url.trim().is_empty() && !form.fetching)
             .then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
+        footer.push(cancel(
+            t,
+            t.tr("Import history", "导入历史"),
+            Message::Import(ImportMsg::BatchHistory),
+        ));
         footer.push(confirm(t, t.tr("Import URL", "导入 URL"), fetch));
         column![
             option(
@@ -659,8 +852,8 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 icons::file_input(),
                 t.tr("Import a collection…", "导入集合…"),
                 t.tr(
-                    "Postman, Bruno, OpenAPI, HTTPie or a Rustman export",
-                    "Postman、Bruno、OpenAPI、HTTPie 或 Rustman 导出文件"
+                    "ApiPost, Postman, Bruno, OpenAPI, HTTPie or Rustman",
+                    "ApiPost、Postman、Bruno、OpenAPI、HTTPie 或 Rustman"
                 ),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),

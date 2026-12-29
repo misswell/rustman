@@ -41,6 +41,23 @@ pub async fn dispatch(
         "groups.delete" => delete_group(service, params).await,
         "requests.list" => list_requests(service, params),
         "requests.get" => get_request(service, params),
+        "requests.batch_create" | "requests.batch_update" | "requests.batch_move" => {
+            batch_requests(service, method, params).await
+        }
+        "import.preview" | "import.apipost" => migration(service, method, params).await,
+        "import.batches" => Ok(json!({"batches":service.import_batches().await?})),
+        "import.rollback" => {
+            #[derive(Deserialize)]
+            struct Rollback {
+                batch_id: String,
+                confirm: bool,
+            }
+            let p: Rollback = from_params(params)?;
+            service
+                .rollback_import(p.batch_id, p.confirm, Origin::Mcp)
+                .await?;
+            Ok(json!({"rolled_back":true}))
+        }
         "requests.create" => create_request(service, params).await,
         "requests.update" => update_request(service, params).await,
         "requests.delete" => delete_request(service, params).await,
@@ -495,6 +512,133 @@ struct CreateRequestParams {
     group_id: Option<String>,
     #[serde(flatten)]
     draft: DraftParams,
+}
+
+async fn migration(service: &Service, method: &str, params: Value) -> Result<Value, ServiceError> {
+    #[derive(Deserialize)]
+    struct Input {
+        #[serde(alias = "document")]
+        json: String,
+        collection_id: Option<String>,
+        #[serde(default)]
+        skip_duplicates: bool,
+    }
+    let preview = method == "import.preview";
+    service.authorize(if preview { Action::Read } else { Action::Write }, false)?;
+    let p: Input = from_params(params)?;
+    let target = p.collection_id.as_deref();
+    let mut outcome = if preview {
+        rustman_formats::import::import_collection(&p.json)
+    } else {
+        rustman_formats::import::apipost::import(&p.json)
+    }
+    .map_err(ServiceError::Invalid)?;
+    let report = service.preview_import(&mut outcome, target, p.skip_duplicates)?;
+    if preview {
+        return to_value(&report);
+    }
+    if outcome.collections.is_empty() && outcome.environments.is_empty() {
+        let mut result = to_value(&report)?;
+        result["batch_id"] = Value::Null;
+        return Ok(result);
+    }
+    let mut result = to_value(&service.import_outcome(outcome, target, Origin::Mcp).await?)?;
+    result["duplicate_environments"] = json!(report.duplicate_environments);
+    result["duplicates"] = json!(report.duplicates);
+    result["files_to_attach"] = json!(report.files_to_attach);
+    Ok(result)
+}
+
+async fn batch_requests(
+    service: &Service,
+    method: &str,
+    params: Value,
+) -> Result<Value, ServiceError> {
+    use crate::workspace as tree;
+    use rustman_core::domain::collection::SavedRequest;
+    use rustman_core::store::Change;
+    #[derive(Deserialize)]
+    struct Batch {
+        items: Vec<Value>,
+    }
+    service.authorize(Action::Write, false)?;
+    let batch: Batch = from_params(params)?;
+    if !(1..=500).contains(&batch.items.len()) {
+        return Err(ServiceError::Invalid("Expected 1–500 items".into()));
+    }
+    let mut snapshot = service.snapshot();
+    let w = &mut snapshot.workspace;
+    let mut changes = Vec::new();
+    let mut ids = Vec::new();
+    for item in batch.items {
+        let request = match method {
+            "requests.batch_create" => {
+                let p: CreateRequestParams = from_params(item)?;
+                let draft = RequestDraft::try_from(p.draft)?;
+                let order = tree::next_request_order(w, &p.collection_id, p.group_id.as_deref());
+                let mut req = SavedRequest::new_in_group(
+                    p.collection_id,
+                    p.group_id,
+                    "Untitled request".into(),
+                    order,
+                );
+                draft.apply_to(&mut req);
+                req
+            }
+            "requests.batch_update" => {
+                let p: UpdateRequestParams = from_params(item)?;
+                let mut req = w.requests.iter().find(|r| r.id == p.id).cloned().ok_or(
+                    ServiceError::NotFound {
+                        kind: "request",
+                        id: p.id,
+                    },
+                )?;
+                RequestDraft::try_from(p.draft)?.apply_to(&mut req);
+                req
+            }
+            _ => {
+                let p: MoveParams = from_params(item)?;
+                let mut req = w.requests.iter().find(|r| r.id == p.id).cloned().ok_or(
+                    ServiceError::NotFound {
+                        kind: "request",
+                        id: p.id,
+                    },
+                )?;
+                req.sort_order = p.sort_order.unwrap_or_else(|| {
+                    tree::next_request_order(w, &p.collection_id, p.group_id.as_deref())
+                });
+                req.collection_id = p.collection_id;
+                req.group_id = p.group_id;
+                req
+            }
+        };
+        if ids.contains(&request.id) {
+            return Err(ServiceError::Invalid(
+                "Duplicate request ID in batch".into(),
+            ));
+        }
+        if !w.collections.iter().any(|c| c.id == request.collection_id) {
+            return Err(ServiceError::NotFound {
+                kind: "collection",
+                id: request.collection_id,
+            });
+        }
+        if let Some(group) = &request.group_id
+            && tree::root_collection(w, group).as_ref() != Some(&request.collection_id)
+        {
+            return Err(ServiceError::Invalid(
+                "Missing folder or wrong collection".into(),
+            ));
+        }
+        ids.push(request.id.clone());
+        let change = Change::PutRequest(Box::new(request));
+        tree::apply_change(w, &change);
+        changes.push(change);
+    }
+    service
+        .apply_checked(changes, Origin::Mcp, Some(snapshot.revision), None)
+        .await?;
+    Ok(json!({"ids":ids,"count":ids.len()}))
 }
 
 async fn create_request(service: &Service, params: Value) -> Result<Value, ServiceError> {

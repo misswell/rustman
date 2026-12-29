@@ -19,6 +19,7 @@ const MIGRATIONS: &[Migration] = &[
     postman_metadata,
     secure_blobs,
     run_history,
+    crate::batches::migrate,
 ];
 
 /// Opens (creating if needed) `rustman.db` in `data_dir` and brings its

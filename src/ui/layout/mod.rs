@@ -63,6 +63,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::restore_confirm_dialog(state)
     } else if state.export_dialog_collection.is_some() {
         dialogs::export_dialog(state)
+    } else if let Some(dialog) = &state.migration {
+        dialogs::migration(state.tokens(), dialog)
     } else if state.sidebar.import_clash.is_some() {
         dialogs::import_clash_dialog(state)
     } else if let Some(report) = &state.sidebar.postman_report {

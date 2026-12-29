@@ -1,6 +1,7 @@
 //! Collection files in, collection files out: Postman, OpenAPI/Swagger,
 //! HTTPie exports and Rustman's own format, plus pasted HTTPie commands.
 
+pub mod apipost;
 pub mod bruno;
 pub mod httpie;
 pub mod httpie_export;

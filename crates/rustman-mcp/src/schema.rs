@@ -781,3 +781,35 @@ pub struct RunLoadTestInput {
     /// Full access and an explicit confirmation are required.
     pub confirm: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BatchCreate {
+    pub items: Vec<CreateRequestInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BatchUpdate {
+    pub items: Vec<UpdateRequestInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BatchMove {
+    pub items: Vec<MoveRequestInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MigrationInput {
+    #[serde(alias = "document")]
+    pub json: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection_id: Option<String>,
+    /// Skip identical requests in the same collection and folder path.
+    #[serde(default)]
+    pub skip_duplicates: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RollbackInput {
+    pub batch_id: String,
+    pub confirm: bool,
+}

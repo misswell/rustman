@@ -97,7 +97,10 @@ fn insert(
     added
 }
 
-fn take_environments(state: &AppState, outcome: &mut ImportOutcome) -> Vec<AppEnvironment> {
+pub(super) fn take_environments(
+    state: &AppState,
+    outcome: &mut ImportOutcome,
+) -> Vec<AppEnvironment> {
     let mut added = Vec::new();
     for mut environment in std::mem::take(&mut outcome.environments) {
         let existing = || state.environments.iter().chain(&added);
@@ -122,7 +125,7 @@ fn take_environments(state: &AppState, outcome: &mut ImportOutcome) -> Vec<AppEn
     added
 }
 
-fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {
+pub(super) fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {
     let own = imported.collection.id.as_str();
     let foreign_request = imported.all_requests().iter().any(|r| {
         state

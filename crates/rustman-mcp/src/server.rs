@@ -71,6 +71,83 @@ impl RustmanServer {
     // -- Requests -----------------------------------------------------------
 
     #[tool(
+        name = "batch_create_requests",
+        description = "Create 1–500 requests atomically. Each item takes create_request fields. Returns IDs in input order."
+    )]
+    async fn batch_create_requests(
+        &self,
+        Parameters(input): Parameters<BatchCreate>,
+    ) -> CallToolResult {
+        self.dispatch("requests.batch_create", &input).await
+    }
+
+    #[tool(
+        name = "batch_update_requests",
+        description = "Update or rename 1–500 requests atomically. Each item takes update_request fields. Omitted fields are preserved."
+    )]
+    async fn batch_update_requests(
+        &self,
+        Parameters(input): Parameters<BatchUpdate>,
+    ) -> CallToolResult {
+        self.dispatch("requests.batch_update", &input).await
+    }
+
+    #[tool(
+        name = "batch_move_requests",
+        description = "Move 1–500 requests atomically. Each item takes move_request fields."
+    )]
+    async fn batch_move_requests(
+        &self,
+        Parameters(input): Parameters<BatchMove>,
+    ) -> CallToolResult {
+        self.dispatch("requests.batch_move", &input).await
+    }
+
+    #[tool(
+        name = "preview_import",
+        description = "Preview a collection document, duplicates, file attachments and warnings without writing. Use the same arguments to import ApiPost."
+    )]
+    async fn preview_import(
+        &self,
+        Parameters(input): Parameters<MigrationInput>,
+    ) -> CallToolResult {
+        self.dispatch("import.preview", &input).await
+    }
+
+    #[tool(
+        name = "import_apipost",
+        description = "Import ApiPost project or saved HTTP records JSON. Returns a persistent batch_id for rollback."
+    )]
+    async fn import_apipost(
+        &self,
+        Parameters(input): Parameters<MigrationInput>,
+    ) -> CallToolResult {
+        self.dispatch("import.apipost", &input).await
+    }
+
+    #[tool(
+        name = "list_import_batches",
+        description = "List import batches newest first. Modified batches cannot be rolled back."
+    )]
+    async fn list_import_batches(
+        &self,
+        Parameters(input): Parameters<ListCollectionsInput>,
+    ) -> CallToolResult {
+        self.dispatch("import.batches", &input).await
+    }
+
+    #[tool(
+        name = "rollback_import",
+        description = "Remove one unmodified import batch. Requires confirm=true. Never removes a pre-existing destination."
+    )]
+    async fn rollback_import(
+        &self,
+        Parameters(input): Parameters<RollbackInput>,
+    ) -> CallToolResult {
+        self.dispatch("import.rollback", &input).await
+    }
+
+    #[tool(
         name = "list_requests",
         description = "List saved requests, optionally within a collection or folder or matching a query. Secrets stay masked unless include_secrets is true in full_access mode."
     )]

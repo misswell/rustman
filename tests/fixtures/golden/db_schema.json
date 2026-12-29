@@ -175,6 +175,52 @@
       "primary_key": false
     }
   ],
+  "import_batches": [
+    {
+      "name": "id",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": true
+    },
+    {
+      "name": "created_at",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": null,
+      "primary_key": false
+    },
+    {
+      "name": "modified",
+      "type": "INTEGER",
+      "not_null": true,
+      "default": "0",
+      "primary_key": false
+    }
+  ],
+  "import_members": [
+    {
+      "name": "batch",
+      "type": "TEXT",
+      "not_null": true,
+      "default": null,
+      "primary_key": true
+    },
+    {
+      "name": "kind",
+      "type": "TEXT",
+      "not_null": true,
+      "default": null,
+      "primary_key": true
+    },
+    {
+      "name": "item",
+      "type": "TEXT",
+      "not_null": true,
+      "default": null,
+      "primary_key": true
+    }
+  ],
   "requests": [
     {
       "name": "id",

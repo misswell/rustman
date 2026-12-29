@@ -99,8 +99,8 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             detail(
                 t,
                 t.tr(
-                    "Postman, Bruno, OpenAPI or a Rustman export",
-                    "Postman、Bruno、OpenAPI 或 Rustman 导出文件"
+                    "ApiPost, Postman, Bruno, OpenAPI or Rustman",
+                    "ApiPost、Postman、Bruno、OpenAPI 或 Rustman"
                 )
             ),
             None,

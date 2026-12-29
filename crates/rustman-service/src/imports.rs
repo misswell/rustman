@@ -19,6 +19,29 @@ use crate::error::ServiceError;
 use crate::policy::Action;
 use crate::service::{Origin, Service, WorkspaceSnapshot};
 
+fn import_warnings(
+    mut warnings: Vec<String>,
+    mut postman_report: Option<PostmanReport>,
+    appending: bool,
+) -> (Vec<String>, Option<PostmanReport>) {
+    if appending
+        && let Some(report) = &mut postman_report
+        && report.requests + report.folders > 0
+    {
+        report.compatibility = rustman_formats::import::PostmanCompatibility::Partial;
+        warnings.push("Importing into an existing collection leaves the target collection's metadata in place. Import as a new collection to retain the source collection's metadata".to_owned());
+    }
+    (warnings, postman_report)
+}
+
+fn imported_id(original: &str, keep: bool) -> String {
+    if keep {
+        original.to_owned()
+    } else {
+        uuid::Uuid::new_v4().to_string()
+    }
+}
+
 fn used_ids(snapshot: &WorkspaceSnapshot) -> HashSet<String> {
     snapshot
         .workspace
@@ -39,6 +62,7 @@ fn used_ids(snapshot: &WorkspaceSnapshot) -> HashSet<String> {
                 .iter()
                 .map(|request| request.id.clone()),
         )
+        .chain(snapshot.workspace.environments.iter().map(|e| e.id.clone()))
         .collect()
 }
 
@@ -95,6 +119,7 @@ fn imported_row(key: impl Into<String>, value: impl Into<String>) -> KeyValue {
 /// What an import added.
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportSummary {
+    pub batch_id: String,
     pub collections: Vec<String>,
     pub requests: usize,
     pub groups: usize,
@@ -120,7 +145,38 @@ fn new_collection(name: &str) -> Collection {
 }
 
 impl Service {
-    /// Inserts an import. Every id is regenerated so an import never
+    pub async fn import_batches(&self) -> Result<Vec<rustman_store::ImportBatch>, ServiceError> {
+        self.authorize(Action::Read, false)?;
+        Ok(self.inner.store.run(|store| store.import_batches()).await?)
+    }
+
+    pub async fn rollback_import(
+        &self,
+        id: String,
+        confirm: bool,
+        origin: Origin,
+    ) -> Result<(), ServiceError> {
+        if origin != Origin::Gui || !confirm {
+            self.authorize(Action::Delete, confirm)?;
+        }
+        let revision = self.snapshot().revision;
+        let batch = id.clone();
+        let changes = self
+            .inner
+            .store
+            .run(move |store| store.undo_changes(&batch))
+            .await?;
+        self.apply_checked(
+            changes,
+            origin,
+            Some(revision),
+            Some(rustman_store::Journal::Undo(id)),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Inserts an import. Conflicting IDs are regenerated so an import never
     /// overwrites existing work, and a target collection appends new folders
     /// and requests under it.
     pub async fn import_outcome(
@@ -129,7 +185,9 @@ impl Service {
         target_collection: Option<&str>,
         origin: Origin,
     ) -> Result<ImportSummary, ServiceError> {
-        self.authorize(Action::Write, false)?;
+        if origin != Origin::Gui {
+            self.authorize(Action::Write, false)?;
+        }
         if let Some(id) = target_collection {
             self.get_collection(id)?;
         }
@@ -140,9 +198,12 @@ impl Service {
         let existing = self.snapshot();
         let mut used_ids = used_ids(&existing);
 
-        for environment in outcome.environments {
-            let mut environment = environment;
-            environment.is_active = false;
+        let environments = outcome.environments.len();
+        for mut environment in outcome.environments {
+            environment.is_active = origin == Origin::Gui
+                && existing.workspace.environments.is_empty()
+                && changes.is_empty()
+                && environment.is_active;
             if used_ids.contains(&environment.id) {
                 environment.id = uuid::Uuid::new_v4().to_string();
             }
@@ -165,12 +226,16 @@ impl Service {
                     id
                 }
             };
+            let keep_ids = origin == Origin::Gui && target_collection.is_none();
             let mut group_ids: HashMap<String, String> = HashMap::new();
             for group in imported.all_groups() {
-                group_ids.insert(group.id.clone(), uuid::Uuid::new_v4().to_string());
+                group_ids.insert(group.id.clone(), imported_id(&group.id, keep_ids));
             }
             for group in imported.all_groups() {
-                let id = group_ids[&group.id].clone();
+                let id = group_ids
+                    .get(&group.id)
+                    .cloned()
+                    .ok_or_else(|| ServiceError::Invalid("Missing folder".into()))?;
                 let (parent_id, parent_is_collection) =
                     if let Some(parent_id) = group_ids.get(&group.parent_id) {
                         (parent_id.clone(), false)
@@ -189,7 +254,7 @@ impl Service {
             }
             for request in imported.all_requests() {
                 let mut request = request.clone();
-                request.id = uuid::Uuid::new_v4().to_string();
+                request.id = imported_id(&request.id, keep_ids);
                 request.collection_id.clone_from(&collection_id);
                 request.group_id = request
                     .group_id
@@ -200,21 +265,16 @@ impl Service {
                 requests += 1;
             }
         }
-        let mut warnings = outcome.warnings;
-        let mut postman_report = outcome.postman_report;
-        if target_collection.is_some()
-            && let Some(report) = &mut postman_report
-            && report.requests + report.folders > 0
-        {
-            report.compatibility = rustman_formats::import::PostmanCompatibility::Partial;
-            warnings.push("Importing into an existing collection leaves the target collection's metadata in place. Import as a new collection to retain the source collection's metadata".to_owned());
-        }
-        let environments = changes
-            .iter()
-            .filter(|change| matches!(change, Change::PutEnvironment(_)))
-            .count();
-        self.apply(changes, origin).await?;
+        let (warnings, postman_report) = import_warnings(
+            outcome.warnings,
+            outcome.postman_report,
+            target_collection.is_some(),
+        );
+        let batch_id = self
+            .record_import(changes, origin, existing.revision)
+            .await?;
         Ok(ImportSummary {
+            batch_id,
             collections: summaries,
             requests,
             groups,
@@ -222,6 +282,26 @@ impl Service {
             warnings,
             postman_report,
         })
+    }
+
+    async fn record_import(
+        &self,
+        changes: Vec<Change>,
+        origin: Origin,
+        revision: u64,
+    ) -> Result<String, ServiceError> {
+        if changes.is_empty() {
+            return Err(ServiceError::Invalid("Nothing to import".into()));
+        }
+        let batch_id = uuid::Uuid::new_v4().to_string();
+        self.apply_checked(
+            changes,
+            origin,
+            Some(revision),
+            Some(rustman_store::Journal::Record(batch_id.clone())),
+        )
+        .await?;
+        Ok(batch_id)
     }
 
     /// A cURL (or HTTPie export) command as one saved request.

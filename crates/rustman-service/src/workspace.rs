@@ -223,7 +223,7 @@ pub(crate) fn next_request_order(
         .filter(|request| request.group_id.as_deref() == group_id)
         .map(|request| request.sort_order)
         .max()
-        .map_or(0, |order| order + 1)
+        .map_or(0, |order| order.saturating_add(1))
 }
 
 /// The highest sort order among a parent's groups, plus one.

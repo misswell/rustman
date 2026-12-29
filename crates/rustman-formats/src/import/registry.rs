@@ -42,6 +42,7 @@ impl FormatRegistry {
             importers: vec![
                 Box::new(Postman),
                 Box::new(PostmanEnvironment),
+                Box::new(super::apipost::ApiPost),
                 Box::new(Native),
                 Box::new(HttpieExport),
                 Box::new(OpenApi),
@@ -355,7 +356,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Postman environment, Rustman collection, HTTPie export, OpenAPI spec, Bruno collection or line list."
+            "Not a Postman collection, Postman environment, ApiPost, Rustman collection, HTTPie export, OpenAPI spec, Bruno collection or line list."
         );
     }
 

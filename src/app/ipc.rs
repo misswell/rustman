@@ -59,6 +59,7 @@ impl Handler for ServiceHandler {
             && !method.starts_with("history.list")
             && !method.starts_with("history.detail")
             && !method.starts_with("workspace.")
+            && !matches!(method, "import.preview" | "import.batches")
             && method != "ping";
         let result = rpc::dispatch(&self.service, method, params).await;
         if result.is_ok() && writing {

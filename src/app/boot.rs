@@ -320,6 +320,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         curl_modal_open: false,
         curl_modal_command: String::new(),
         import_dialog_open: false,
+        import_jobs: Default::default(),
+        migration: None,
         importing: false,
         url_import: Default::default(),
         refresh: None,

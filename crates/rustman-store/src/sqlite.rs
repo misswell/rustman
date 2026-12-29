@@ -68,7 +68,7 @@ impl WorkspaceStore for SqliteStore {
     }
 }
 
-fn apply(conn: &Connection, change: &Change) -> Result<(), DbError> {
+pub(crate) fn apply(conn: &Connection, change: &Change) -> Result<(), DbError> {
     match change {
         Change::PutCollection(collection) => collections::upsert(conn, collection),
         Change::RenameCollection { id, name } => collections::rename(conn, id, name),

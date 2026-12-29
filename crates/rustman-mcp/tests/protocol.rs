@@ -13,6 +13,13 @@ use rustman_testkit::serve_ntlm;
 use serde_json::json;
 
 const TOOL_NAMES: &[&str] = &[
+    "batch_create_requests",
+    "batch_update_requests",
+    "batch_move_requests",
+    "preview_import",
+    "import_apipost",
+    "list_import_batches",
+    "rollback_import",
     "list_requests",
     "get_request",
     "create_request",
@@ -123,6 +130,7 @@ async fn all_tools_are_discoverable_with_schemas() {
     }
     for name in [
         "delete_request",
+        "rollback_import",
         "delete_collection",
         "delete_group",
         "delete_environment",
@@ -639,4 +647,52 @@ async fn resources_and_prompts_are_advertised() {
 
     client.cancel().await.expect("cancel");
     task.await.expect("server task");
+}
+
+#[tokio::test]
+async fn preview_import_and_undo_over_mcp() {
+    let (client, task) = connect().await;
+    let item = json!({"target_type":"api","method":"POST","url":"https://example.org/send","name":"Send","request":{"header":{"parameter":[{"key":"Authorization","value":"never-expose-me"}]}}});
+    let input = json!({"json":json!({"lately":{"lately_save":[item,item]}}).to_string(),"skip_duplicates":true});
+    macro_rules! call {
+        ($name:literal,$args:expr) => {{
+            let result = client
+                .call_tool(
+                    CallToolRequestParams::new($name)
+                        .with_arguments($args.as_object().unwrap().clone()),
+                )
+                .await
+                .unwrap();
+            assert_ne!(result.is_error, Some(true), "{result:?}");
+            let value = result.structured_content.unwrap();
+            assert!(!value.to_string().contains("never-expose-me"));
+            value
+        }};
+    }
+    let preview = call!("preview_import", input);
+    assert_eq!(preview["requests"], 1);
+    assert_eq!(preview["duplicates"], 1);
+    assert_eq!(
+        call!("list_collections", json!({}))["collections"],
+        json!([])
+    );
+    let added = call!("import_apipost", input);
+    assert_eq!(added["requests"], 1);
+    let repeated = call!("import_apipost", input);
+    assert_eq!(repeated["requests"], 0);
+    assert_eq!(repeated["batch_id"], json!(null));
+    let batches = call!("list_import_batches", json!({}));
+    assert_eq!(batches["batches"].as_array().unwrap().len(), 1);
+    assert_eq!(batches["batches"][0]["id"], added["batch_id"]);
+    let undone = call!(
+        "rollback_import",
+        json!({"batch_id":added["batch_id"],"confirm":true})
+    );
+    assert_eq!(undone["rolled_back"], true);
+    assert_eq!(
+        call!("list_collections", json!({}))["collections"],
+        json!([])
+    );
+    client.cancel().await.unwrap();
+    task.await.unwrap();
 }

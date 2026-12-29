@@ -8,6 +8,8 @@
 //! Every multi-statement write runs in one savepoint, so it either lands
 //! whole or not at all.
 
+mod batches;
+pub use batches::{ImportBatch, Journal};
 mod collections;
 mod data_dir;
 mod environments;

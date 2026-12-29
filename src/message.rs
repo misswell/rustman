@@ -783,8 +783,27 @@ pub enum ClashChoice {
 }
 
 #[derive(Debug, Clone)]
+pub enum MigrationDialog {
+    Preview(
+        Box<(
+            crate::services::import::ImportOutcome,
+            rustman_service::ImportPreview,
+        )>,
+    ),
+    History(Vec<rustman_store::ImportBatch>),
+    Confirm(rustman_store::ImportBatch),
+}
+
+#[derive(Debug, Clone)]
 pub enum ImportMsg {
-    /// Pick a collection file (Postman, Bruno, OpenAPI, HTTPie or Rustman) to import.
+    Review(u64, Result<Option<MigrationDialog>, String>),
+    CloseReview,
+    CommitImport(bool),
+    BatchHistory,
+    ConfirmUndo(String),
+    UndoBatch,
+    BatchFinished(Result<Option<rustman_service::ImportSummary>, String>),
+    /// Pick a collection file (ApiPost, Postman, Bruno, OpenAPI, HTTPie or Rustman) to import.
     ImportCollectionFile,
     /// Pick a Bruno project folder to import.
     ImportCollectionFolder,

@@ -901,6 +901,22 @@ fn db_rows_golden_matches_storage() {
 fn pre_postman_database_reads_before_and_after_migration() {
     let dir = TempDir::new("db-pre-postman");
     let old = storage::open(dir.path()).unwrap();
+    // Reconstruct v8 before stepping back to v5. The v9 environment trigger
+    // refers to secret_keys, which did not exist in the v5 schema.
+    for table in ["collections", "groups", "requests", "environments"] {
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            old.execute_batch(&format!("DROP TRIGGER imported_{table}_{event}"))
+                .unwrap();
+        }
+    }
+    old.execute_batch(
+        "DROP TABLE import_members; DROP TABLE import_batches; PRAGMA user_version = 8;",
+    )
+    .unwrap();
+    assert_eq!(
+        dump_schema(&old),
+        read_json("legacy/db_schema_2026_12_pre_import_batches.json")
+    );
     old.execute_batch(
         "ALTER TABLE collections DROP COLUMN postman;
          ALTER TABLE groups DROP COLUMN postman;

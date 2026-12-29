@@ -12,21 +12,154 @@ use rustman_core::run::SendOptions;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
-use crate::message::{AppMsg, ImportMsg, Message, RequestMsg};
+use crate::jobs::JobKind;
+use crate::message::{AppMsg, ImportMsg, Message, MigrationDialog, RequestMsg};
 use crate::services::http::ReqwestTransport;
 use crate::services::import::ImportOutcome;
 use crate::services::source::{self, Fetch, Fetched};
 
 pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
     match msg {
+        ImportMsg::Review(generation, result) => {
+            if state.import_jobs.is_current(JobKind::Parse, generation) {
+                match result {
+                    Ok(mut dialog) => {
+                        if let Some(MigrationDialog::Preview(data)) = &mut dialog {
+                            let (outcome, report) = data.as_mut();
+                            report.id_conflicts |= outcome
+                                .collections
+                                .iter()
+                                .any(|c| clash::clash(state, c).is_some());
+                            outcome.environments = clash::take_environments(state, outcome);
+                            if outcome.environments.len() != report.environments {
+                                report.environments = outcome.environments.len();
+                                report.warnings.push(
+                                    "Existing environments with the same name will be kept.".into(),
+                                );
+                            }
+                        }
+                        state.migration = dialog;
+                    }
+                    Err(e) => state.status_message = Some(format!("Import: {e}")),
+                }
+            }
+            Task::none()
+        }
+        ImportMsg::CloseReview => {
+            state.import_jobs.cancel(JobKind::Parse);
+            state.migration = None;
+            Task::none()
+        }
+        ImportMsg::BatchHistory => {
+            state.import_dialog_open = false;
+            let Some(service) = state.service.clone() else {
+                return unavailable();
+            };
+            let (generation, _) = state.import_jobs.start(JobKind::Parse);
+            Task::perform(
+                async move {
+                    service
+                        .import_batches()
+                        .await
+                        .map(|b| Some(MigrationDialog::History(b)))
+                        .map_err(|e| e.to_string())
+                },
+                move |r| Message::Import(ImportMsg::Review(generation, r)),
+            )
+        }
+        ImportMsg::ConfirmUndo(id) => {
+            if let Some(MigrationDialog::History(batches)) = &state.migration
+                && let Some(batch) = batches.iter().find(|b| b.id == id && !b.modified)
+            {
+                state.migration = Some(MigrationDialog::Confirm(batch.clone()));
+            }
+            Task::none()
+        }
+        ImportMsg::UndoBatch => {
+            let Some(MigrationDialog::Confirm(batch)) = state.migration.take() else {
+                return Task::none();
+            };
+            let Some(service) = state.service.clone() else {
+                return unavailable();
+            };
+            Task::perform(
+                async move {
+                    service.refresh().await?;
+                    service
+                        .rollback_import(batch.id, true, rustman_service::Origin::Gui)
+                        .await?;
+                    Ok::<_, rustman_service::ServiceError>(None)
+                },
+                |r| Message::Import(ImportMsg::BatchFinished(r.map_err(|e| e.to_string()))),
+            )
+        }
+        ImportMsg::CommitImport(skip) => {
+            let Some(MigrationDialog::Preview(data)) = state.migration.take() else {
+                return Task::none();
+            };
+            let (mut outcome, report) = *data;
+            if report.id_conflicts && skip {
+                state.status_message = Some("Review the collection ID conflict first.".into());
+                return Task::none();
+            }
+            // Preserve the original replace/copy workflow for native ID conflicts.
+            if outcome
+                .collections
+                .iter()
+                .any(|c| clash::clash(state, c).is_some())
+            {
+                return handle(state, ImportMsg::CollectionsImported(outcome));
+            }
+            let Some(service) = state.service.clone() else {
+                return unavailable();
+            };
+            Task::perform(
+                async move {
+                    service.refresh().await?;
+                    if skip {
+                        service.preview_import(&mut outcome, None, true)?;
+                        if outcome.collections.is_empty() && outcome.environments.is_empty() {
+                            return Err(rustman_service::ServiceError::Invalid(
+                                "All items already exist. No changes made.".into(),
+                            ));
+                        }
+                    }
+                    service
+                        .import_outcome(outcome, None, rustman_service::Origin::Gui)
+                        .await
+                        .map(Some)
+                },
+                |r| Message::Import(ImportMsg::BatchFinished(r.map_err(|e| e.to_string()))),
+            )
+        }
+        ImportMsg::BatchFinished(result) => {
+            match result {
+                Ok(Some(report)) => {
+                    if let Some(postman) = report.postman_report {
+                        state.sidebar.postman_report = Some((postman.summary(), report.warnings));
+                    }
+                    state.status_message = Some(format!(
+                        "Imported {} requests · {}",
+                        report.requests, report.batch_id
+                    ));
+                }
+                Ok(None) => state.status_message = Some("Import rolled back".into()),
+                Err(e) => {
+                    state.status_message = Some(e);
+                    return Task::none();
+                }
+            }
+            Task::done(Message::App(AppMsg::ExternalWorkspaceChanged))
+        }
+
         ImportMsg::ImportCollectionFile => {
             state.import_dialog_open = false;
-            pick_collection_file()
+            pick_collection_file(state)
         }
 
         ImportMsg::ImportCollectionFolder => {
             state.import_dialog_open = false;
-            pick_bruno_folder()
+            pick_bruno_folder(state)
         }
 
         ImportMsg::OpenExportDialog(col_id) => {
@@ -212,58 +345,80 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
     Some((collection.name.clone(), json))
 }
 
-fn pick_collection_file() -> Task<Message> {
+fn unavailable() -> Task<Message> {
+    Task::done(Message::Import(ImportMsg::Error(
+        "Workspace unavailable".into(),
+    )))
+}
+
+fn review_file(
+    state: &mut AppState,
+    read: impl std::future::Future<Output = Option<Result<ImportOutcome, String>>> + Send + 'static,
+) -> Task<Message> {
+    let Some(service) = state.service.clone() else {
+        return unavailable();
+    };
+    let (generation, cancel) = state.import_jobs.start(JobKind::Parse);
     Task::perform(
-        async {
-            let file = rfd::AsyncFileDialog::new()
-                .add_filter("JSON | YAML | Bruno", &["json", "yml", "yaml", "bru"])
-                .set_title("Import a collection (Postman, Bruno, OpenAPI, HTTPie or Rustman)")
-                .pick_file()
-                .await?;
-            let limit = crate::consts::IMPORT_FILE_LIMIT;
-            Some(
-                match crate::services::files::read_capped(file.path(), limit).await {
-                    Ok(bytes) => {
-                        let text = String::from_utf8_lossy(&bytes).into_owned();
-                        tokio::task::spawn_blocking(move || {
-                            crate::services::import::import_collection(&text)
-                        })
-                        .await
-                        .unwrap_or_else(|e| Err(format!("Import task failed: {e}")))
-                    }
-                    Err(e) => Err(e.describe(&file.file_name(), limit)),
-                },
-            )
+        async move {
+            let Some(result) = read.await else {
+                return Ok(None);
+            };
+            let mut outcome = result?;
+            if cancel.is_cancelled() {
+                return Ok(None);
+            }
+            service.refresh().await.map_err(|e| e.to_string())?;
+            tokio::task::spawn_blocking(move || {
+                let report = service
+                    .preview_import(&mut outcome, None, false)
+                    .map_err(|e| e.to_string())?;
+                Ok(Some(MigrationDialog::Preview(Box::new((outcome, report)))))
+            })
+            .await
+            .map_err(|e| e.to_string())?
         },
-        |outcome| match outcome {
-            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
-            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
-            None => Message::App(AppMsg::Noop),
-        },
+        move |r| Message::Import(ImportMsg::Review(generation, r)),
     )
 }
 
-fn pick_bruno_folder() -> Task<Message> {
-    Task::perform(
-        async {
-            let folder = rfd::AsyncFileDialog::new()
-                .set_title("Import Bruno project folder")
-                .pick_folder()
-                .await?;
-            let path = folder.path().to_path_buf();
-            let outcome = tokio::task::spawn_blocking(move || {
-                crate::services::import::import_bruno_dir(&path)
-            })
-            .await
-            .unwrap_or_else(|e| Err(format!("Bruno import task failed: {e}")));
-            Some(outcome)
-        },
-        |outcome| match outcome {
-            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
-            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
-            None => Message::App(AppMsg::Noop),
-        },
-    )
+fn pick_collection_file(state: &mut AppState) -> Task<Message> {
+    review_file(state, async {
+        let file = rfd::AsyncFileDialog::new()
+            .add_filter("JSON | YAML | Bruno", &["json", "yml", "yaml", "bru"])
+            .set_title("Import a collection (ApiPost, Postman, Bruno, OpenAPI, HTTPie or Rustman)")
+            .pick_file()
+            .await?;
+        let limit = crate::consts::IMPORT_FILE_LIMIT;
+        Some(
+            match crate::services::files::read_capped(file.path(), limit).await {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    tokio::task::spawn_blocking(move || {
+                        crate::services::import::import_collection(&text)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("Import task failed: {e}")))
+                }
+                Err(e) => Err(e.describe(&file.file_name(), limit)),
+            },
+        )
+    })
+}
+
+fn pick_bruno_folder(state: &mut AppState) -> Task<Message> {
+    review_file(state, async {
+        let folder = rfd::AsyncFileDialog::new()
+            .set_title("Import Bruno project folder")
+            .pick_folder()
+            .await?;
+        let path = folder.path().to_path_buf();
+        let outcome =
+            tokio::task::spawn_blocking(move || crate::services::import::import_bruno_dir(&path))
+                .await
+                .unwrap_or_else(|e| Err(format!("Bruno import task failed: {e}")));
+        Some(outcome)
+    })
 }
 
 /// Warnings listed in the import summary; the rest are counted.
@@ -367,6 +522,48 @@ mod tests {
     const POSTMAN_WITH_DEFAULTS: &str = r#"{"info":{"name":"Shop","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
         "variable":[{"key":"base","value":"https://shop.example"}],
         "item":[{"name":"List","request":{"method":"GET","url":"{{base}}/items"}}]}"#;
+
+    #[test]
+    fn apipost_preview_cancel_commit_and_confirmed_undo() {
+        use crate::message::{ImportMsg, MigrationDialog};
+        let dir = TempDir::new("apipost-preview");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let before = state.collections.len();
+        let preview = |state: &mut crate::app::AppState| {
+            let task = super::review_file(state, async {
+                Some(crate::services::import::import_collection(
+                    r#"{"project":{"name":"Preview"},"apis":[{"target_type":"api","method":"GET","url":"https://example.org/path"}]}"#,
+                ))
+            });
+            crate::app::settle(state, task);
+            assert!(matches!(state.migration, Some(MigrationDialog::Preview(_))));
+            assert_eq!(state.collections.len(), before);
+        };
+        let send = |state: &mut crate::app::AppState, msg| {
+            let task = super::handle(state, msg);
+            crate::app::settle(state, task);
+        };
+        preview(&mut state);
+        send(&mut state, ImportMsg::CloseReview);
+        assert!(state.migration.is_none());
+        preview(&mut state);
+        send(&mut state, ImportMsg::CommitImport(false));
+        assert_eq!(
+            state.collections.len(),
+            before + 1,
+            "{:?}",
+            state.status_message
+        );
+        send(&mut state, ImportMsg::BatchHistory);
+        let Some(MigrationDialog::History(batches)) = &state.migration else {
+            panic!("missing batch")
+        };
+        let id = batches[0].id.clone();
+        send(&mut state, ImportMsg::ConfirmUndo(id));
+        assert_eq!(state.collections.len(), before + 1);
+        send(&mut state, ImportMsg::UndoBatch);
+        assert_eq!(state.collections.len(), before);
+    }
 
     #[test]
     fn the_import_summary_names_what_did_not_carry_over() {
