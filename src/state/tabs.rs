@@ -290,9 +290,8 @@ pub struct RequestTabState {
     /// instead of one line. Transient: the field collapses with the tab.
     pub url_expanded: bool,
     pub headers: Vec<KeyValue>,
-    /// The header value cell that is open as a wrapped textarea, seeded when
-    /// the cell is clicked. Transient: it dies with the focus and never
-    /// enters the session snapshot.
+    /// A header value expanded via the overflow marker. The editor closes on
+    /// blur and never enters the session snapshot.
     pub header_value_editor: Option<ValueEditor>,
     /// The query parameter value cell open as a wrapped textarea, like the
     /// header value editor above.
@@ -618,10 +617,8 @@ pub struct StripLabel {
 /// Real header rows have UUIDs, so it cannot collide.
 pub const AUTH_ROW_ID: &str = "auth-header";
 
-/// One table value open as a wrapped textarea, seeded when its cell is
-/// clicked. The canonical value stays in the row (`AUTH_ROW_ID` writes into
-/// the Auth tab instead): every action writes back, so the editor and the
-/// request cannot drift.
+/// One table value opened with the overflow marker. Edits write through to
+/// the row (or the Auth tab for `AUTH_ROW_ID`) so the request stays in sync.
 pub struct ValueEditor {
     pub row: String,
     pub content: text_editor::Content,

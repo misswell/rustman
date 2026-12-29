@@ -1,18 +1,15 @@
 //! Key-value tables (params, headers): 32 px rows, a checkbox column, a
 //! resizable name column, the value after a hairline, delete on hover, and a trailing
 //! placeholder row that turns into a real row as soon as it is typed in. A
-//! row whose value is open as a textarea grows to the text instead.
+//! value expands only when the user presses its overflow marker.
 
 use std::borrow::Cow;
 
-use iced::advanced::widget::{Operation, Tree};
-use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::widget::{
-    Space, checkbox, column, container, hover, responsive, row, text, text_editor, text_input,
+    Space, checkbox, column, container, hover, mouse_area, responsive, row, text, text_editor,
+    text_input,
 };
-use iced::{
-    Alignment, Background, Border, Element, Event, Font, Length, Padding, Rectangle, Size, Vector,
-};
+use iced::{Alignment, Background, Border, Element, Font, Length, Padding, mouse};
 use iced_core::text::Wrapping;
 
 use crate::message::KvField;
@@ -99,9 +96,8 @@ pub struct Actions<M> {
     pub value: fn(String, String) -> M,
     pub remove: fn(String) -> M,
     pub append: fn(KvField, String) -> M,
-    /// Clicking a value cell asks to open it as a textarea. `None` where the
-    /// table offers no expanded editing.
-    pub value_press: Option<fn(String) -> M>,
+    /// The overflow marker opens a wrapped editor for a long value.
+    pub expand_value: fn(String) -> M,
     /// Marks a cell's edit as a paste.
     pub paste: fn(M) -> M,
 }
@@ -226,9 +222,7 @@ pub fn expanded_value_editor<'a, M: Clone + 'a>(
     .into()
 }
 
-/// The editing cell gets a box of its own, unlike the borderless inputs it
-/// replaces: the row is taller than a strip, and the outline is what says
-/// which row is being edited (the URL bar makes the same move in its wand).
+/// The inline and expanded value editors share the same focus outline.
 fn value_editor_style(t: &Tokens) -> text_editor::Style {
     text_editor::Style {
         background: Background::Color(t.surface),
@@ -243,175 +237,15 @@ fn value_editor_style(t: &Tokens) -> text_editor::Style {
     }
 }
 
-/// Captures a left press inside its bounds before the wrapped widget sees it.
-///
-/// iced's `mouse_area` delegates to its child first and then gives up if the
-/// child captured the press; a `text_input` always does, so the press never
-/// reached the handler that opens the expanded editor.
-struct PressArea<'a, M, Theme, Renderer> {
-    content: Element<'a, M, Theme, Renderer>,
-    on_press: M,
-}
-
-fn press_area<'a, M: Clone + 'a>(
-    content: impl Into<Element<'a, M>>,
-    on_press: M,
-) -> Element<'a, M> {
-    Element::new(PressArea {
-        content: content.into(),
-        on_press,
-    })
-}
-
-impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for PressArea<'_, Message, Theme, Renderer>
-where
-    Message: Clone,
-    Renderer: renderer::Renderer,
-{
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
-    }
-
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &Renderer,
-        operation: &mut dyn Operation,
-    ) {
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        if matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                | Event::Touch(iced::touch::Event::FingerPressed { .. })
-        ) && cursor.is_over(layout.bounds())
-        {
-            shell.publish(self.on_press.clone());
-            shell.capture_event();
-            return;
-        }
-        self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
-        );
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
-        )
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
-    }
-}
-
-impl<'a, Message: 'a, Theme: 'a, Renderer: 'a> From<PressArea<'a, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    Message: Clone,
-    Renderer: renderer::Renderer + 'a,
-{
-    fn from(area: PressArea<'a, Message, Theme, Renderer>) -> Self {
-        Element::new(area)
-    }
-}
-
 /// Keep the real input in the same position in the widget tree across edits.
 /// A capped hint beside it must never become the value that is sent.
-fn with_overflow<'a, M: 'a>(
+fn with_overflow<'a, M: Clone + 'a>(
     t: &'a Tokens,
     input: Element<'a, M>,
     value: &str,
     width: f32,
     value_key: Option<&str>,
+    expand: Option<M>,
 ) -> Element<'a, M> {
     use crate::ui::tree_label::Face;
     let mut line = row![input].align_y(Alignment::Center);
@@ -424,7 +258,7 @@ fn with_overflow<'a, M: 'a>(
         }) {
             let marker = text("…").size(text_sm()).color(t.text_muted);
             let hint = if value_key.is_some_and(rustman_core::secrets::is_credential_name) {
-                t.tr("Click to edit", "点击编辑").to_owned()
+                t.tr("Click to expand", "点击展开").to_owned()
             } else {
                 let head = rustman_core::text::head_capped(value, crate::consts::HOVER_TIP_BYTES);
                 if head.len() < value.len() {
@@ -433,12 +267,15 @@ fn with_overflow<'a, M: 'a>(
                     head.to_owned()
                 }
             };
-            line = line.push(tooltip(
-                t,
-                container(marker).padding([0.0, SPACE_XS]),
-                hint,
-                None,
-            ));
+            let marker = container(marker).padding([0.0, SPACE_XS]);
+            let marker: Element<'a, M> = match expand {
+                Some(message) => mouse_area(marker)
+                    .on_press(message)
+                    .interaction(mouse::Interaction::Pointer)
+                    .into(),
+                None => marker.into(),
+            };
+            line = line.push(tooltip(t, marker, hint, None));
         }
     }
     line.into()
@@ -456,11 +293,11 @@ fn data_row<'a, M: Clone + 'a>(
         t.tr("Key", "键"),
         r.key.as_ref(),
         MONO,
-        Some(input_id(id, KvField::Key)),
+        Some((id, KvField::Key)),
         move |s| (a.key)(id.to_owned(), s),
         a.paste,
     );
-    let key = with_overflow(t, key, &r.key, layout.split() - EDGE_CELL, None);
+    let key = with_overflow(t, key, &r.key, layout.split() - EDGE_CELL, None, None);
     let expanded = r.value_editor.is_some();
     let value: Element<'a, M> = match r.value_editor {
         Some(editor) => editor,
@@ -470,7 +307,7 @@ fn data_row<'a, M: Clone + 'a>(
                 t.tr("Value", "值"),
                 r.value.as_ref(),
                 MONO,
-                Some(input_id(id, KvField::Value)),
+                Some((id, KvField::Value)),
                 move |s| (a.value)(id.to_owned(), s),
                 a.paste,
             );
@@ -480,16 +317,16 @@ fn data_row<'a, M: Clone + 'a>(
                 0.0
             };
             let width = layout.width - layout.split() - EDGE_CELL - HAIRLINE - suffix;
-            let input = with_overflow(t, input, &r.value, width, Some(&r.key));
-            // A press opens the expanded textarea instead of placing a caret
-            // in the one-line input: `PressArea` captures the press before the
-            // input sees it, so the input never takes the focus the textarea
-            // is about to. (`mouse_area` runs its child first, so the input
-            // captured the click and the press message never fired.)
-            match a.value_press {
-                Some(press) => press_area(input, press(id.to_owned())),
-                None => input,
-            }
+            // Let the input handle the click so the caret lands under the pointer
+            // without replacing the widget or reflowing the table.
+            with_overflow(
+                t,
+                input,
+                &r.value,
+                width,
+                Some(&r.key),
+                Some((a.expand_value)(id.to_owned())),
+            )
         }
     };
     let mut value_cell = row![value].align_y(if expanded {
@@ -649,13 +486,13 @@ fn framed<'a, M: 'a>(
     .into()
 }
 
-/// A borderless input; values too large to edit inline show a preview.
+/// Keep the same insets on focus so only the border and caret change.
 fn cell<'a, M: Clone + 'a>(
     t: &'a Tokens,
     placeholder: &str,
     value: &str,
     font: Font,
-    id: Option<iced::widget::Id>,
+    id: Option<(&str, KvField)>,
     on_input: impl Fn(String) -> M + Copy + 'a,
     paste: fn(M) -> M,
 ) -> Element<'a, M> {
@@ -663,17 +500,27 @@ fn cell<'a, M: Clone + 'a>(
         return crate::ui::request::cell::preview(value, t);
     }
     let mut input = text_input(placeholder, value);
-    if let Some(id) = id {
-        input = input.id(id);
+    if let Some((row, field)) = id {
+        input = input.id(input_id(row, field));
     }
+    let is_value = matches!(id, Some((_, KvField::Value)));
+    let inset = if is_value { SPACE_XS } else { 0.0 };
     guard_input(
         input
             .on_input(on_input)
             .on_paste(move |s| paste(on_input(s)))
             .font(font)
             .size(text_sm())
-            .padding([0.0, SPACE_MD])
-            .style(move |_, status| field::cell(t, status)),
+            .padding([inset, SPACE_MD])
+            .style(move |_, status| {
+                let mut style = field::cell(t, status);
+                if is_value && matches!(status, text_input::Status::Focused { .. }) {
+                    let focus = value_editor_style(t);
+                    style.background = focus.background;
+                    style.border = focus.border;
+                }
+                style
+            }),
     )
 }
 

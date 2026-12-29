@@ -19,7 +19,7 @@ const ACTIONS: Actions<Message> = Actions {
     remove: |i| Message::Request(RequestMsg::ParamRemoved(i)),
     append: |field, s| Message::Request(RequestMsg::ParamAppended(field, s)),
     paste: Message::pasted,
-    value_press: Some(|id| Message::Request(RequestMsg::ParamValueEditStarted(id))),
+    expand_value: |id| Message::Request(RequestMsg::ParamValueEditStarted(id)),
 };
 
 pub fn view<'a>(
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn the_edited_param_value_wraps_into_a_taller_row() {
+    fn the_explicitly_expanded_param_value_wraps_into_a_taller_row() {
         let mut tab = RequestTabState::new();
         let value = "v".repeat(200);
         tab.params.push(KeyValue {

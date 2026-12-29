@@ -62,7 +62,7 @@ const ACTIONS: Actions<Message> = Actions {
     remove: |i| Message::Request(RequestMsg::HeaderRemoved(i)),
     append: |field, s| Message::Request(RequestMsg::HeaderAppended(field, s)),
     paste: Message::pasted,
-    value_press: Some(|id| Message::Request(RequestMsg::HeaderValueEditStarted(id))),
+    expand_value: |id| Message::Request(RequestMsg::HeaderValueEditStarted(id)),
 };
 
 pub fn view<'a>(
@@ -78,8 +78,8 @@ pub fn view<'a>(
             Message::Request(RequestMsg::HeadersBulkToggle),
         );
     }
-    // A value cell opens as a wrapped textarea while it is being edited. The
-    // editor is seeded from the row, so the row keeps the canonical value.
+    // Only the overflow marker opens the wrapped editor. Inline edits use
+    // the row's existing input.
     let editing = tab.header_value_editor.as_ref();
     let mut rows: Vec<Row<'_, Message>> = Vec::new();
     // The Auth tab's settings as the header they send, so the table shows
@@ -203,135 +203,141 @@ mod tests {
     use crate::domain::request::KeyValue;
     use crate::ui::theme::{UI_FONT, table_row_height, text_md};
     use iced::advanced::renderer::Headless;
-    use iced::advanced::widget::operation::{self, Operation, Outcome};
-    use iced::{Pixels, Rectangle, Size};
+    use iced::advanced::widget::operation::{self, Operation};
+    use iced::{Event, Pixels, Rectangle, Size, mouse};
     use iced_runtime::user_interface::{Cache, UserInterface};
 
-    /// Bounds of the editor with `id`, so the test can measure the row the
-    /// table opened for it.
-    struct EditorBounds {
-        id: iced::widget::Id,
-        bounds: Option<Rectangle>,
+    #[derive(Default)]
+    struct Cells {
+        bounds: Vec<(iced::widget::Id, Rectangle)>,
+        focused: Option<iced::widget::Id>,
+        overflow: Option<Rectangle>,
     }
 
-    impl Operation<Rectangle> for EditorBounds {
-        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation<Rectangle>)) {
-            if self.bounds.is_none() {
-                children(&mut operation::black_box(self));
-            }
+    impl Operation for Cells {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
+            children(self);
         }
 
         fn focusable(
             &mut self,
             id: Option<&iced::widget::Id>,
             bounds: Rectangle,
-            _: &mut dyn iced::advanced::widget::operation::Focusable,
+            state: &mut dyn operation::Focusable,
         ) {
-            if id == Some(&self.id) {
-                self.bounds = Some(bounds);
+            if let Some(id) = id {
+                self.bounds.push((id.clone(), bounds));
+                if state.is_focused() {
+                    self.focused = Some(id.clone());
+                }
             }
         }
 
-        fn finish(&self) -> Outcome<Rectangle> {
-            self.bounds.map_or(Outcome::None, Outcome::Some)
+        fn text(&mut self, _: Option<&iced::widget::Id>, bounds: Rectangle, text: &str) {
+            if text == "…" {
+                self.overflow = Some(bounds);
+            }
         }
     }
 
-    fn bounds_of(tab: &RequestTabState, row: &str) -> Rectangle {
-        let t = Tokens::for_theme(0);
-        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+    impl Cells {
+        fn get(&self, id: &iced::widget::Id) -> Rectangle {
+            self.bounds
+                .iter()
+                .find(|(cell, _)| cell == id)
+                .expect("cell is on screen")
+                .1
+        }
+    }
+
+    fn renderer() -> iced::Renderer {
+        iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             UI_FONT,
             Pixels(text_md()),
             Some("tiny-skia"),
         ))
-        .expect("software renderer");
+        .expect("software renderer")
+    }
+
+    fn table<'a>(
+        tab: &'a RequestTabState,
+        cache: Cache,
+        renderer: &mut iced::Renderer,
+    ) -> (
+        UserInterface<'a, Message, iced::Theme, iced::Renderer>,
+        Cells,
+    ) {
+        let t = Tokens::for_theme(0);
         let mut ui = UserInterface::build(
             view(tab, None, t, TableLayout::new(700.0, None)),
             Size::new(700.0, 400.0),
-            Cache::default(),
-            &mut renderer,
+            cache,
+            renderer,
         );
-        let mut probe = EditorBounds {
-            id: crate::ui::components::kv_table::value_editor_id(row),
-            bounds: None,
-        };
-        ui.operate(&renderer, &mut operation::black_box(&mut probe));
-        match probe.finish() {
-            Outcome::Some(bounds) => bounds,
-            _ => panic!("the expanded value editor is on screen"),
-        }
+        let mut cells = Cells::default();
+        ui.operate(renderer, &mut cells);
+        (ui, cells)
     }
 
-    /// A left press on a value cell opens the textarea: the press guard runs
-    /// before the one-line input, which would otherwise capture the click.
     #[test]
-    fn clicking_a_value_cell_opens_the_textarea() {
-        use iced::Event;
-        use iced::mouse;
+    fn editing_preserves_cell_positions() {
+        use crate::message::KvField;
+        use crate::ui::components::kv_table::input_id;
+        use crate::ui::theme::{Density, set_density};
+
         let mut tab = RequestTabState::new();
-        tab.headers.push(KeyValue {
-            id: "h".into(),
-            key: "Authorization".into(),
-            value: format!("Bearer {}", "a".repeat(200)),
-            enabled: true,
-        });
-        let t = Tokens::for_theme(0);
-        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-            UI_FONT,
-            Pixels(text_md()),
-            Some("tiny-skia"),
-        ))
-        .expect("software renderer");
-        let mut ui = UserInterface::build(
-            view(&tab, None, t, TableLayout::new(700.0, None)),
-            Size::new(700.0, 400.0),
-            Cache::default(),
-            &mut renderer,
-        );
-        struct InputBounds(iced::widget::Id, Option<Rectangle>);
-        impl Operation<Rectangle> for InputBounds {
-            fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation<Rectangle>)) {
-                children(&mut operation::black_box(self));
-            }
-            fn focusable(
-                &mut self,
-                id: Option<&iced::widget::Id>,
-                bounds: Rectangle,
-                _: &mut dyn iced::advanced::widget::operation::Focusable,
-            ) {
-                if id == Some(&self.0) {
-                    self.1 = Some(bounds);
-                }
-            }
-            fn finish(&self) -> Outcome<Rectangle> {
-                self.1.map_or(Outcome::None, Outcome::Some)
-            }
+        for (id, value) in [("short", "sample".to_owned()), ("long", "x".repeat(200))] {
+            tab.headers.push(KeyValue {
+                id: id.into(),
+                key: "Example".into(),
+                value,
+                enabled: true,
+            });
         }
-        let mut probe = InputBounds(
-            crate::ui::components::kv_table::input_id("h", crate::message::KvField::Value),
-            None,
-        );
-        ui.operate(&renderer, &mut operation::black_box(&mut probe));
-        let Outcome::Some(bounds) = probe.finish() else {
-            panic!("the value input is on screen");
-        };
-        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
-        let mut messages = Vec::new();
-        ui.update(
-            &[press, release],
-            mouse::Cursor::Available(bounds.center()),
-            &mut renderer,
-            &mut iced::advanced::clipboard::Null,
-            &mut messages,
-        );
-        assert!(
-            messages.iter().any(|m| matches!(
-                m,
-                Message::Request(RequestMsg::HeaderValueEditStarted(id)) if id == "h"
-            )),
-            "the press must open the expanded editor: {messages:?}"
-        );
+
+        let mut renderer = renderer();
+        let click = [
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ];
+        for density in [Density::Compact, Density::Standard, Density::Spacious] {
+            set_density(density);
+            let (mut ui, before) = table(&tab, Cache::default(), &mut renderer);
+            let mut messages = Vec::new();
+            for row in ["short", "long"] {
+                let id = input_id(row, KvField::Value);
+                ui.update(
+                    &click,
+                    mouse::Cursor::Available(before.get(&id).center()),
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut messages,
+                );
+                assert!(
+                    messages.is_empty(),
+                    "clicking the text should only focus it: {messages:?}"
+                );
+                let (rebuilt, after) = table(&tab, ui.into_cache(), &mut renderer);
+                assert_eq!(after.focused, Some(id));
+                assert_eq!(after.bounds, before.bounds);
+                ui = rebuilt;
+            }
+            ui.update(
+                &click,
+                mouse::Cursor::Available(before.overflow.expect("long value marker").center()),
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            assert!(
+                matches!(
+                    messages.as_slice(),
+                    [Message::Request(RequestMsg::HeaderValueEditStarted(id))] if id == "long"
+                ),
+                "{messages:?}"
+            );
+        }
+        set_density(Density::Standard);
     }
 
     #[test]
@@ -370,10 +376,8 @@ mod tests {
         )));
     }
 
-    /// The edited cell renders a wrapped textarea, and the row grows around
-    /// it instead of clipping the text to one line.
     #[test]
-    fn the_edited_value_wraps_into_a_taller_row() {
+    fn the_explicitly_expanded_value_wraps_into_a_taller_row() {
         let mut tab = RequestTabState::new();
         let value = format!("Bearer {}", "a".repeat(200));
         tab.headers.push(KeyValue {
@@ -383,7 +387,8 @@ mod tests {
             enabled: true,
         });
         tab.header_value_editor = Some(crate::state::tabs::ValueEditor::open("h", &value));
-        let wrapped = bounds_of(&tab, "h");
+        let (_, cells) = table(&tab, Cache::default(), &mut renderer());
+        let wrapped = cells.get(&crate::ui::components::kv_table::value_editor_id("h"));
         assert!(
             wrapped.height > table_row_height(),
             "a wrapped value needs more than one table row: {wrapped:?}"

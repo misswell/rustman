@@ -242,7 +242,7 @@ pub enum RequestMsg {
     HeaderAppended(KvField, String),
     HeadersBulkToggle,
     HeadersBulkEdited(iced::widget::text_editor::Action),
-    /// A header value cell was clicked: edit it as a wrapped textarea.
+    /// Expand a header value from its overflow marker.
     HeaderValueEditStarted(String),
     /// Actions from that textarea. The handler performs nothing itself — it
     /// decides per action (Enter never lands, pastes lose their line breaks)
@@ -260,7 +260,7 @@ pub enum RequestMsg {
     ParamAppended(KvField, String),
     ParamsBulkToggle,
     ParamsBulkEdited(iced::widget::text_editor::Action),
-    /// A parameter value cell was clicked: edit it as a wrapped textarea.
+    /// Expand a parameter value from its overflow marker.
     ParamValueEditStarted(String),
     /// Actions from that textarea, written back into the row and the URL.
     ParamValueEdited(String, iced::widget::text_editor::Action),
