@@ -84,6 +84,8 @@ pub struct WindowPrefs {
     pub request_width: Option<f32>,
     /// Request pane height when stacked, in px.
     pub request_height: Option<f32>,
+    /// Last normal (non-maximized) window size, in logical px.
+    pub window_size: Option<Size>,
 }
 
 impl WindowPrefs {
@@ -491,14 +493,22 @@ const APP_ID: &str = crate::brand::ID;
 /// The window's size on first open.
 pub const WINDOW_SIZE: Size = Size::new(1280.0, 800.0);
 
-pub fn run() -> iced::Result {
-    // Map the generic sans-serif family to the bundled Inter before the first
-    // frame shapes text; `boot::load` swaps in a saved family choice.
-    crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
+/// Saved or reported sizes smaller than this are ignored.
+pub(crate) const MIN_WINDOW_SIZE: Size = Size::new(400.0, 300.0);
+
+pub(crate) fn valid_window_size(width: f32, height: f32) -> Option<Size> {
+    (width.is_finite()
+        && height.is_finite()
+        && width >= MIN_WINDOW_SIZE.width
+        && height >= MIN_WINDOW_SIZE.height)
+        .then_some(Size::new(width, height))
+}
+
+pub(crate) fn window_settings(state: &AppState) -> iced::window::Settings {
     // The app draws its own title row. macOS keeps native decorations so
     // the traffic lights stay, with the title bar hidden behind the content.
-    let window = iced::window::Settings {
-        size: WINDOW_SIZE,
+    iced::window::Settings {
+        size: state.window_prefs.window_size.unwrap_or(WINDOW_SIZE),
         icon: app_icon(),
         decorations: cfg!(target_os = "macos"),
         #[cfg(target_os = "linux")]
@@ -513,20 +523,39 @@ pub fn run() -> iced::Result {
             fullsize_content_view: true,
         },
         ..iced::window::Settings::default()
-    };
-    iced::application(boot::init, update::update, view)
-        .title(crate::brand::NAME)
-        .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/Inter-Regular.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/Inter-Medium.ttf").as_slice())
-        .default_font(crate::ui::theme::UI_FONT)
-        .window(window)
-        .subscription(subscription::subscription)
-        .theme(app_theme)
-        .scale_factor(|state: &AppState| state.ui_scale as f32)
-        .exit_on_close_request(false)
-        .run()
+    }
+}
+
+pub fn run() -> iced::Result {
+    // Map the generic sans-serif family to the bundled Inter before the first
+    // frame shapes text; `boot::load` swaps in a saved family choice.
+    crate::ui::theme::set_ui_font(crate::ui::theme::UiFont::Inter);
+    let state = boot::load(boot::data_dir());
+    let window = window_settings(&state);
+    let initial = std::cell::RefCell::new(Some(state));
+    iced::application(
+        move || {
+            let state = initial
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| boot::load(boot::data_dir()));
+            boot::start(state)
+        },
+        update::update,
+        view,
+    )
+    .title(crate::brand::NAME)
+    .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
+    .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
+    .font(include_bytes!("../../assets/fonts/Inter-Regular.ttf").as_slice())
+    .font(include_bytes!("../../assets/fonts/Inter-Medium.ttf").as_slice())
+    .default_font(crate::ui::theme::UI_FONT)
+    .window(window)
+    .subscription(subscription::subscription)
+    .theme(app_theme)
+    .scale_factor(|state: &AppState| state.ui_scale as f32)
+    .exit_on_close_request(false)
+    .run()
 }
 
 fn app_theme(_state: &AppState) -> iced::Theme {

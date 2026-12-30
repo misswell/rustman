@@ -3295,4 +3295,54 @@ mod import_export_tests {
         assert!(exported.contains("\"PROPFIND\""));
         assert!(import(&input.replace("PROPFIND", "BAD METHOD")).is_err());
     }
+
+    #[test]
+    fn scripts_are_preserved_without_a_skip_warning() {
+        let outcome = import(
+            r#"{
+                "info": {"name": "Scripted"},
+                "event": [{"listen": "prerequest", "script": {"exec": ["pm.globals.set('a', 1);"]}}],
+                "item": [
+                    {"name": "Folder", "event": [{"listen": "test", "script": {"exec": "pm.test('ok');"}}], "item": [
+                        {"name": "Both", "request": "https://example.invalid", "event": [
+                            {"listen": "prerequest", "script": {"exec": ["", "let a = 1;"]}},
+                            {"listen": "test", "script": {"exec": ["pm.test('ok');"]}}
+                        ]}
+                    ]},
+                    {"name": "Plain", "request": "https://example.invalid"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(outcome.collections[0].all_requests().len(), 2);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert_eq!(outcome.postman_report.unwrap().scripts_preserved, 4);
+    }
+
+    /// Postman writes empty script blocks for items that never had a script.
+    #[test]
+    fn blank_or_malformed_events_import_without_a_warning() {
+        for event in [
+            "null",
+            "[]",
+            r#""junk""#,
+            r#"[null, {}, {"script": null}, {"script": {}}, {"script": {"exec": [1]}}]"#,
+            r#"[{"listen": "test", "script": {"exec": []}}]"#,
+            r#"[{"listen": "test", "script": {"exec": ["", "  "]}}]"#,
+            r#"[{"listen": "test", "script": {"exec": " \n"}}]"#,
+        ] {
+            let outcome = import(&format!(
+                r#"{{"info": {{"name": "c"}}, "event": {event}, "item": [
+                    {{"name": "r", "request": "https://example.invalid", "event": {event}}}
+                ]}}"#
+            ))
+            .unwrap();
+            assert_eq!(outcome.collections[0].requests.len(), 1, "{event}");
+            assert!(
+                outcome.warnings.is_empty(),
+                "{event}: {:?}",
+                outcome.warnings
+            );
+        }
+    }
 }

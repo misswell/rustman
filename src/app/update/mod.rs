@@ -25,6 +25,7 @@ pub(crate) use git::default_identity_task as git_default_identity_task;
 pub(in crate::app) use sidebar::finish_rename;
 pub(in crate::app) use title_edit::finish as finish_title_edit;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
+pub(crate) use window::record_window_size;
 mod ws;
 
 pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
@@ -131,7 +132,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::WindowMsg::Minimize
                 | crate::message::WindowMsg::Close
                 | crate::message::WindowMsg::Resized(_)
-                | crate::message::WindowMsg::MaximizedChanged(_)
+                | crate::message::WindowMsg::MaximizedChanged { .. }
         )
         | Message::Settings(
             crate::message::SettingsMsg::ClientCertificateInput(..)

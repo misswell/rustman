@@ -33,9 +33,7 @@ pub(crate) fn data_dir() -> PathBuf {
         .join(crate::brand::DATA_DIR)
 }
 
-pub(crate) fn init() -> (AppState, Task<Message>) {
-    let state = load(data_dir());
-
+pub(crate) fn start(state: AppState) -> (AppState, Task<Message>) {
     #[cfg(feature = "self-update")]
     let update_task = Task::perform(
         crate::services::update::check(env!("CARGO_PKG_VERSION")),

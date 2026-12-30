@@ -884,7 +884,10 @@ pub enum WindowMsg {
     #[allow(dead_code)]
     Close,
     Resized(iced::Size),
-    MaximizedChanged(bool),
+    MaximizedChanged {
+        maximized: bool,
+        size: iced::Size,
+    },
     /// Settings → General → "Use system title bar".
     SystemTitleBarToggled,
 }
