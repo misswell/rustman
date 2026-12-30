@@ -358,7 +358,7 @@ mod tests {
     /// and the content height of each scrollable.
     #[derive(Default)]
     struct Frame {
-        texts: Vec<String>,
+        texts: Vec<(String, Rectangle)>,
         focusable: Vec<(Option<Id>, Rectangle)>,
         extents: Vec<f32>,
     }
@@ -368,8 +368,8 @@ mod tests {
             operate(self);
         }
 
-        fn text(&mut self, _id: Option<&Id>, _bounds: Rectangle, text: &str) {
-            self.texts.push(text.to_owned());
+        fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+            self.texts.push((text.to_owned(), bounds));
         }
 
         fn focusable(
@@ -415,7 +415,7 @@ mod tests {
         frame
             .texts
             .iter()
-            .map(String::as_str)
+            .map(|(text, _)| text.as_str())
             .filter(|t| t.starts_with("Request "))
             .collect()
     }
@@ -543,8 +543,7 @@ mod tests {
     }
 
     /// The rename field's rectangle, as laid out in a frame.
-    fn rename_field(state: &AppState) -> Rectangle {
-        let frame = frame(state);
+    fn rename_field(frame: &Frame) -> Rectangle {
         let (_, bounds) = frame
             .focusable
             .iter()
@@ -599,7 +598,7 @@ mod tests {
             },
             "Request 0".into(),
         ));
-        let field = rename_field(&state);
+        let field = rename_field(&frame(&state));
         let inside = Point::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
         assert!(
             !commits(&press_at(&state, inside)),
@@ -618,6 +617,47 @@ mod tests {
     }
 
     #[test]
+    fn renaming_preserves_the_method_and_first_character_position() {
+        use crate::ui::theme::{Density, set_density};
+
+        let dir = TempDir::new("tree-rename-position");
+        let mut state = big_tree(&dir);
+        let request = &mut state.requests.get_mut("c").expect("test collection")[0];
+        request.method = crate::domain::request::HttpMethod::Post;
+        let target = RenameTarget::Request {
+            id: request.id.clone(),
+            collection_id: "c".into(),
+        };
+        state.tabs.active_tab_mut().saved_as = Some(("c".into(), request.id.clone()));
+        let bounds = |frame: &Frame, prefix: &str| {
+            frame
+                .texts
+                .iter()
+                .find(|(text, _)| text.starts_with(prefix))
+                .expect("tree label")
+                .1
+        };
+        for density in [Density::Compact, Density::Standard, Density::Spacious] {
+            set_density(density);
+            for name in [
+                "Request 0".to_owned(),
+                format!("Request 0 {}", "long/".repeat(20)),
+            ] {
+                state.requests.get_mut("c").expect("test collection")[0]
+                    .name
+                    .clone_from(&name);
+                state.sidebar.renaming = None;
+                let before = frame(&state);
+                state.sidebar.renaming = Some(Rename::new(target.clone(), name));
+                let after = frame(&state);
+                assert_eq!(bounds(&before, "POST"), bounds(&after, "POST"));
+                let text = rename_field(&after).shrink(row::request_padding());
+                assert_eq!(bounds(&before, "Request 0").position(), text.position());
+            }
+        }
+    }
+
+    #[test]
     fn renaming_a_long_name_expands_the_editor_and_scroll_extent() {
         let dir = TempDir::new("tree-long-rename");
         let mut state = big_tree(&dir);
@@ -627,14 +667,14 @@ mod tests {
             collection_id: "c".into(),
         };
         state.sidebar.renaming = Some(Rename::new(target.clone(), request.name.clone()));
-        let short = rename_field(&state);
+        let short = rename_field(&frame(&state));
 
         let name = format!("https://example.test/{}", "long-path/".repeat(20));
         state.requests.get_mut("c").expect("test collection")[0]
             .name
             .clone_from(&name);
         state.sidebar.renaming = Some(Rename::new(target, name));
-        let long = rename_field(&state);
+        let long = rename_field(&frame(&state));
         assert!(long.height >= 2.0 * short.height, "{short:?} -> {long:?}");
         let expected =
             (REQUESTS + 1) as f32 * row_height() + 2.0 * SPACE_XS + long.height - short.height;

@@ -121,15 +121,15 @@ pub fn view<'a>(cx: &Context<'a>, index: usize, line: &Line) -> Element<'a, Mess
     {
         return empty_row(cx.t, row.id.clone(), row.depth, parent_is_collection);
     }
+    let selected =
+        cx.selected == Some(row.id.as_str()) && matches!(row.kind, RowKind::Request { .. });
     if let Some(rename) = cx.renaming.filter(|rename| rename.target.id() == row.id)
         && let Some(editor) = &rename.editor
     {
-        return rename_row(cx.t, row, editor, cx.rename_height);
+        return row_frame(cx, index, line, selected, Some(editor));
     }
     let menu_open = cx.menu == Some(row.id.as_str());
     let panel = menu_open.then(|| row_menu(cx.t, row));
-    let selected =
-        cx.selected == Some(row.id.as_str()) && matches!(row.kind, RowKind::Request { .. });
     let base = draggable(cx, index, line, selected);
     let actions = actions_button(cx.t, row, menu_open);
     if cx.drag.is_some() {
@@ -147,17 +147,15 @@ pub fn view<'a>(cx: &Context<'a>, index: usize, line: &Line) -> Element<'a, Mess
     )
 }
 
-fn draggable(
+fn row_frame<'a>(
     cx: &Context<'_>,
     index: usize,
     line: &Line,
     selected: bool,
-) -> Element<'static, Message> {
+    editor: Option<&'a text_editor::Content>,
+) -> Element<'a, Message> {
     let t = cx.t;
     let row = &line.row;
-    let id = row.id.clone();
-    let row_kind = row.node_kind();
-    let open = row.is_open();
     let dragged = cx.drag.as_ref().is_some_and(|d| d.index == index);
     let fill = if selected {
         Some(t.accent_soft)
@@ -166,18 +164,24 @@ fn draggable(
     } else {
         None
     };
-    let indent = SPACE_MD + row.depth as f32 * INDENT;
+    let (height, right) = if editor.is_some() {
+        (cx.rename_height, SPACE_MD)
+    } else {
+        (row_height(), actions_width(row))
+    };
+    let input = editor.map(|editor| rename_input(t, row, editor, height));
+    let indent = row_indent(row);
     let padded = |indent: f32| {
-        container(body(t, line))
+        container(body(t, line, input))
             .height(Length::Fill)
             .align_y(Alignment::Center)
             .padding(Padding {
                 left: indent,
-                right: actions_width(row),
+                right,
                 ..Padding::ZERO
             })
     };
-    let inner: Element<'static, Message> = if selected {
+    let inner: Element<'a, Message> = if selected {
         let bar =
             container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| {
                 container::Style {
@@ -189,14 +193,28 @@ fn draggable(
     } else {
         padded(indent).into()
     };
-    let content = container(inner)
+    container(inner)
         .width(Length::Fill)
-        .height(row_height())
+        .height(height)
         .style(move |_| container::Style {
             background: fill.map(Background::Color),
             ..Default::default()
-        });
+        })
+        .into()
+}
 
+fn draggable(
+    cx: &Context<'_>,
+    index: usize,
+    line: &Line,
+    selected: bool,
+) -> Element<'static, Message> {
+    let t = cx.t;
+    let row = &line.row;
+    let id = row.id.clone();
+    let row_kind = row.node_kind();
+    let open = row.is_open();
+    let content = row_frame(cx, index, line, selected, None);
     let mut gesture = drag_row(content)
         .on_press(
             Message::Sidebar(SidebarMsg::ItemPressed(id.clone())),
@@ -271,7 +289,7 @@ pub fn face(row: &Row) -> Face {
 
 /// Room for the label of `row` in a tree `width` px wide.
 pub fn label_budget(row: &Row, width: f32) -> f32 {
-    width - SPACE_MD - row.depth as f32 * INDENT - lead_width(row) - actions_width(row)
+    width - row_indent(row) - lead_width(row) - actions_width(row)
 }
 
 /// Room kept free at the right for the row's buttons.
@@ -291,7 +309,11 @@ fn lead_width(row: &Row) -> f32 {
     }
 }
 
-fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
+fn body<'a>(
+    t: &'static Tokens,
+    line: &Line,
+    input: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let (lead, gap): (Element<'static, Message>, f32) = match &line.row.kind {
         RowKind::Request { method, .. } => (
             on_baseline(
@@ -306,6 +328,9 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             METHOD_GAP,
         ),
         RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
+            if let Some(input) = input {
+                return input;
+            }
             let chevron = if *expanded {
                 icons::chevron_down()
             } else {
@@ -334,6 +359,13 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         }
         RowKind::Empty { .. } => (Space::new().into(), 0.0),
     };
+    if let Some(input) = input {
+        // Keep the method on the first line and count the input's left padding
+        // as part of the existing gap before the name.
+        return row![container(lead).center_y(row_height() - SPACE_XS), input]
+            .spacing(gap - RENAME_PADDING)
+            .into();
+    }
     let label = line.label.view(line.fitted.as_deref(), t.text, t);
     row![lead, label]
         .spacing(gap)
@@ -374,19 +406,40 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
 }
 
 pub fn rename_height(line: &Line, width: f32) -> f32 {
-    let inner_width = width - rename_indent(&line.row) - SPACE_MD - 2.0 * RENAME_PADDING;
-    if line.label.width() + 2.0 > inner_width || line.row.name.contains(['\r', '\n']) {
+    if line.row.name.contains(['\r', '\n']) {
+        return rename_long_height();
+    }
+    let width = width - row_indent(&line.row) - SPACE_MD;
+    if matches!(line.row.kind, RowKind::Request { .. }) {
+        let available = (width - method_column() - RENAME_PADDING - 2.0).max(1.0);
+        let lines = (line.label.width() / available).ceil().clamp(1.0, 3.0);
+        return row_height() + ((lines - 1.0) * request_line_height()).ceil();
+    }
+    let inner_width = width - 2.0 * RENAME_PADDING;
+    if line.label.width() + 2.0 > inner_width {
         rename_long_height()
     } else {
         row_height()
     }
 }
 
-fn rename_indent(row: &Row) -> f32 {
+fn row_indent(row: &Row) -> f32 {
     SPACE_MD + row.depth as f32 * INDENT
 }
 
-fn rename_row<'a>(
+fn request_line_height() -> f32 {
+    iced::widget::text::LineHeight::default()
+        .to_absolute(text_sm().into())
+        .0
+}
+
+// Use the same first-line box as the centered, single-line request label.
+pub(super) fn request_padding() -> Padding {
+    let inset = (row_height() - SPACE_XS - request_line_height()) / 2.0;
+    [inset, RENAME_PADDING].into()
+}
+
+fn rename_input<'a>(
     t: &'static Tokens,
     row: &Row,
     editor: &'a text_editor::Content,
@@ -394,7 +447,12 @@ fn rename_row<'a>(
 ) -> Element<'a, Message> {
     use text_editor::Status;
 
-    let input = click_outside(
+    let (pitch, padding) = if matches!(row.kind, RowKind::Request { .. }) {
+        (request_line_height(), request_padding())
+    } else {
+        (line_md(), [2.0, RENAME_PADDING].into())
+    };
+    click_outside(
         text_editor(editor)
             .id(rename_input_id())
             .placeholder(t.tr("Name", "名称"))
@@ -402,9 +460,9 @@ fn rename_row<'a>(
             .key_binding(rename_key_binding)
             .font(face(row).font())
             .size(label_size(row))
-            .line_height(line(line_md()))
-            .height(height - 4.0)
-            .padding([2.0, RENAME_PADDING])
+            .line_height(line(pitch))
+            .height(height - SPACE_XS)
+            .padding(padding)
             .wrapping(Wrapping::WordOrGlyph)
             .style(move |_, status| text_editor::Style {
                 background: Background::Color(t.surface),
@@ -422,17 +480,7 @@ fn rename_row<'a>(
                 selection: field::selection(t),
             }),
         Message::Sidebar(SidebarMsg::RenameFinished),
-    );
-    container(input)
-        .padding(Padding {
-            left: rename_indent(row),
-            right: SPACE_MD,
-            ..Padding::ZERO
-        })
-        .height(height)
-        .align_y(Alignment::Center)
-        .width(Length::Fill)
-        .into()
+    )
 }
 
 fn rename_key_binding(key: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
@@ -593,7 +641,7 @@ mod tests {
         ))
         .expect("software renderer");
         let mut ui = UserInterface::build(
-            body(t, &line),
+            body(t, &line, None),
             iced::Size::new(400.0, 60.0),
             Cache::default(),
             &mut renderer,
